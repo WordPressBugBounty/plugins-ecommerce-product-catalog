@@ -19,12 +19,10 @@ final class IC_Email_Design_Settings {
 		add_action( 'admin_post_ic_email_design_test', array( __CLASS__, 'test_email' ) );
 		add_action( 'wp_ajax_ic_email_design_test', array( __CLASS__, 'ajax_test_email' ) );
 		add_action( 'wp_ajax_ic_email_design_preview', array( __CLASS__, 'preview' ) );
-		add_action( 'wp_ajax_ic_email_design_dismiss', array( __CLASS__, 'dismiss' ) );
 		add_action( 'wp_ajax_ic_email_design_content', array( __CLASS__, 'content_action' ) );
 		add_action( 'admin_post_ic_email_design_content', array( __CLASS__, 'content_post' ) );
 		add_filter( 'ic_email_template_design_preview', array( __CLASS__, 'template_preview' ), 10, 3 );
 		add_action( 'ic_email_template_editor', array( __CLASS__, 'template_editor' ) );
-		add_action( 'ic_catalog_admin_notices', array( __CLASS__, 'notice' ) );
 		add_action( 'admin_enqueue_scripts', array( __CLASS__, 'assets' ) );
 		add_filter( 'admin_body_class', array( __CLASS__, 'body_class' ) );
 	}
@@ -91,7 +89,7 @@ final class IC_Email_Design_Settings {
 		}
 	}
 
-	/** Restrict notices to the Catalog post type and its settings screens.
+	/** Check for the Catalog post type and its settings screens.
 	 *
 	 * @param object|null $screen Current screen.
 	 */
@@ -102,37 +100,6 @@ final class IC_Email_Design_Settings {
 		}
 		$types = function_exists( 'product_post_type_array' ) ? product_post_type_array() : array( 'al_product' );
 		return in_array( $screen->post_type, (array) $types, true ) || false !== strpos( $screen->id, 'al_product_page_product-settings' );
-	}
-
-	/** One-time notice eligibility, including the irreversible Modern selection latch.
-	 *
-	 * @param object|null $screen Current screen.
-	 */
-	public static function show_notice( $screen = null ) {
-		$o = IC_Email_Design::options();
-		return current_user_can( 'manage_product_settings' ) && self::catalog_screen( $screen ) && 'existing' === $o['cohort'] && 'classic' === $o['layout'] && ! $o['modern_activated'] && ! get_user_meta( get_current_user_id(), 'ic_email_design_notice_dismissed', true );
-	}
-
-	/** Any attached legacy custom styling hook merits the exact explanatory sentence. */
-	public static function custom_styling() {
-		foreach ( $GLOBALS['wp_filter'] as $name => $hook ) {
-			if ( 0 === strpos( $name, 'ic_catalog_notification_' ) && has_filter( $name ) ) {
-				return true;
-			}
-		}
-		return false;
-	}
-
-	/** Render the Catalog-only permanent-dismiss notice. */
-	public static function notice() {
-		if ( ! self::show_notice() ) {
-			return;
-		}
-		echo '<div class="notice notice-info is-dismissible ic-email-design-notice"><p><strong>' . esc_html__( 'A new email design is available.', 'ecommerce-product-catalog' ) . '</strong> ' . esc_html__( 'Your emails still use the classic layout.', 'ecommerce-product-catalog' ) . ' ';
-		if ( self::custom_styling() ) {
-			echo ' ' . esc_html__( 'Your emails have custom styling; it stays on the classic layout.', 'ecommerce-product-catalog' );
-		}
-		echo ' <a href="' . esc_url( self::url() ) . '">' . esc_html__( 'Preview the new design', 'ecommerce-product-catalog' ) . '</a></p></div>';
 	}
 
 	/** Whether the current request is the Email Design tab. */
@@ -152,18 +119,15 @@ final class IC_Email_Design_Settings {
 		return self::design_screen() ? $classes . ' ic-email-design-screen' : $classes;
 	}
 
-	/** Assets only for the tab or eligible notice. */
+	/** Assets for the Email Design tab. */
 	public static function assets() {
-		$tab = self::design_screen();
-		if ( ! $tab && ! self::show_notice() ) {
+		if ( ! self::design_screen() ) {
 			return;
 		}
-		if ( $tab ) {
-			wp_enqueue_media();
-			wp_enqueue_style( 'wp-color-picker' );
-			wp_enqueue_style( 'ic-email-design', plugins_url( 'css/email-design.css', AL_BASE_PATH . '/ecommerce-product-catalog.php' ), array(), IC_EPC_VERSION );
-		}
-		wp_enqueue_script( 'ic-email-design', plugins_url( 'js/email-design.js', AL_BASE_PATH . '/ecommerce-product-catalog.php' ), $tab ? array( 'jquery', 'wp-color-picker', 'media-views' ) : array( 'jquery' ), IC_EPC_VERSION, true );
+		wp_enqueue_media();
+		wp_enqueue_style( 'wp-color-picker' );
+		wp_enqueue_style( 'ic-email-design', plugins_url( 'css/email-design.css', AL_BASE_PATH . '/ecommerce-product-catalog.php' ), array(), IC_EPC_VERSION );
+		wp_enqueue_script( 'ic-email-design', plugins_url( 'js/email-design.js', AL_BASE_PATH . '/ecommerce-product-catalog.php' ), array( 'jquery', 'wp-color-picker', 'media-views' ), IC_EPC_VERSION, true );
 		wp_localize_script(
 			'ic-email-design',
 			'icEmailDesign',
@@ -180,8 +144,8 @@ final class IC_Email_Design_Settings {
 				'sending'         => __( 'Sending…', 'ecommerce-product-catalog' ),
 				'mailFailure'     => __( 'The test email could not be sent.', 'ecommerce-product-catalog' ),
 				'noLogo'          => __( 'No logo selected', 'ecommerce-product-catalog' ),
-				'contents'        => $tab ? self::contents() : array(),
-				'editors'         => $tab ? self::editors() : array(),
+				'contents'        => self::contents(),
+				'editors'         => self::editors(),
 				// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only flag that opens the editor.
 				'edit'            => isset( $_GET['edit'] ) && '1' === $_GET['edit'],
 				/* translators: %s: Email name. */
@@ -243,10 +207,6 @@ final class IC_Email_Design_Settings {
 	public static function process( $action, $request ) {
 		if ( ! self::authorize( $request ) ) {
 			return new WP_Error( 'forbidden', __( 'You are not allowed to change email design.', 'ecommerce-product-catalog' ) );
-		}
-		if ( 'dismiss' === $action ) {
-			update_user_meta( get_current_user_id(), 'ic_email_design_notice_dismissed', 1 );
-			return true;
 		}
 		if ( in_array( $action, array( 'template_prepare', 'template_use', 'template_undo' ), true ) ) {
 			return self::mutate_template( $action, $request );
@@ -876,15 +836,6 @@ final class IC_Email_Design_Settings {
 			wp_send_json_error( $result->get_error_message(), 403 );
 		}
 		wp_send_json_success( array( 'html' => $result ) );
-	}
-
-	/** Per-current-user permanent dismissal. */
-	public static function dismiss() {
-		$result = self::request( 'dismiss' );
-		if ( is_wp_error( $result ) ) {
-			wp_send_json_error( $result->get_error_message(), 403 );
-		}
-		wp_send_json_success();
 	}
 
 	/** Customized-template notice and safe before/after dialog.

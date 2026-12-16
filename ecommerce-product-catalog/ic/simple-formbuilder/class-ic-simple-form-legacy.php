@@ -739,7 +739,9 @@ class IC_Simple_Form_Legacy {
 		if ( empty( $field->field_options ) || ! is_object( $field->field_options ) ) {
 			$field->field_options = new stdClass();
 		}
-		$field->field_options->options              = ic_dropdown_country_options( is_scalar( $field_form_value ) ? (string) $field_form_value : '' );
+		$normalized                                 = ic_location_country_code( $field_form_value );
+		$field_form_value                           = '' !== $normalized ? $normalized : $field_form_value;
+		$field->field_options->options              = ic_dropdown_country_options( $field_form_value );
 		$field->field_options->include_blank_option = true;
 		$this->location_dropdown( $field, $field_form_value, $field_attributes );
 
@@ -760,7 +762,13 @@ class IC_Simple_Form_Legacy {
 		if ( empty( $field->field_options ) || ! is_object( $field->field_options ) ) {
 			$field->field_options = new stdClass();
 		}
-		$field->field_options->options              = ic_dropdown_state_options( is_scalar( $field_form_value ) ? (string) $field_form_value : '' );
+		$country    = $this->paired_country_code( $field );
+		$normalized = ic_location_state_code( $field_form_value, $country );
+		if ( ! empty( $field_form_value ) && '' === $normalized ) {
+			$field_attributes .= ' data-unmatched-state="1"';
+		}
+		$field->field_options->options              = ic_dropdown_state_options( $field_form_value, true, $country );
+		$field_form_value                           = $normalized;
 		$field->field_options->include_blank_option = true;
 		$this->location_dropdown( $field, $field_form_value, $field_attributes );
 
@@ -836,39 +844,30 @@ class IC_Simple_Form_Legacy {
 	 * @return bool True when the state list is not empty or no paired country exists.
 	 */
 	private function state_has_options_for_country( $state_field ) {
-		if ( empty( $this->contact->fields ) ) {
-			return true;
-		}
-		$state_key     = $this->location_field_key( $state_field );
-		$country_key   = '';
-		$preceding_key = '';
-		$state_reached = false;
-		foreach ( $this->contact->fields as $field ) {
-			if ( $field === $state_field ) {
-				$state_reached = true;
-				continue;
-			}
-			if ( empty( $field->field_type ) || 'dropdown_country' !== $field->field_type ) {
-				continue;
-			}
-			$key = $this->location_field_key( $field );
-			if ( preg_replace( '/country$/', 'state', $key ) === $state_key ) {
-				$country_key = $key;
-				break;
-			}
-			if ( ! $state_reached ) {
-				$preceding_key = $key;
-			}
-		}
-		if ( '' === $country_key ) {
-			$country_key = $preceding_key;
-		}
-		if ( '' === $country_key ) {
-			return true;
-		}
-		$code = $this->location_country_code( $this->posted_value( $country_key ) );
+		$code = $this->paired_country_code( $state_field, true );
 
-		return '' !== $code && ! empty( implecode_supported_states( $code ) );
+		return '' === $code || ! empty( implecode_supported_states( $code ) );
+	}
+
+	/**
+	 * Resolve the state field's country within this form without persisting prefill.
+	 *
+	 * @param object $state_field    State definition.
+	 * @param bool   $submitted_only Whether to require a submitted country.
+	 * @return string Supported country code.
+	 */
+	private function paired_country_code( $state_field, $submitted_only = false ) {
+		$fields  = ! empty( $this->contact->fields ) ? $this->contact->fields : array();
+		$country = ic_location_country_field( $state_field, $fields, $this->pre_name );
+		if ( ! $country ) {
+			return '';
+		}
+		$key   = $this->location_field_key( $country );
+		$value = $this->posted_value( $key );
+		if ( ! $submitted_only && ! $this->posted_isset( $key ) ) {
+			$value = apply_filters( 'ic_formbuilder_default_value', '', $key, $country->cid, $this->pre_name );
+		}
+		return $this->location_country_code( $value );
 	}
 
 	/**
@@ -892,20 +891,7 @@ class IC_Simple_Form_Legacy {
 	 * @return string Country code or an empty string.
 	 */
 	private function location_country_code( $value ) {
-		if ( ! is_scalar( $value ) ) {
-			return '';
-		}
-		$value = wp_specialchars_decode( trim( (string) $value ), ENT_QUOTES );
-		if ( '' === $value ) {
-			return '';
-		}
-		$countries = implecode_supported_countries();
-		if ( isset( $countries[ $value ] ) ) {
-			return $value;
-		}
-		$code = array_search( $value, $countries, true );
-
-		return false === $code ? '' : (string) $code;
+		return ic_location_country_code( $value );
 	}
 
 	function date( $field, $field_id, $field_form_value, $field_attributes ) {

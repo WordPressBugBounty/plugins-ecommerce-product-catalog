@@ -290,18 +290,27 @@ class ic_cart_checkout_form_email {
 	}
 
 	function summary_qty( $pre_message, $product_id, $cart_id, $p_quantity, $product_price, $product_total, $td, $etd ) {
+		if ( ic_email_table_td() === $td ) {
+			$td = str_replace( '<td', '<td class="ic-cart-email-amount"', $td );
+		}
 		$pre_message .= $td . apply_filters( 'ic_cart_checkout_email_qty_td', $p_quantity, $cart_id ) . $etd;
 
 		return $pre_message;
 	}
 
 	function summary_price( $pre_message, $product_id, $cart_id, $p_quantity, $product_price, $product_total, $td, $etd ) {
+		if ( ic_email_table_td() === $td ) {
+			$td = str_replace( '<td', '<td class="ic-cart-email-amount"', $td );
+		}
 		$pre_message .= $td . apply_filters( 'ic_cart_checkout_email_price_td', price_format( $product_price, 1, 0 ), $cart_id ) . $etd;
 
 		return $pre_message;
 	}
 
 	function summary_total( $pre_message, $product_id, $cart_id, $p_quantity, $product_price, $product_total, $td, $etd ) {
+		if ( ic_email_table_td() === $td ) {
+			$td = str_replace( '<td', '<td class="ic-cart-email-amount"', $td );
+		}
 		if ( '' === $product_price || false === $product_price ) {
 			$pre_message .= $td . apply_filters( 'ic_cart_checkout_email_total_td', '', $cart_id ) . $etd;
 
@@ -391,9 +400,92 @@ class ic_cart_checkout_form_email {
 				)
 			);
 		}
+		$pre_message  = $this->email_table_layout( $pre_message, 'products' );
 		$pre_message .= $totals_html;
 
 		return apply_filters( 'cart_checkout_' . $who . '_product_data', $pre_message, $this->order_total, $this->total_tax, $this->p, $this->ep, $line );
+	}
+
+	/**
+	 * Fits only the generated outer summary table; enriched/nested markup stays intact.
+	 * Inline spacing is usable in clients that discard the optional desktop rule.
+	 *
+	 * @param string $html  Generated products or totals markup.
+	 * @param string $scope Table identity within the cart notification.
+	 * @return string
+	 */
+	private function email_table_layout( $html, $scope ) {
+		$depth    = 0;
+		$finished = false;
+		$cell     = 0;
+		$column   = 0;
+		$row      = -1;
+		$compact  = false;
+		$padding  = '0';
+		$rules    = '';
+		$class    = 'ic-cart-email-' . $scope;
+		$html     = preg_replace_callback(
+			'#</?(?:table|tr|td|th)\b[^>]*>#i',
+			// phpcs:ignore Universal.NamingConventions.NoReservedKeywordParameterNames.matchFound -- preg_replace_callback uses match as the callback value.
+			static function ( $match ) use ( &$depth, &$finished, &$cell, &$column, &$row, &$compact, &$padding, &$rules, $class, $scope ) {
+				$tag = $match[0];
+				if ( $finished ) {
+					return $tag;
+				}
+				if ( preg_match( '#^</table\b#i', $tag ) ) {
+					--$depth;
+					$finished = 0 === $depth;
+					return $tag;
+				}
+				if ( preg_match( '#^<table\b#i', $tag ) ) {
+					++$depth;
+					if ( 1 !== $depth ) {
+						return $tag;
+					}
+					$compact = false !== strpos( $tag, 'ic-email-products' );
+					if ( preg_match( '/\bcellpadding=[\'"](\d+)[\'"]/i', $tag, $found ) ) {
+						$padding = $found[1] . 'px';
+					}
+					$tag      = preg_replace( '/\s(?:width|cellpadding)=[\'"][^\'"]*[\'"]/i', '', $tag );
+					$tag      = substr( $tag, 0, -1 ) . ' width="100%" cellpadding="0">';
+					$style    = 'width:100%;max-width:100%;';
+					$identity = $class;
+				} elseif ( 1 === $depth && preg_match( '#^<tr\b#i', $tag ) ) {
+					$column = 0;
+					++$row;
+					return $tag;
+				} elseif ( 1 === $depth && preg_match( '#^<(?:td|th)\b#i', $tag ) ) {
+					$identity = 'ic-cart-email-cell-' . ( $cell++ );
+					$original = '';
+					if ( preg_match( '/\bstyle=([\'"])(.*?)\1/is', $tag, $found ) ) {
+						$original = html_entity_decode( $found[2], ENT_QUOTES, 'UTF-8' );
+					}
+					$restore = 'padding:' . $padding . '!important;word-wrap:inherit!important;overflow-wrap:inherit!important;white-space:inherit!important;word-break:inherit!important;hyphens:inherit!important;';
+					preg_match_all( '/(?:^|;)\s*((?:padding(?:-(?:top|right|bottom|left))?|word-wrap|overflow-wrap|white-space|word-break|hyphens)\s*:[^;]+)/i', $original, $declarations );
+					foreach ( $declarations[1] as $declaration ) {
+						$restore .= preg_replace( '/\s*!important\s*$/i', '', $declaration ) . '!important;';
+					}
+					$rules       .= '.' . $class . ' .' . $identity . '{' . $restore . '}';
+					$cell_padding = 'products' === $scope ? '1px' : '4px';
+					$is_name      = 'products' === $scope && 0 === $column && ( $compact || $row > 0 );
+					$style        = ( preg_match( '/(?:^|;)\s*padding\s*:/i', $original ) ? '' : 'padding:' . $padding . ';' ) . 'padding-left:' . $cell_padding . ';padding-right:' . $cell_padding . ';word-wrap:normal;overflow-wrap:normal;word-break:normal;hyphens:none;white-space:' . ( $is_name ? 'normal' : 'nowrap' ) . ';';
+					++$column;
+				} else {
+					return $tag;
+				}
+				if ( preg_match( '/\bclass=([\'"])(.*?)\1/is', $tag, $found ) ) {
+					$tag = str_replace( $found[0], 'class="' . esc_attr( $found[2] . ' ' . $identity ) . '"', $tag );
+				} else {
+					$tag = substr( $tag, 0, -1 ) . ' class="' . esc_attr( $identity ) . '">';
+				}
+				if ( preg_match( '/\bstyle=([\'"])(.*?)\1/is', $tag, $found ) ) {
+					return str_replace( $found[0], 'style="' . esc_attr( html_entity_decode( $found[2], ENT_QUOTES, 'UTF-8' ) . ';' . $style ) . '"', $tag );
+				}
+				return substr( $tag, 0, -1 ) . ' style="' . esc_attr( $style ) . '">';
+			},
+			$html
+		);
+		return $html . ( '' === $rules ? '' : '<style>@media (min-width:600px){' . $rules . '}</style>' );
 	}
 
 	/** Compatibility callbacks may enrich even an existing cell without adding a column. */
@@ -504,7 +596,7 @@ class ic_cart_checkout_form_email {
 		}
 		$lines = apply_filters( 'ic_cart_notification_total_lines', $lines, $this );
 		if ( class_exists( 'IC_Email_Design' ) && 'modern' === IC_Email_Design::options()['layout'] ) {
-			return apply_filters( 'ic_cart_notification_totals', $pre_message . IC_Email_Design::products_table( array(), $lines ), $this ) . '</div>';
+			return apply_filters( 'ic_cart_notification_totals', $pre_message . $this->email_table_layout( IC_Email_Design::products_table( array(), $lines ), 'totals' ), $this ) . '</div>';
 		}
 		$pre_message .= $this->total_lines( $lines );
 
@@ -533,6 +625,6 @@ class ic_cart_checkout_form_email {
 			$label = '<strong>' . $label . '</strong>';
 		}
 
-		return $this->p . $this->span . $label . ' ' . $this->espan . $value . $this->ep;
+		return $this->p . '<span style="white-space:nowrap;word-wrap:normal;overflow-wrap:normal;word-break:normal;hyphens:none;">' . $this->span . $label . ' ' . $this->espan . '</span><span style="white-space:nowrap;">' . $value . '</span>' . $this->ep;
 	}
 }

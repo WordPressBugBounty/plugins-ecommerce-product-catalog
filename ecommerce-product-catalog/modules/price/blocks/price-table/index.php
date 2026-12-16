@@ -51,34 +51,45 @@ register_block_type(
 );
 
 function ic_block_price_table_render( $attr ) {
+	if ( ic_epc_full_layout_part_scope() && ! is_ic_price_enabled() ) {
+		return ic_is_rendering_block() ? IC_EPC_Full_Layout_Parts::placeholder( 'price-table', __( 'Product Price Table', 'ecommerce-product-catalog' ) ) : ''; }
 	$selected_product = isset( $attr['selectedProduct'] ) ? intval( $attr['selectedProduct'] ) : '';
 	if ( ! empty( $selected_product ) ) {
 		$product_id = $selected_product;
+	} elseif ( ! empty( $attr['ic_context_id'] ) && ic_is_rendering_block() && is_ic_product( intval( $attr['ic_context_id'] ) ) ) {
+		$product_id = intval( $attr['ic_context_id'] );
 	} else {
 		$product_id = get_the_ID();
 	}
 	if ( ! empty( $product_id ) && class_exists( 'ic_price_display' ) && function_exists( 'is_ic_product' ) && is_ic_product( $product_id ) ) {
-		if ( ! empty( $attr['no_add_to_cart'] ) ) {
-			$removed_add_to_cart = remove_action( 'price_table', 'ic_cart_add_button' );
-		}
-		if ( isset( $attr['metaField'] ) ) {
-			$new_price = $attr['metaField'];
-			add_filter(
-				'product_price',
-				function ( $price ) use ( $new_price ) {
+		$key = 'price-table:' . $product_id;
+		if ( ! ic_epc_product_output_guard( $key ) ) {
+			return ''; }
+		$removed_add_to_cart = false;
+		$price_filter        = null;
+		try {
+			if ( ! empty( $attr['no_add_to_cart'] ) ) {
+				$removed_add_to_cart = remove_action( 'price_table', 'ic_cart_add_button' ); }
+			if ( isset( $attr['metaField'] ) ) {
+				$new_price    = $attr['metaField'];
+				$price_filter = static function () use ( $new_price ) {
 					return $new_price;
-				}
-			);
+				};
+				add_filter( 'product_price', $price_filter );
+			}
+			$price_table = ic_price_display::get_product_price_table( $product_id );
+		} finally {
+			if ( $price_filter ) {
+				remove_filter( 'product_price', $price_filter ); }
+			if ( $removed_add_to_cart ) {
+				add_action( 'price_table', 'ic_cart_add_button', 10, 0 ); }
+			ic_epc_product_output_guard( $key, false );
 		}
-		$price_table = ic_price_display::get_product_price_table( $product_id );
-		if ( isset( $removed_add_to_cart ) && $removed_add_to_cart ) {
-			add_action( 'price_table', 'ic_cart_add_button', 10, 0 );
-		}
-		if ( empty( $price_table ) && ic_is_rendering_block() ) {
+		if ( empty( $price_table ) && ic_is_rendering_block() && ! ( ic_epc_full_layout_part_scope() && ! empty( $attr['ic_context_id'] ) ) ) {
 			$price_table = __( 'Price not available.', 'ecommerce-product-catalog' );
 		}
 
-		return ic_blocks_generate_container( $attr, $price_table, 'price-table', $product_id );
+		return IC_EPC_Full_Layout_Renderer::instance()->uses_blocks() ? $price_table : ic_blocks_generate_container( $attr, $price_table, 'price-table', $product_id );
 	} elseif ( ic_is_rendering_block() ) {
 		return __( 'Price not available.', 'ecommerce-product-catalog' );
 	}

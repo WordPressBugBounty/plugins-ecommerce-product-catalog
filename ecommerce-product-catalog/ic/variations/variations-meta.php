@@ -218,24 +218,76 @@ class ic_cart_variations_meta {
 		return $drop;
 	}
 
+	/** Closed input schema shared by optional read-only editor integrations. */
+	public static function preview_schema() {
+		$properties = array();
+		$settings   = get_product_variations_settings();
+		for ( $i = 1; $i <= $settings['count']; ++$i ) {
+			foreach ( array( 'label', 'mod', 'type' ) as $field ) {
+				$properties[ $i . '_variation_' . $field ] = array( 'type' => 'string' ); }
+			foreach ( array( 'values', 'prices', 'shipping' ) as $field ) {
+				$properties[ $i . '_variation_' . $field ] = array(
+					'type'     => 'array',
+					'maxItems' => 1000,
+					'items'    => array( 'type' => 'string' ),
+				); }
+		}
+		return array(
+			'type'                 => 'object',
+			'additionalProperties' => false,
+			'properties'           => $properties,
+		);
+	}
+	/**
+	 * Normalize preview values with the native writer's aligned empty values.
+	 *
+	 * @param array $values Submitted preview values.
+	 * @return array|false Normalized values, or false when the input is invalid.
+	 */
+	public static function normalize_preview( $values ) {
+		$result = array();
+		$schema = self::preview_schema();
+		foreach ( $values as $key => $value ) {
+			if ( ! isset( $schema['properties'][ $key ] ) ) {
+				continue; }
+			if ( 'array' === $schema['properties'][ $key ]['type'] ) {
+				if ( is_string( $value ) ) {
+					$value = explode( "\r\n", $value ); }
+				if ( ! is_array( $value ) || count( array_filter( $value, 'is_scalar' ) ) !== count( $value ) ) {
+					return false; }
+				$result[ $key ] = array_map(
+					static function ( $item ) {
+						return str_replace( array( ', ', '_', '::' ), array( '.', ' ', ':' ), sanitize_text_field( $item ) );
+					},
+					$value
+				);
+			} else {
+				if ( ! is_scalar( $value ) ) {
+					return false; }
+				$result[ $key ] = substr( $key, -5 ) === '_type' ? sanitize_key( $value ) : sanitize_text_field( $value );
+			}
+		}
+		return $result;
+	}
+
 	function save( $product_meta ) {
 		$product_variations_settings = get_product_variations_settings();
 		for ( $i = 1; $i <= $product_variations_settings['count']; $i++ ) {
 			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- The owning form or AJAX boundary verifies its action-specific nonce before this downstream request value is processed.
 			if ( ! empty( $_POST[ $i . '_variation_values' ] ) ) {
 				// phpcs:ignore WordPress.Security.NonceVerification.Missing -- The owning form or AJAX boundary verifies its action-specific nonce before this downstream request value is processed.
-				$product_meta[ $i . '_variation_label' ]    = isset( $_POST[ $i . '_variation_label' ] ) ? sanitize_text_field( wp_unslash( $_POST[ $i . '_variation_label' ] ) ) : '';
+				$product_meta[ $i . '_variation_label' ] = isset( $_POST[ $i . '_variation_label' ] ) ? sanitize_text_field( wp_unslash( $_POST[ $i . '_variation_label' ] ) ) : '';
 				// phpcs:ignore WordPress.Security.NonceVerification.Missing -- The owning form or AJAX boundary verifies its action-specific nonce before this downstream request value is processed.
-				$product_meta[ $i . '_variation_values' ]   = ! empty( $_POST[ $i . '_variation_values' ] ) && is_array( $_POST[ $i . '_variation_values' ] ) ? $this->filter_variation_values( array_map( 'sanitize_text_field', wp_unslash( $_POST[ $i . '_variation_values' ] ) ) ) : '';
+				$product_meta[ $i . '_variation_values' ] = ! empty( $_POST[ $i . '_variation_values' ] ) && is_array( $_POST[ $i . '_variation_values' ] ) ? $this->filter_variation_values( array_map( 'sanitize_text_field', wp_unslash( $_POST[ $i . '_variation_values' ] ) ) ) : '';
 				// phpcs:ignore WordPress.Security.NonceVerification.Missing -- The owning form or AJAX boundary verifies its action-specific nonce before this downstream request value is processed.
-				$product_meta[ $i . '_variation_prices' ]   = isset( $_POST[ $i . '_variation_prices' ] ) && is_array( $_POST[ $i . '_variation_prices' ] ) ? $this->filter_variation_values( array_map( 'sanitize_text_field', wp_unslash( $_POST[ $i . '_variation_prices' ] ) ) ) : '';
+				$product_meta[ $i . '_variation_prices' ] = isset( $_POST[ $i . '_variation_prices' ] ) && is_array( $_POST[ $i . '_variation_prices' ] ) ? $this->filter_variation_values( array_map( 'sanitize_text_field', wp_unslash( $_POST[ $i . '_variation_prices' ] ) ) ) : '';
 				// phpcs:ignore WordPress.Security.NonceVerification.Missing -- The owning form or AJAX boundary verifies its action-specific nonce before this downstream request value is processed.
 				$product_meta[ $i . '_variation_shipping' ] = isset( $_POST[ $i . '_variation_shipping' ] ) && is_array( $_POST[ $i . '_variation_shipping' ] ) ? $this->filter_variation_values( array_map( 'sanitize_text_field', wp_unslash( $_POST[ $i . '_variation_shipping' ] ) ) ) : '';
 				// phpcs:ignore WordPress.Security.NonceVerification.Missing -- The owning form or AJAX boundary verifies its action-specific nonce before this downstream request value is processed.
-				$product_meta[ $i . '_variation_mod' ]      = isset( $_POST[ $i . '_variation_mod' ] ) ? sanitize_text_field( wp_unslash( $_POST[ $i . '_variation_mod' ] ) ) : '';
+				$product_meta[ $i . '_variation_mod' ] = isset( $_POST[ $i . '_variation_mod' ] ) ? sanitize_text_field( wp_unslash( $_POST[ $i . '_variation_mod' ] ) ) : '';
 				// phpcs:ignore WordPress.Security.NonceVerification.Missing -- The owning form or AJAX boundary verifies its action-specific nonce before this downstream request value is processed.
-				$product_meta[ $i . '_variation_type' ]     = isset( $_POST[ $i . '_variation_type' ] ) ? sanitize_key( wp_unslash( $_POST[ $i . '_variation_type' ] ) ) : 'dropdown';
-				$product_meta                               = apply_filters( 'save_product_variations', $product_meta, $i );
+				$product_meta[ $i . '_variation_type' ] = isset( $_POST[ $i . '_variation_type' ] ) ? sanitize_key( wp_unslash( $_POST[ $i . '_variation_type' ] ) ) : 'dropdown';
+				$product_meta                           = apply_filters( 'save_product_variations', $product_meta, $i );
 			}
 		}
 		return $product_meta;

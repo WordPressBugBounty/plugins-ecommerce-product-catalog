@@ -336,6 +336,14 @@ if ( ! class_exists( 'IC_Selector_Ajax' ) ) {
 				$query_args['search_columns'] = array( 'user_login', 'user_email', 'user_nicename', 'display_name' );
 			}
 
+			/**
+			 * Filters a user source query before execution, including selected-ID hydration.
+			 *
+			 * @param array $query_args WordPress user query arguments.
+			 * @param array $source     Registered source definition.
+			 * @param array $args       Normalized selector query arguments.
+			 */
+			$query_args = apply_filters( 'ic_selector_user_query_args', $query_args, $source, $args );
 			$user_query = new WP_User_Query( $query_args );
 			$results    = array();
 			foreach ( (array) $user_query->get_results() as $user ) {

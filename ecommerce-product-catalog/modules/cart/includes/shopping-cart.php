@@ -80,13 +80,13 @@ if ( ! function_exists( 'ic_ajax_price_format' ) ) {
 	 */
 	function ic_ajax_price_format() {
 		$nonce = isset( $_REQUEST['ic_nonce'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['ic_nonce'] ) ) : '';
-		if ( empty( $nonce ) || ! wp_verify_nonce( $nonce, 'ic_price_format' ) || ( is_user_logged_in() && ! current_user_can( 'read' ) ) ) {
+		if ( empty( $nonce ) || ! wp_verify_nonce( $nonce, 'ic_price_format' ) ) {
 			wp_die( '', '', array( 'response' => 403 ) );
 		}
 		$price = '';
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Public nopriv AJAX formatting endpoint: it echoes a formatted number for the visitor's own cart and writes nothing; the value is sanitized on this line.
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- The ic_price_format nonce is verified above before reading the posted number.
 		if ( isset( $_POST['price'] ) ) {
-			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Public nopriv AJAX formatting endpoint: it echoes a formatted number for the visitor's own cart and writes nothing; the value is sanitized on this line.
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- The ic_price_format nonce is verified above before reading the posted number.
 			$price = price_format( raw_price_format( sanitize_text_field( wp_unslash( $_POST['price'] ) ) ) );
 		}
 		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Prepared markup, not text: price_format() output, which emits the currency markup. The underlying value came from $_POST but was already run through sanitize_text_field( wp_unslash() ) and raw_price_format() above; it is the formatter's tags that must survive here.

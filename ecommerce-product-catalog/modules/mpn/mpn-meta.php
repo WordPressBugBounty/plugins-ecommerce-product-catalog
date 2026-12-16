@@ -1,4 +1,8 @@
 <?php
+/** MPN metadata and REST registration.
+ *
+ * @package ecommerce-product-catalog
+ */
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit; // Exit if accessed directly
@@ -20,7 +24,7 @@ add_filter( 'ic_epc_ai_product_fields', 'ic_mpn_ai_product_field', 10, 3 );
  *
  * @param array  $fields    AI field definitions.
  * @param string $post_type Product post type.
- * @param object $context   EPC AI integration context.
+ * @param object $taxonomy  EPC AI integration context.
  *
  * @return array
  */
@@ -30,14 +34,14 @@ function ic_mpn_ai_product_field( $fields, $post_type, $taxonomy ) {
 	}
 
 	$fields['mpn'] = array(
-		'type'            => 'meta',
-		'label'           => __( 'MPN', 'ecommerce-product-catalog' ),
+		'type'             => 'meta',
+		'label'            => __( 'MPN', 'ecommerce-product-catalog' ),
 		// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- This declaration binds MPN to its established product meta key.
-		'meta_key'        => '_mpn',
-		'form_field'      => '_mpn',
-		'input_selector'  => '[name="_mpn"]',
+		'meta_key'         => '_mpn',
+		'form_field'       => '_mpn',
+		'input_selector'   => '[name="_mpn"]',
 		'enhancement_mode' => 'preserve',
-		'default_enabled' => true,
+		'default_enabled'  => true,
 	);
 
 	return $fields;
@@ -46,11 +50,15 @@ function ic_mpn_ai_product_field( $fields, $post_type, $taxonomy ) {
 /**
  * Adds attributes meatbox
  *
- * @param array $names
+ * @param string      $product_details Existing markup.
+ * @param int         $product_id Product ID.
+ * @param string      $field_name Field name.
+ * @param string|null $mpn MPN value.
+ * @return string
  */
 function ic_mpn_metabox( $product_details, $product_id, $field_name = '_mpn', $mpn = null ) {
 	if ( is_ic_mpn_enabled() ) {
-		if ( $mpn === null ) {
+		if ( null === $mpn ) {
 			$mpn = get_product_mpn( $product_id );
 		}
 		$single_names     = get_single_names();
@@ -65,13 +73,48 @@ add_filter( 'product_meta_save', 'ic_save_product_mpn', 1 );
 /**
  * Saves product attributes
  *
- * @param type $product_meta
+ * @param array $product_meta Product metadata.
  *
  * @return type
  */
 function ic_save_product_mpn( $product_meta ) {
-	// phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- IC_Register_Product::implecode_save_products_meta() verifies the product save nonce, the 'editpost' action and the edit_post capability before applying the product_meta_save filter. The value is deliberately left slashed: it is persisted with update_post_meta(), and update_metadata() unslashes it. Adding wp_unslash() here would unslash twice and drop literal backslashes.
-	$product_meta['_mpn'] = isset( $_POST['_mpn'] ) ? sanitize_text_field( $_POST['_mpn'] ) : '';
+	// The enclosing product writer verifies the nonce and edit capability.
+	// phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Enclosing product writer verifies nonce/capability; value is immediately unslashed and normalized.
+	$product_meta['_mpn'] = isset( $_POST['_mpn'] ) ? wp_slash( ic_normalize_product_mpn( wp_unslash( $_POST['_mpn'] ) ) ) : '';
 
 	return $product_meta;
+}
+
+/** Normalize the established identifier text on an unslashed boundary.
+ *
+ * @param mixed $value Candidate value.
+ * @return string
+ */
+function ic_normalize_product_mpn( $value ) {
+	return is_scalar( $value ) ? sanitize_text_field( (string) $value ) : '';
+}
+
+add_action( 'ic_register_post_meta', 'ic_register_mpn_rest_meta' );
+/** Register only the public key's edit-context scalar value.
+ *
+ * @param string $type Post type.
+ * @return void
+ */
+function ic_register_mpn_rest_meta( $type ) {
+		register_post_meta(
+			$type,
+			'_mpn',
+			array(
+				'type'              => 'string',
+				'single'            => true,
+				'sanitize_callback' => 'ic_normalize_product_mpn',
+				'auth_callback'     => array( 'IC_EPC_Full_Layout_Data', 'authorize_meta' ),
+				'show_in_rest'      => array(
+					'schema' => array(
+						'type'    => 'string',
+						'context' => array( 'edit' ),
+					),
+				),
+			)
+		);
 }

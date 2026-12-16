@@ -265,7 +265,7 @@ function ic_get_order_payment_details( $order_id ) {
 	} else {
 		$default_currency = apply_filters( 'ic_payment_currency', '', $order_id );
 	}
-	$payment_details['currency'] = ! empty( $payment_details['currency'] ) ? $payment_details['currency'] : $default_currency;
+	$payment_details['currency'] = ! empty( $payment_details['currency'] ) && is_string( $payment_details['currency'] ) ? strtoupper( $payment_details['currency'] ) : $default_currency;
 
 	return $payment_details;
 }

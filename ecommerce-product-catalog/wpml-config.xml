@@ -34,6 +34,12 @@
         <taxonomy translate="0">al_product-attributes</taxonomy>
     </taxonomies>
     <custom-fields>
+        <custom-field action="copy-once">_ic_epc_full_layout_enabled</custom-field>
+        <custom-field action="copy-once">_ic_epc_product_layout</custom-field>
+        <custom-field action="ignore">_ic_epc_full_layout</custom-field>
+        <custom-field action="ignore">_ic_epc_full_layout_version</custom-field>
+        <custom-field action="ignore">_ic_epc_full_layout_original</custom-field>
+        <custom-field action="ignore">_ic_epc_full_layout_archives</custom-field>
         <custom-field action="copy">_price</custom-field>
         <custom-field action="copy">_sku</custom-field>
         <custom-field action="copy">_mpn</custom-field>

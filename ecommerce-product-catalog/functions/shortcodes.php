@@ -226,25 +226,20 @@ add_shortcode( 'product_description', 'ic_product_description' );
  * @return string
  */
 function ic_product_description( $atts ) {
-	$args                = shortcode_atts(
-		array(
-			'product' => get_the_ID(),
-		),
-		$atts
-	);
-	$product_description = get_product_description( $args['product'] );
-	$add_filter          = false;
-	if ( has_filter( 'the_content', array( 'ic_catalog_template', 'product_page_content' ) ) ) {
-		remove_filter( 'the_content', array( 'ic_catalog_template', 'product_page_content' ) );
-		$add_filter = true;
+	$args = shortcode_atts( array( 'product' => get_the_ID() ), $atts );
+	$id   = (int) $args['product'];
+	if ( ! is_ic_product( $id ) || ! ic_epc_product_text_guard( $id, 'long' ) ) {
+		return ''; }
+	$priority = has_filter( 'the_content', array( 'ic_catalog_template', 'product_page_content' ) );
+	try {
+		if ( false !== $priority ) {
+			remove_filter( 'the_content', array( 'ic_catalog_template', 'product_page_content' ), $priority ); }
+		return apply_filters( 'the_content', get_product_description( $id ) );
+	} finally {
+		if ( false !== $priority ) {
+			add_filter( 'the_content', array( 'ic_catalog_template', 'product_page_content' ), $priority ); }
+		ic_epc_product_text_guard( $id, 'long', false );
 	}
-
-	$content = apply_filters( 'the_content', $product_description );
-	if ( $add_filter ) {
-		add_filter( 'the_content', array( 'ic_catalog_template', 'product_page_content' ) );
-	}
-
-	return $content;
 }
 
 add_shortcode( 'product_short_description', 'ic_product_short_description' );
@@ -257,15 +252,13 @@ add_shortcode( 'product_short_description', 'ic_product_short_description' );
  * @return string
  */
 function ic_product_short_description( $atts ) {
-	$args      = shortcode_atts(
-		array(
-			'product' => get_the_ID(),
-		),
-		$atts
-	);
-	$shortdesc = get_product_short_description( $args['product'] );
-
-	return apply_filters( 'product_short_description', $shortdesc );
+	$args = shortcode_atts( array( 'product' => get_the_ID() ), $atts );
+	$id   = (int) $args['product'];
+	if ( ! is_ic_product( $id ) || ! ic_epc_product_text_guard( $id, 'short' ) ) {
+		return ''; }
+	try {
+		return apply_filters( 'product_short_description', get_product_short_description( $id ) ); } finally {
+		ic_epc_product_text_guard( $id, 'short', false ); }
 }
 
 add_shortcode( 'product_gallery', 'ic_product_gallery' );

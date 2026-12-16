@@ -1,0 +1,12 @@
+{
+ "$schema":"https://schemas.wp.org/trunk/block.json",
+ "apiVersion":3,
+ "name":"ic-epc/layout",
+ "version":"1.0.0",
+ "title":"Product Layout",
+ "category":"widgets",
+ "textdomain":"ecommerce-product-catalog",
+ "editorScript":"ic-epc-layout",
+ "attributes":{"schemaVersion":{"type":"number","default":1},"icEpcPartHistory":{"type":"object"},"lock":{"type":"object","default":{"move":true,"remove":true}}},
+ "supports":{"inserter":false,"html":false,"reusable":false,"customClassName":false,"multiple":false}
+}

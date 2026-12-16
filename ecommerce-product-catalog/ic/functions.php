@@ -205,6 +205,7 @@ if ( ! function_exists( 'ic_filemtime' ) ) {
 	 * Gets a cache-busting timestamp query string for a file.
 	 *
 	 * @param string $path File path.
+	 * @param bool   $time_only Whether to return only the timestamp.
 	 *
 	 * @return string|null
 	 */

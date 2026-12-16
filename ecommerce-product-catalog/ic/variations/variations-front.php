@@ -33,7 +33,6 @@ class ic_cart_variations_front {
 		/* Admin Order Screen */
 		add_filter( 'ic_order_product_name', array( $this, 'variations_in_orders_screen' ), 10, 3 );
 
-
 		/* Styling */
 		add_filter( 'product_page_additional_styles', array( __CLASS__, 'inline_styling' ) );
 		add_filter( 'product_listing_additional_styles', array( __CLASS__, 'inline_styling' ) );
@@ -48,7 +47,7 @@ class ic_cart_variations_front {
 
 	function table_class( $class ) {
 		$product_variations_settings = get_product_variations_settings();
-		$class                       .= ' var-mode-' . $product_variations_settings['mode'];
+		$class                      .= ' var-mode-' . $product_variations_settings['mode'];
 
 		return $class;
 	}
@@ -67,7 +66,7 @@ class ic_cart_variations_front {
 
 	function ajax_show_selectors() {
 		$nonce = isset( $_REQUEST['ic_nonce'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['ic_nonce'] ) ) : '';
-		if ( empty( $nonce ) || ! wp_verify_nonce( $nonce, 'ic_variation_selectors' ) || ( is_user_logged_in() && ! current_user_can( 'read' ) ) ) {
+		if ( empty( $nonce ) || ! wp_verify_nonce( $nonce, 'ic_variation_selectors' ) ) {
 			wp_die( '', '', array( 'response' => 403 ) );
 		}
 		$product_id = isset( $_POST['product_id'] ) ? absint( wp_unslash( $_POST['product_id'] ) ) : 0;
@@ -111,10 +110,106 @@ class ic_cart_variations_front {
 		return echo_ic_setting( $return->selectors(), $echo );
 	}
 
+	/**
+	 * Render selectors or a dependent surface under a product-local input projection.
+	 *
+	 * @param int           $product_id Product identifier.
+	 * @param array         $values Submitted variation values.
+	 * @param callable|null $callback Optional dependent-surface renderer.
+	 * @param array|null    $selection Selected variation values.
+	 * @return mixed Rendered preview output or a validation error.
+	 */
+	public static function preview( $product_id, $values, $callback = null, $selection = null ) {
+		$meta = ic_cart_variations_meta::normalize_preview( $values );
+		if ( false === $meta ) {
+			return new WP_Error( 'ic_variations_preview', 'Invalid variation preview.', array( 'status' => 400 ) ); }
+		$project = static function ( $prior, $id, $key ) use ( $product_id, $meta ) {
+			return (int) $id === (int) $product_id && array_key_exists( $key, $meta ) ? array( $meta[ $key ] ) : $prior;
+		};
+		$matches = static function ( $key ) use ( $product_id ) {
+			return 0 === strpos( $key, $product_id . '_product_variations_' ) || in_array( $key, array( 'inside_variation_selectors', 'multi_variation_price_effect_' . $product_id, 'any_variation_price_effect_' . $product_id ), true ) || ( 0 === strpos( $key, 'variation_price_effect_info_' ) && substr( $key, -strlen( (string) $product_id ) ) === (string) $product_id );
+		};
+		$cache   = array();
+		$hooks   = array();
+		// Native selector instances attach these callbacks in their constructor.
+		// Keep preview instances local, including nested and exceptional renders.
+		foreach ( array( 'ic_variations_script_localize', 'ic_selected_variations', 'ic_selected_variation_quantities', 'ic_cart_summary_variation', 'ic_catalog_notification_variation', 'ic_selected_variation_compare', 'ic_variation_lps_for_price_mod', 'ic_variations_excluded_check_lp', 'ic_variation_empty_value_from_cart_id', 'ic_orders_export_var_value', 'ic_variation_value_in_admin_order', 'ic_variations_default_qty_html' ) as $hook ) {
+			$hooks[ $hook ] = isset( $GLOBALS['wp_filter'][ $hook ] ) ? clone $GLOBALS['wp_filter'][ $hook ] : null;
+		}
+		foreach ( array_keys( $GLOBALS['implecode'] ?? array() ) as $key ) {
+			if ( $matches( (string) $key ) ) {
+				$cache[ $key ] = $GLOBALS['implecode'][ $key ];
+				unset( $GLOBALS['implecode'][ $key ] ); }
+		}
+		add_filter( 'get_post_metadata', $project, PHP_INT_MAX, 3 );
+		try {
+			if ( ! $callback ) {
+				return self::show_selectors( $product_id, 0 ); }
+			$price = self::preview_price( $product_id, $selection );
+			return is_wp_error( $price ) ? $price : call_user_func( $callback, $price );
+		} finally {
+			remove_filter( 'get_post_metadata', $project, PHP_INT_MAX );
+			foreach ( array_keys( $GLOBALS['implecode'] ?? array() ) as $key ) {
+				if ( $matches( (string) $key ) ) {
+					unset( $GLOBALS['implecode'][ $key ] ); }
+			}
+			foreach ( $cache as $key => $value ) {
+				$GLOBALS['implecode'][ $key ] = $value; }
+			foreach ( $hooks as $hook => $prior ) {
+				if ( null === $prior ) {
+					unset( $GLOBALS['wp_filter'][ $hook ] );
+				} else {
+					// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore hook callbacks after the isolated product preview.
+					$GLOBALS['wp_filter'][ $hook ] = $prior; }
+			}
+		}
+	}
+	/**
+	 * Calculate native default or selected price without cart/request mutation.
+	 *
+	 * @param int        $product_id Product identifier.
+	 * @param array|null $selection Selected variation values.
+	 * @return string|null|WP_Error Price adjustment, null when inactive, or validation error.
+	 */
+	private static function preview_price( $product_id, $selection ) {
+		$settings = get_product_variations_settings();
+		$values   = get_product_variations_values( $product_id, true );
+		$selected = array();
+		if ( null === $selection ) {
+			$selectors = new ic_cart_variations_selectors( $product_id );
+			for ( $i = 1; $i <= $settings['count']; ++$i ) {
+				$value = $selectors->selected( $product_id, $i );
+				if ( false !== $value && '' !== $value && null !== $value ) {
+					$selected[ $i . '_variation_' . $product_id ] = $value; }
+			}
+		} else {
+			if ( ! is_array( $selection ) || count( $selection ) > $settings['count'] ) {
+				return new WP_Error( 'ic_variations_preview', 'Invalid variation selection.', array( 'status' => 400 ) ); }
+			foreach ( $selection as $name => $lps ) {
+				if ( ! preg_match( '/^([1-9][0-9]*)_variation_' . preg_quote( (string) $product_id, '/' ) . '$/D', (string) $name, $match ) || (int) $match[1] > $settings['count'] || ! is_array( $lps ) || count( $lps ) > 1000 ) {
+					return new WP_Error( 'ic_variations_preview', 'Invalid variation selection.', array( 'status' => 400 ) ); }
+				$row = $values[ (int) $match[1] - 1 ] ?? array();
+				$row = is_array( $row ) ? $row : explode( "\r\n", $row );
+				foreach ( $lps as $lp ) {
+					if ( ! is_string( $lp ) || ! ctype_digit( $lp ) || ! array_key_exists( (int) $lp, $row ) ) {
+						return new WP_Error( 'ic_variations_preview', 'Invalid variation selection.', array( 'status' => 400 ) ); }
+				}
+				if ( $lps ) {
+					$selected[ $name ] = array_values( array_unique( $lps ) ); }
+			}
+		}
+		if ( ! ic_is_variations_price_effect_active() || ! $selected ) {
+			return null; }
+		return (string) get_variations_modificators( $product_id, $selected, null, false, product_price( $product_id ) );
+	}
+
 	static function show_selectors_shortcode( $atts ) {
-		$args       = shortcode_atts( array(
-			'product' => ic_get_product_id(),
-		), $atts );
+		$args       = shortcode_atts(
+			array(
+				'product' => ic_get_product_id(),
+			),
+			$atts
+		);
 		$product_id = $args['product'];
 		if ( empty( $product_id ) ) {
 			$product_id = ic_get_product_id();
@@ -135,7 +230,7 @@ class ic_cart_variations_front {
 		if ( $i !== null && ! empty( $order_products['variations'][ $i ] ) ) {
 			$variations = $order_products['variations'][ $i ];
 			$def_qty    = $order_products['product_quantity'][ $i ];
-		} else if ( $i === null && ! empty( $order_products['variations'] ) ) {
+		} elseif ( null === $i && ! empty( $order_products['variations'] ) ) {
 			$variations = $order_products['variations'];
 			$def_qty    = $order_products['product_quantity'];
 		}
@@ -186,12 +281,12 @@ class ic_cart_variations_front {
 		if ( $product_variations_settings['mode'] == 'normal' ) {
 //$content .= '<br />';
 			$variation_value = false;
-			for ( $i = 1; $i <= $product_variations_settings['count']; $i ++ ) {
+			for ( $i = 1; $i <= $product_variations_settings['count']; $i++ ) {
 				$variation_label = get_product_variation_label( $product_id, $i );
+				// phpcs:ignore WordPress.Security.NonceVerification.Missing,Universal.Operators.StrictComparisons.LooseNotEqual -- The owning form verifies its nonce; preserve the legacy loose empty check because variation values may be numeric.
+				if ( isset( $_POST[ $i . '_variation_' . $cart_id ] ) && '' != $_POST[ $i . '_variation_' . $cart_id ] ) {
 					// phpcs:ignore WordPress.Security.NonceVerification.Missing -- The owning form or AJAX boundary verifies its action-specific nonce before this downstream request value is processed.
-					if ( isset( $_POST[ $i . "_variation_" . $cart_id ] ) && $_POST[ $i . "_variation_" . $cart_id ] != '' ) {
-						// phpcs:ignore WordPress.Security.NonceVerification.Missing -- The owning form or AJAX boundary verifies its action-specific nonce before this downstream request value is processed.
-						$variation_lp = sanitize_text_field( wp_unslash( $_POST[ $i . "_variation_" . $cart_id ] ) );
+					$variation_lp = sanitize_text_field( wp_unslash( $_POST[ $i . '_variation_' . $cart_id ] ) );
 				} else {
 					$variation_lp = get_variation_lp_from_cart_id( $cart_id, $i );
 				}
@@ -200,7 +295,7 @@ class ic_cart_variations_front {
 				if ( $variation_value ) {
 					$default_summary = '';
 					if ( ! is_array( $variation_value ) ) {
-						$default_summary = '<input name="' . $i . "_variation_" . $cart_id_non_var . '" type="hidden" hidden value="' . sanitize_title( $variation_lp ) . '" /><span class="chosen_variation">' . $variation_label . $this->equal() . $variation_value . '</span>';
+						$default_summary = '<input name="' . $i . '_variation_' . $cart_id_non_var . '" type="hidden" hidden value="' . sanitize_title( $variation_lp ) . '" /><span class="chosen_variation">' . $variation_label . $this->equal() . $variation_value . '</span>';
 					}
 					$content .= apply_filters( 'ic_cart_summary_variation', $default_summary, $i, $cart_id, $cart_id_non_var, $variation_value, $variation_label, $this->equal() );
 				}
@@ -208,17 +303,17 @@ class ic_cart_variations_front {
 		} else {
 			$variation_value = false;
 			$inside_content  = '';
-			for ( $i = 1; $i <= $product_variations_settings['count']; $i ++ ) {
+			for ( $i = 1; $i <= $product_variations_settings['count']; $i++ ) {
 				$variation_label = get_product_variation_label( $product_id, $i );
-				// phpcs:ignore WordPress.Security.NonceVerification.Missing -- The owning form or AJAX boundary verifies its action-specific nonce before this downstream request value is processed.
-				if ( isset( $_POST[ $i . "_variation_" . $cart_id ] ) && $_POST[ $i . "_variation_" . $cart_id ] != '' ) {
+				// phpcs:ignore WordPress.Security.NonceVerification.Missing,Universal.Operators.StrictComparisons.LooseNotEqual -- The owning form verifies its nonce; preserve the legacy loose empty check because variation values may be numeric.
+				if ( isset( $_POST[ $i . '_variation_' . $cart_id ] ) && '' != $_POST[ $i . '_variation_' . $cart_id ] ) {
 						// phpcs:ignore WordPress.Security.NonceVerification.Missing -- The owning form or AJAX boundary verifies its action-specific nonce before this downstream request value is processed.
-						$variation_value = sanitize_text_field( wp_unslash( $_POST[ $i . "_variation_" . $cart_id ] ) );
+						$variation_value = sanitize_text_field( wp_unslash( $_POST[ $i . '_variation_' . $cart_id ] ) );
 				} else {
 					$variation_value = get_variation_value_from_cart_id( $cart_id, $i );
 				}
 				if ( $variation_value ) {
-					$inside_content .= '<input name="' . $i . "_variation_" . $cart_id_non_var . '" type="hidden" hidden value="' . sanitize_title( $variation_value ) . '" /><span class="product_name_variation ' . esc_attr( $variation_label ) . '">' . $variation_value . '</span>';
+					$inside_content .= '<input name="' . $i . '_variation_' . $cart_id_non_var . '" type="hidden" hidden value="' . sanitize_title( $variation_value ) . '" /><span class="product_name_variation ' . esc_attr( $variation_label ) . '">' . $variation_value . '</span>';
 				}
 			}
 			if ( ! empty( $inside_content ) ) {
@@ -242,7 +337,7 @@ class ic_cart_variations_front {
 		$product_variations_settings = get_product_variations_settings();
 		$inside_content              = '';
 		if ( $product_variations_settings['mode'] == 'normal' ) {
-			for ( $i = 1; $i <= $product_variations_settings['count']; $i ++ ) {
+			for ( $i = 1; $i <= $product_variations_settings['count']; $i++ ) {
 				$variation_label = get_product_variation_label( $product_id, $i );
 				$variation_value = get_variation_value_from_cart_id( $cart_id, $i );
 				if ( isset( $variation_value ) && $variation_value != '' ) {
@@ -256,7 +351,7 @@ class ic_cart_variations_front {
 				$content .= apply_filters( 'ic_catalog_notification_variation_summary', ' (' . $inside_content . ')', $inside_content );
 			}
 		} else {
-			for ( $i = 1; $i <= $product_variations_settings['count']; $i ++ ) {
+			for ( $i = 1; $i <= $product_variations_settings['count']; $i++ ) {
 				$variation_value = get_variation_value_from_cart_id( $cart_id, $i );
 				if ( isset( $variation_value ) && $variation_value != '' ) {
 					$inside_content .= $variation_value;
@@ -275,7 +370,6 @@ class ic_cart_variations_front {
 
 		return $styles;
 	}
-
 }
 
 global $ic_cart_variations_front;

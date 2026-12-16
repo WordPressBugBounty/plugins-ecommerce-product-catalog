@@ -54,6 +54,9 @@ class IC_EPC_Widget_Blocks {
 		} elseif ( 'product-category-filter' === $block_name ) {
 			the_widget( 'Product_Category_Filter', $attributes );
 		} elseif ( 'related-products' === $block_name ) {
+			if ( empty( $attributes['selectedProduct'] ) && ! empty( $attributes['ic_context_id'] ) && ic_is_rendering_block() && is_ic_product( intval( $attributes['ic_context_id'] ) ) ) {
+				$attributes['selectedProduct'] = intval( $attributes['ic_context_id'] );
+			}
 			the_widget( 'Related_Products_Widget', $attributes );
 		} elseif ( 'product-size-filter' === $block_name ) {
 			the_widget( 'IC_Product_Size_Filter', $attributes );

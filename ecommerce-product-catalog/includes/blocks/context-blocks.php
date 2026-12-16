@@ -38,9 +38,15 @@ class IC_EPC_Context_Blocks {
 		if ( empty( $product_id ) ) {
 			$product_id = ic_get_product_id();
 		}
+		$sample = IC_EPC_Product_Layout_Admin::preview_product();
+		if ( $sample ) {
+			$product_id = $sample; }
 		$block_name  = explode( '/', $block->name );
 		$block_name  = $block_name[1];
 		$block_title = $block->block_type->title;
+		if ( ic_epc_full_layout_part_scope() && IC_EPC_Full_Layout_Parts::hidden( $block_name ) ) {
+			return ic_is_rendering_block() ? IC_EPC_Full_Layout_Parts::placeholder( $block_name, $block_title ) : '';
+		}
 		if ( empty( $product_id ) || ! is_ic_product( $product_id ) ) {
 			if ( ic_is_rendering_block() ) {
 				$block_content = $this->block_sample( $attributes, $block_name );
@@ -48,9 +54,14 @@ class IC_EPC_Context_Blocks {
 				return;
 			}
 		} else {
-			$block_content = apply_filters( 'ic_block_content', $block_content, $product_id, $block_name, $attributes );
+			$key = 'block:' . $block->name . ':' . $product_id;
+			if ( ! ic_epc_product_output_guard( $key ) ) {
+				return ''; }
+			try {
+				$block_content = apply_filters( 'ic_block_content', $block_content, $product_id, $block_name, $attributes ); } finally {
+				ic_epc_product_output_guard( $key, false ); }
 		}
-		if ( empty( $block_content ) && ic_is_rendering_block() ) {
+		if ( empty( $block_content ) && ic_is_rendering_block() && ! ( ic_epc_full_layout_part_scope() && ! empty( $attributes['ic_context_id'] ) ) ) {
 			/* translators: %s: block title. */
 			$block_content = '<div style="padding: 20px 10px">' . sprintf( __( '%s will only show up on the product page if the product has the related data assigned.', 'ecommerce-product-catalog' ), $block_title ) . '</div>';
 		}
@@ -231,7 +242,7 @@ class IC_EPC_Context_Blocks {
 	 * @return string
 	 */
 	public function container( $attr, $content, $name, $product_id = null ) {
-		if ( ic_is_rendering_block() ) {
+		if ( ic_is_rendering_block() || IC_EPC_Full_Layout_Renderer::instance()->uses_blocks() ) {
 			return $content;
 		}
 		$wrapper_attributes = get_block_wrapper_attributes();

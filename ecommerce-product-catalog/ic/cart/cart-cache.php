@@ -31,7 +31,7 @@ add_action( 'wp_ajax_ic_get_cart_content', 'ic_ajax_cart_content' );
 
 function ic_ajax_cart_content() {
 	$nonce = isset( $_REQUEST['ic_nonce'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['ic_nonce'] ) ) : '';
-	if ( empty( $nonce ) || ! wp_verify_nonce( $nonce, 'ic_get_cart_content' ) || ( is_user_logged_in() && ! current_user_can( 'read' ) ) ) {
+	if ( empty( $nonce ) || ! wp_verify_nonce( $nonce, 'ic_get_cart_content' ) ) {
 		wp_die( '', '', array( 'response' => 403 ) );
 	}
 	$cart = null;

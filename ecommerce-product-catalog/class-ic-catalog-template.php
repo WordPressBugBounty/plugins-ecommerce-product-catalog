@@ -208,6 +208,9 @@ class IC_Catalog_Template {
 	 * @return string
 	 */
 	public static function product_page_content( $content ) {
+		if ( IC_EPC_Full_Layout_Renderer::instance()->generic_dispatched( $content ) ) {
+			return $content;
+		}
 		$integration_type = get_integration_type();
 		if ( is_main_query() && in_the_loop() && is_ic_product_page() && ! is_ic_shortcode_integration() && ( 'simple' === $integration_type || 'theme' === $integration_type ) ) {
 			remove_filter( 'the_content', array( 'ic_catalog_template', 'product_page_content' ) );

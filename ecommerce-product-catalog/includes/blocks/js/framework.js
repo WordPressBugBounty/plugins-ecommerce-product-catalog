@@ -257,12 +257,19 @@ function ic_register_block(name, context, transform_from) {
             var settings_open = false;
             var settings_content = [];
             var block_data = ic_get_block_data(attributes);
-            props.attributes.ic_context_id = ic_blocks_js_global.context.id;
-            props.attributes.ic_context_post_type = ic_blocks_js_global.context.type;
+            const blockContext = props.context || {};
+            const contextId = Number(blockContext.postId);
+            const hasProductContext = Array.isArray(context) && context.includes('postId') && context.includes('postType') &&
+                Array.isArray(ic_blocks_js_global.product_post_types) && ic_blocks_js_global.product_post_types.includes(blockContext.postType) &&
+                Number.isInteger(contextId) && contextId > 0;
+            const renderAttributes = Object.assign({}, attributes, {
+                ic_context_id: hasProductContext ? contextId : ic_blocks_js_global.context.id,
+                ic_context_post_type: hasProductContext ? blockContext.postType : ic_blocks_js_global.context.type
+            });
             var server_render = el(serverSideRender, {
                 key: subname + '-server-side-renderer',
                 block: name,
-                attributes: props.attributes
+                attributes: renderAttributes
             });
             var output = server_render;
             // var post_data = data.select('core').getEntityRecord('postType', props.context.postType, props.context.postId);
@@ -820,7 +827,7 @@ function ic_register_block(name, context, transform_from) {
                         sidebar_content
                     )
                 );
-                if (((Array.isArray(selectedProduct) && selectedProduct.length === 0)/* || (!selectedProduct && props.context.postType !== 'al_product' && ic_blocks_js_global.context.type !== 'al_product')*/)) {
+                if (Array.isArray(selectedProduct) && selectedProduct.length === 0 && !hasProductContext) {
                     if (settings_content.length === 0) {
                         settings_open = true;
                     }
@@ -1104,16 +1111,26 @@ jQuery(window).on('load',
     }
 );
 
+function ic_block_native_image_edit_owned() {
+    var config = window.icEpcFullLayoutConfig;
+    var editor = window.wp && wp.data && typeof wp.data.select === 'function' && wp.data.select('core/editor');
+    return !!(config && window.icEpcFullLayout && typeof window.icEpcFullLayout.isVirtual === 'function' && window.icEpcFullLayout.isVirtual() && editor && typeof editor.getCurrentPostId === 'function' && editor.getCurrentPostId() === config.id);
+}
+
 function ic_block_meta_values_dynamic() {
     jQuery('.ic-product-meta-field').each(function () {
         jQuery(this).on('change', function () {
             var field_name = jQuery(this).attr('name');
+            if (window.icEpcFullLayout && window.icEpcFullLayout.ownsInlineControl && window.icEpcFullLayout.ownsInlineControl(field_name)) { return; }
             var meta_fields = {};
             meta_fields[field_name] = jQuery(this).val();
             wp.data.dispatch('core/editor').editPost({meta: meta_fields});
         });
     });
     wp.media.featuredImage.frame().on('select', function () {
+        if (ic_block_native_image_edit_owned()) {
+            return;
+        }
         var thumb_id = wp.media.featuredImage.get();
         var field_name = '_thumbnail_id';
         var meta_fields = {};
@@ -1122,6 +1139,9 @@ function ic_block_meta_values_dynamic() {
     });
 
     jQuery('#remove-post-thumbnail').on('click', function () {
+        if (ic_block_native_image_edit_owned()) {
+            return;
+        }
         var field_name = '_thumbnail_id';
         var meta_fields = {};
         meta_fields[field_name] = '';

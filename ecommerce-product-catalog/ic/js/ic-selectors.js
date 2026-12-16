@@ -232,7 +232,7 @@ jQuery( document ).ready(
 			} else if (state !== '' && state !== null && state !== undefined) {
 				selectedValues = [String( state )];
 			}
-			selector.find( '> .ic-div' ).removeClass( 'ic-selected' );
+			selector.find( '> .ic-selector-item' ).removeClass( 'ic-selected' );
 			selector.find( 'input.ic-radio, input.ic-checkbox' ).prop( 'checked', false );
 			selector.find( 'input.ic-radio, input.ic-checkbox' ).each(
 				function () {
@@ -252,7 +252,7 @@ jQuery( document ).ready(
 			let selectors = selectorGroup( selector );
 			if (selector.hasClass( 'ic-selector-qty' )) {
 				let state = selectorDefaultState( selector );
-				if (mode === 'ajax') {
+				if (mode === 'ajax' || selector.hasClass( 'ic-selector-searchable' )) {
 					state = selectorReadState( selector );
 				}
 				selectors.each(
@@ -292,11 +292,15 @@ jQuery( document ).ready(
 				if (checked.length > 0) {
 					selectorWriteState( selector, checked.val() );
 				} else {
-					selectorWriteState( selector, '' );
+					let previous = String( selectorReadState( selector ) );
+					let wasVisible = radioInputs.filter( function () { return String( $( this ).val() ) === previous; } ).length > 0;
+					if (mode !== 'ajax' || wasVisible) {
+						selectorWriteState( selector, '' );
+					}
 				}
 				return;
 			}
-			if (mode === 'ajax') {
+			if (mode === 'ajax' || selector.hasClass( 'ic-selector-searchable' )) {
 				let state = selectorReadState( selector );
 				selectors.each(
 					function () {
@@ -332,11 +336,158 @@ jQuery( document ).ready(
 		}
 		function selectorSetPaginationButtons(selector, targetPage, totalPages) {
 			selector.attr( 'data-ic-page-current', targetPage );
-			selector.find( '.ic-selector-page-number' ).removeClass( 'ic-current' );
-			selector.find( '.ic-selector-page-number[data-ic-page="' + targetPage + '"]' ).addClass( 'ic-current' );
-			selector.find( '.ic-selector-page-prev' ).prop( 'disabled', targetPage === 1 );
-			selector.find( '.ic-selector-page-next' ).prop( 'disabled', targetPage === totalPages );
+			let pagination = selector.children( '.ic-selector-pagination' );
+			if (totalPages > 9) {
+				let pages = [1];
+				let start = Math.max( 2, Math.min( targetPage - 2, totalPages - 4 ) );
+				let end = Math.min( totalPages - 1, Math.max( 5, targetPage + 2 ) );
+				for (let page = start; page <= end; page++) {
+					pages.push( page );
+				}
+				pages.push( totalPages );
+				pagination.find( '.ic-selector-page-number, .ic-selector-page-gap' ).remove();
+				let previous = 0;
+				pages.forEach( function (page) {
+					if (previous && page > previous + 1) {
+						pagination.find( '.ic-selector-page-next' ).before( '<span class="ic-selector-page-gap" aria-hidden="true">…</span>' );
+					}
+					$( '<button type="button" class="ic-button ic-selector-page-number">' ).attr( 'data-ic-page', page ).text( page ).insertBefore( pagination.find( '.ic-selector-page-next' ) );
+					previous = page;
+				} );
+			}
+			pagination.find( '.ic-selector-page-number' ).removeClass( 'ic-current' ).removeAttr( 'aria-current' );
+			pagination.find( '.ic-selector-page-number[data-ic-page="' + targetPage + '"]' ).addClass( 'ic-current' ).attr( 'aria-current', 'page' );
+			pagination.find( '.ic-selector-page-prev' ).prop( 'disabled', targetPage === 1 );
+			pagination.find( '.ic-selector-page-next' ).prop( 'disabled', targetPage === totalPages );
 		}
+		function selectorView(selector) {
+			return {
+				html: selector.children( '.ic-selector-item' ).map( function () { return this.outerHTML; } ).get().join( '' ),
+				pages: parseInt( selector.attr( 'data-ic-pages' ), 10 ) || 1,
+				current_page: parseInt( selector.attr( 'data-ic-page-current' ), 10 ) || 1,
+				pagination: selector.children( '.ic-selector-pagination' ).prop( 'outerHTML' ) || '',
+				status: selector.find( '.ic-selector-search-status' ).text(),
+				empty: ''
+			};
+		}
+		function selectorRender(selector, data) {
+			selector.children( '.ic-selector-item, .ic-selector-pagination' ).remove();
+			let message = selector.children( '.ic-selector-search-message' );
+			message.html( data.empty || '' );
+			if (message.length) {
+				message.after( data.html + ( data.pagination || '' ) );
+			} else {
+				selector.prepend( data.html + ( data.pagination || '' ) );
+			}
+			selector.attr( 'data-ic-pages', data.pages || 1 );
+			selector.find( '.ic-selector-search-status' ).text( data.status || '' );
+			selectorSetPaginationButtons( selector, data.current_page || 1, data.pages || 1 );
+			selectorApplyState( selector );
+		}
+		function selectorCancelPending(selector) {
+			clearTimeout( selector.data( 'icSelectorTimer' ) );
+			selector.removeData( 'icSelectorTimer' );
+			selector.data( 'icSelectorSequence', (selector.data( 'icSelectorSequence' ) || 0) + 1 );
+			let pending = selector.data( 'icSelectorRequest' );
+			if (pending) {
+				pending.abort();
+			}
+			selector.removeData( 'icSelectorRequest' );
+			selector.removeClass( 'ic-selector-pagination-loading' );
+		}
+		function selectorRequest(selector, page, query) {
+			let ajaxUrl = selectorAjaxUrl();
+			let action = selector.attr( 'data-ic-ajax-action' );
+			let nonce = selector.attr( 'data-ic-ajax-nonce' );
+			let context = selector.attr( 'data-ic-ajax-context' );
+			if ( ! ajaxUrl || ! action || ! nonce || ! context) {
+				return;
+			}
+			selectorSyncState( selector );
+			selectorCancelPending( selector );
+			let sequence = selector.data( 'icSelectorSequence' );
+			selector.addClass( 'ic-selector-pagination-loading' );
+			let request = $.ajax( {
+				url: ajaxUrl,
+				method: 'POST',
+				dataType: 'json',
+				data: { action: action, page: page, nonce: nonce, context: context, search: query },
+				success: function (response) {
+					if (selector.data( 'icSelectorSequence' ) !== sequence) {
+						return;
+					}
+					if ( ! response || ! response.success || ! response.data || response.data.html === undefined) {
+						failed();
+						return;
+					}
+					selectorSyncState( selector );
+					selector.attr( 'data-ic-pagination-mode', 'ajax' );
+					selectorRender( selector, response.data );
+					selector.data( 'icSelectorQuery', query );
+					selector.data( 'icSelectorSearchError', false );
+					selector.removeClass( 'ic-selector-pagination-loading' );
+				},
+				error: function (xhr, status) {
+					if (status !== 'abort' && selector.data( 'icSelectorSequence' ) === sequence) {
+						failed();
+					}
+				}
+			} );
+			function failed() {
+				selectorSyncState( selector );
+				let full = selector.data( 'icSelectorFullView' );
+				if (full) {
+					selectorRender( selector, full );
+				}
+				selector.data( 'icSelectorQuery', '' );
+				selector.data( 'icSelectorSearchError', true );
+				selector.find( '.ic-selector-search-status' ).text( selector.attr( 'data-ic-search-error' ) || '' );
+				selector.removeClass( 'ic-selector-pagination-loading' );
+			}
+			selector.data( 'icSelectorRequest', request );
+		}
+		function selectorInitialize(scope) {
+			let selectors = scope.find( '[data-ic-selector-json-name], .ic-selector-searchable' ).add( scope.filter( '[data-ic-selector-json-name], .ic-selector-searchable' ) );
+			selectors.each( function () {
+				let selector = $( this );
+				if (selector.data( 'icSelectorInitialized' )) {
+					return;
+				}
+				selector.data( 'icSelectorInitialized', true );
+				selectorPrepareSharedState( selector );
+				if (selectorMode( selector ) === 'ajax') {
+					selectorApplyState( selector );
+				} else {
+					selectorSyncState( selector );
+				}
+				selector.data( 'icSelectorFullView', selectorView( selector ) );
+				selector.data( 'icSelectorInputQuery', String( selector.find( '.ic-selector-search-input' ).val() || '' ).trim() );
+				selector.find( '.ic-selector-search-input' ).on( 'input.icSelector change.icSelector search.icSelector', function (event) {
+					event.stopImmediatePropagation();
+					let query = String( $( this ).val() ).trim();
+					// Native change/search events may repeat the settled input on blur.
+					if (query === selector.data( 'icSelectorInputQuery' )) {
+						return;
+					}
+					selector.data( 'icSelectorInputQuery', query );
+					selectorCancelPending( selector );
+					if (query.length === 1) {
+						return;
+					}
+					selector.data( 'icSelectorTimer', setTimeout( function () { selectorRequest( selector, 1, query ); }, query ? 500 : 0 ) );
+				} ).on( 'keydown.icSelector', function (event) {
+					if (event.key === 'Enter') {
+						event.preventDefault();
+						event.stopImmediatePropagation();
+						let query = String( $( this ).val() ).trim();
+						if (query.length !== 1 && (selector.data( 'icSelectorSearchError' ) || selector.data( 'icSelectorTimer' ))) {
+							selectorRequest( selector, 1, query );
+						}
+					}
+				} );
+			} );
+		}
+
 		function selectorAjaxUrl() {
 			if (typeof ic_selector_vars !== 'undefined' && ic_selector_vars.ajax_url) {
 				return ic_selector_vars.ajax_url;
@@ -356,11 +507,11 @@ jQuery( document ).ready(
 					$( this ).find( '.ic-selector-name' ).not( '.ic-selected .ic-selector-name' ).hide();
 				}
 			},
-			'.ic-selector-grid > .ic-div'
+			'.ic-selector-grid > .ic-selector-item'
 		);
 		$( 'form' ).on(
 			'click',
-			'.ic-selectable > .ic-div',
+			'.ic-selectable > .ic-selector-item',
 			function (e) {
 				let button = $( this ).find( '.ic-radio' );
 				if (button.closest( '.ic-selectable.ic-disabled-container' ).length > 0) {
@@ -377,12 +528,21 @@ jQuery( document ).ready(
 					$( this ).removeClass( 'ic-selected' );
 					button.closest( '.ic-selected-first' ).removeClass( 'ic-selected-first' );
 					button.closest( '.ic-selected-later' ).removeClass( 'ic-selected-later' );
+					let selector = button.closest( '.ic-selectable' );
+					if (button.is( ':radio' ) && selector.closest( '.ic-selector-collapse-single' ).length && selector.attr( 'data-ic-pagination-mode' ) === 'hidden') {
+						let page = parseInt( $( this ).attr( 'data-ic-page' ), 10 ) || 1;
+						let pages = parseInt( selector.attr( 'data-ic-pages' ), 10 ) || 1;
+						selectorSetPaginationButtons( selector, page, pages );
+						selector.children( '.ic-selector-item[data-ic-page]' ).addClass( 'ic-selector-page-hidden' ).filter( '[data-ic-page="' + page + '"]' ).removeClass( 'ic-selector-page-hidden' );
+						let label = selector.attr( 'data-ic-page-label' ) || 'Page %1$d of %2$d';
+						selector.find( '.ic-selector-search-status' ).text( label.replace( '%1$d', page ).replace( '%2$d', pages ) );
+					}
 					implecode.ic.doAction( 'ic_selector_unselected', button );
 				} else {
 					let container    = button.closest( '.ic-selectable' );
 					let prev_checked = container.find( 'input:checked' );
 					if (button.is( ':radio' )) {
-						container.find( '> .ic-div' ).removeClass( 'ic-selected' );
+						container.find( '> .ic-selector-item' ).removeClass( 'ic-selected' );
 						container.find( '.ic-radio' ).prop( 'checked', false );
 					}
 					button.prop( 'checked', true ).trigger( 'change' );
@@ -436,67 +596,24 @@ jQuery( document ).ready(
 				if ( ! targetPage || targetPage < 1 || targetPage > totalPages) {
 					return;
 				}
-				if (selectorMode( selector ) !== 'ajax') {
+				selectorCancelPending( selector );
+				let query = selector.data( 'icSelectorQuery' ) || '';
+				selector.find( '.ic-selector-search-input' ).val( query );
+				selector.data( 'icSelectorInputQuery', query );
+				if (selectorMode( selector ) !== 'ajax' && ! selector.data( 'icSelectorQuery' )) {
 					selectorSetPaginationButtons( selector, targetPage, totalPages );
+					let label = selector.attr( 'data-ic-page-label' ) || '';
+					selector.find( '.ic-selector-search-status' ).text( label.replace( '%1$d', targetPage ).replace( '%2$d', totalPages ) );
 					selector.find( '> .ic-selector-item[data-ic-page]' ).addClass( 'ic-selector-page-hidden' );
 					selector.find( '> .ic-selector-item[data-ic-page="' + targetPage + '"]' ).removeClass( 'ic-selector-page-hidden' );
 					return;
 				}
-				if (selector.hasClass( 'ic-selector-pagination-loading' )) {
-					return;
-				}
-				let ajaxUrl = selectorAjaxUrl();
-				if ( ! ajaxUrl) {
-					return;
-				}
-				let action  = selector.attr( 'data-ic-ajax-action' );
-				let nonce   = selector.attr( 'data-ic-ajax-nonce' );
-				let context = selector.attr( 'data-ic-ajax-context' );
-				if ( ! action || ! nonce || ! context) {
-					return;
-				}
-				selector.addClass( 'ic-selector-pagination-loading' );
-				$.post(
-					ajaxUrl,
-					{
-						action: action,
-						page: targetPage,
-						nonce: nonce,
-						context: context
-					},
-					function (response) {
-						if ( ! response || ! response.success || ! response.data || response.data.html === undefined) {
-							selector.removeClass( 'ic-selector-pagination-loading' );
-							return;
-						}
-						selector.find( '> .ic-selector-item' ).remove();
-						selector.find( '> .ic-selector-pagination' ).before( response.data.html );
-						selectorSetPaginationButtons( selector, targetPage, totalPages );
-						selectorApplyState( selector );
-						selector.removeClass( 'ic-selector-pagination-loading' );
-					},
-					'json'
-				).fail(
-					function () {
-						selector.removeClass( 'ic-selector-pagination-loading' );
-					}
-				);
+				selectorRequest( selector, targetPage, query );
 			}
 		);
-		$( '[data-ic-selector-json-name]' ).each(
-			function () {
-				selectorPrepareSharedState( $( this ) );
-			}
-		);
-		$( '[data-ic-selector-json-name]' ).each(
-			function () {
-				let selector = $( this );
-				if (selectorMode( selector ) === 'ajax') {
-					selectorApplyState( selector );
-				} else {
-					selectorSyncState( selector );
-				}
-			}
-		);
+		selectorInitialize( $( document ) );
+		if (typeof implecode !== 'undefined' && implecode.ic) {
+			implecode.ic.addAction( 'ic_screen_updated', function (container) { selectorInitialize( container ); } );
+		}
 	}
 );

@@ -425,18 +425,18 @@ class ic_cart {
 			$total_net                        = price_format( $total, 1, 0 );
 			$products_table                  .= apply_filters( 'ic_before_cart_total', '', $total, $tax );
 			if ( ! empty( $total_net ) ) {
-				$products_table .= '<tr class="new_section ic-cart-summary-row ic-cart-total-net-row"><td colspan="' . $colspan . '" class="currency-td"><input type="hidden" name="currency_code" value="' . get_product_currency_code() . '"><input type="hidden" hidden name="total_net" value="' . apply_filters( 'ic_cart_calc_total_net', price_format( $total, 1, 0 ) ) . '" />' . apply_filters( 'ic_cart_total_net_label', $label, $price, $cart, $settings ) . '</td><td class="total_net">' . $currency . apply_filters( 'cart_table_total_net', $total_net, $total ) . '</td></tr>';
+				$products_table .= '<tr class="new_section ic-cart-summary-row ic-cart-total-net-row"><td colspan="' . $colspan . '" class="currency-td"><input type="hidden" name="currency_code" value="' . get_product_currency_code() . '"><input type="hidden" hidden name="total_net" value="' . apply_filters( 'ic_cart_calc_total_net', price_format( $total, 1, 0 ) ) . '" />' . apply_filters( 'ic_cart_total_net_label', $label, $price, $cart, $settings ) . '</td><td class="total_net">' . ( false === $total || ( is_numeric( $total ) && 0.0 === (float) $total ) ? '' : $currency ) . apply_filters( 'cart_table_total_net', $total_net, $total ) . '</td></tr>';
 			}
 			if ( ! empty( $tax_rate['tax_rate'] ) ) {
 				$current_cart_tax = ic_cart_get_tax( true );
 				if ( is_array( $current_cart_tax ) ) {
 					foreach ( $current_cart_tax as $rate => $tax_sum ) {
-						$products_table .= '<tr class="order-checkout-tax ic-cart-summary-row ic-cart-total-tax-row"><td colspan="' . $colspan . '" class="currency-vat">' . $tax_rate['tax_label'] . ' ' . floatval( $rate ) . '% = ' . '</td><td class="total_vat">' . $currency . apply_filters( 'cart_table_total_tax', price_format( $tax_sum, 1, 0 ), $tax_sum ) . '</td></tr>';
+						$products_table .= '<tr class="order-checkout-tax ic-cart-summary-row ic-cart-total-tax-row"><td colspan="' . $colspan . '" class="currency-vat">' . $tax_rate['tax_label'] . ' ' . floatval( $rate ) . '% = ' . '</td><td class="total_vat">' . ( false === $tax_sum || ( is_numeric( $tax_sum ) && 0.0 === (float) $tax_sum ) ? '' : $currency ) . apply_filters( 'cart_table_total_tax', price_format( $tax_sum, 1, 0 ), $tax_sum ) . '</td></tr>';
 					}
 				}
 				$total_with_tax  = $total + $tax;
 				$products_table .= '<tr class="section_sep ic-cart-summary-row"><td td colspan="' . $colspan . '"></td><td></td></tr>';
-				$products_table .= '<tr class="new_section ic-cart-summary-row ic-cart-total-gross-row"><td colspan="' . $colspan . '" class="currency-gross"><input type="hidden" hidden name="total_with_tax" value="' . apply_filters( 'ic_cart_calc_total', price_format( $total_with_tax, 1, 0 ) ) . '" />' . $settings['summary_total_gross_label'] . '</td><td class="total_gross">' . $currency . apply_filters( 'cart_table_total_gross', price_format( $total_with_tax, 1, 0 ), $total_with_tax ) . '</td></tr>';
+				$products_table .= '<tr class="new_section ic-cart-summary-row ic-cart-total-gross-row"><td colspan="' . $colspan . '" class="currency-gross"><input type="hidden" hidden name="total_with_tax" value="' . apply_filters( 'ic_cart_calc_total', price_format( $total_with_tax, 1, 0 ) ) . '" />' . $settings['summary_total_gross_label'] . '</td><td class="total_gross">' . ( false === $total_with_tax || ( is_numeric( $total_with_tax ) && 0.0 === (float) $total_with_tax ) ? '' : $currency ) . apply_filters( 'cart_table_total_gross', price_format( $total_with_tax, 1, 0 ), $total_with_tax ) . '</td></tr>';
 			}
 			$products_table .= apply_filters( 'ic_after_cart_total', '', $total, $tax, $cart, $settings );
 		}
@@ -952,6 +952,9 @@ function ic_cart_content( $json = null, $cart = 'cart_content' ) {
  * @return type
  */
 function ic_cart_products_array( $cart_content = null, $cart = null ) {
+	if ( empty( $cart ) ) {
+		$cart = 'cart_content';
+	}
 	if ( $cart_content == '' ) {
 		$cart_content = ic_cart_content( true, $cart );
 	}

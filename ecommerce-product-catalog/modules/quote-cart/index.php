@@ -169,6 +169,22 @@ class ic_simple_quote_cart {
 		}
 	}
 
+	/**
+	 * Render the Full layout action independently of the price part.
+	 *
+	 * @param int $product_id Product identifier.
+	 */
+	public function show_full_layout_button( $product_id ) {
+		add_filter( 'product_price', array( $this, 'enable_price' ) );
+		add_filter( 'is_ic_price_enabled', array( $this, 'return_true' ) );
+		try {
+			ic_cart_add_button( 1, 0, 1, $product_id );
+		} finally {
+			remove_filter( 'product_price', array( $this, 'enable_price' ) );
+			remove_filter( 'is_ic_price_enabled', array( $this, 'return_true' ) );
+		}
+	}
+
 	function enable_price( $price ) {
 		if ( empty( $price ) ) {
 			return ' ';

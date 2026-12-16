@@ -163,9 +163,10 @@ if ( ! class_exists( 'IC_Settings_Lock', false ) ) {
 		 * @param string $feature Feature key.
 		 * @param string $note_id Note element ID.
 		 * @param array  $extensions Optional extension names.
+		 * @param bool   $other_extensions Mention other premium extensions.
 		 * @return string
 		 */
-		public static function note( $feature, $note_id, $extensions = array() ) {
+		public static function note( $feature, $note_id, $extensions = array(), $other_extensions = true ) {
 			self::enqueue();
 			if ( empty( $extensions ) ) {
 				$extensions = apply_filters( 'ic_settings_lock_extension_names', array(), self::key( $feature ) );
@@ -181,7 +182,7 @@ if ( ! class_exists( 'IC_Settings_Lock', false ) ) {
 			}
 			if ( $names ) {
 				/* translators: %s: Comma separated extension names. */
-				$text = sprintf( esc_html__( 'Available with %s and other premium extensions.', 'ecommerce-product-catalog' ), implode( ', ', $names ) );
+				$text = $other_extensions ? sprintf( esc_html__( 'Available with %s and other premium extensions.', 'ecommerce-product-catalog' ), implode( ', ', $names ) ) : sprintf( esc_html__( 'Available with %s.', 'ecommerce-product-catalog' ), implode( ', ', $names ) );
 			} else {
 				$text = esc_html__( 'Available with premium extensions.', 'ecommerce-product-catalog' );
 			}

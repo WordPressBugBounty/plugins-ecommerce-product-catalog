@@ -1,0 +1,1 @@
+{"apiVersion":3,"name":"ic-epc/tab","title":"Tab","category":"ic-epc-product-page-parts","icon":"index-card","parent":["ic-epc/tabs"],"attributes":{"title":{"type":"string","default":""},"tabId":{"type":"string"},"legacyOrigin":{"type":"object"}},"supports":{"html":false,"reusable":false}}

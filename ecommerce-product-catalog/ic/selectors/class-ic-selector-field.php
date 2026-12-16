@@ -53,6 +53,7 @@ if ( ! class_exists( 'IC_Selector_Field' ) ) {
 					'fallback_limit' => 0,
 					'attributes'     => array(),
 					'allow_clear'    => false,
+					'show_id'        => true,
 					'clear_label'    => '',
 				)
 			);
@@ -166,6 +167,7 @@ if ( ! class_exists( 'IC_Selector_Field' ) ) {
 					'data-error'       => true,
 					'data-more'        => true,
 					'data-allow-clear' => true,
+					'data-show-id'     => true,
 					'data-clear-label' => true,
 				),
 				'select' => array(
@@ -214,6 +216,9 @@ if ( ! class_exists( 'IC_Selector_Field' ) ) {
 				'data-error'       => __( 'The list could not be loaded.', 'ecommerce-product-catalog' ),
 				'data-more'        => __( 'Load more', 'ecommerce-product-catalog' ),
 			);
+			if ( ! $args['show_id'] ) {
+				$attributes['data-show-id'] = '0';
+			}
 			if ( ! $args['multiple'] && ! empty( $args['allow_clear'] ) && empty( $args['required'] ) && empty( $args['disabled'] ) ) {
 				$attributes['data-allow-clear'] = '1';
 				$attributes['data-clear-label'] = '' !== (string) $args['clear_label'] ? (string) $args['clear_label'] : __( 'Clear selection', 'ecommerce-product-catalog' );

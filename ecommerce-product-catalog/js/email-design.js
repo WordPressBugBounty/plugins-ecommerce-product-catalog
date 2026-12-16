@@ -2,9 +2,6 @@
 (function ($) {
     'use strict';
     $(function () {
-        $(document).on('click', '.ic-email-design-notice .notice-dismiss', function () {
-            $.post(icEmailDesign.ajaxUrl, {action: 'ic_email_design_dismiss', _wpnonce: icEmailDesign.nonce});
-        });
         var form = $('#ic-email-design-form');
         if (!form.length) { return; }
         function updateHeaderFields() {

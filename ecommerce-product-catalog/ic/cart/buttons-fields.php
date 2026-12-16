@@ -197,7 +197,7 @@ add_action( 'wp_ajax_ic_shopping_add_cart_get', 'ic_ajax_shopping_add_cart_get' 
  */
 function ic_ajax_shopping_add_cart_get() {
 	$nonce = isset( $_REQUEST['ic_nonce'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['ic_nonce'] ) ) : '';
-	if ( empty( $nonce ) || ! wp_verify_nonce( $nonce, 'ic_shopping_add_cart_get' ) || ( is_user_logged_in() && ! current_user_can( 'read' ) ) ) {
+	if ( empty( $nonce ) || ! wp_verify_nonce( $nonce, 'ic_shopping_add_cart_get' ) ) {
 		wp_die( '', '', array( 'response' => 403 ) );
 	}
 	$args = isset( $_POST['args'] ) && is_array( $_POST['args'] ) ? map_deep( wp_unslash( $_POST['args'] ), 'sanitize_text_field' ) : array();

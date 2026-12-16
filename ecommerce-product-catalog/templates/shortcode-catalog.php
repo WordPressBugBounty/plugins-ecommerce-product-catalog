@@ -183,16 +183,17 @@ class IC_Shortcode_Catalog {
 	}
 
 	// phpcs:ignore Squiz.Commenting.FunctionComment.Missing -- Legacy template method.
-	public function is_ajax_inside_shortcode( $ajax_query_vars, $params, $pre_ajax_query_vars ) {
-		if ( ! empty( $pre_ajax_query_vars['page_id'] ) ) {
-			$listing_id = get_product_listing_id();
-			if ( $listing_id === $pre_ajax_query_vars['page_id'] ) {
-				return;
-			}
-			$post = get_post( $pre_ajax_query_vars['page_id'] );
-			if ( isset( $post->post_content ) && ic_has_page_catalog_shortcode( $post ) && is_product_filters_active() ) {
-				ic_save_global( 'inside_show_catalog_shortcode', 1 );
-			}
+	public function is_ajax_inside_shortcode( $ajax_query_vars = array(), $params = array(), $pre_ajax_query_vars = array() ) {
+		if ( empty( $pre_ajax_query_vars['page_id'] ) ) {
+			return;
+		}
+		$listing_id = get_product_listing_id();
+		if ( $listing_id === $pre_ajax_query_vars['page_id'] ) {
+			return;
+		}
+		$post = get_post( $pre_ajax_query_vars['page_id'] );
+		if ( isset( $post->post_content ) && ic_has_page_catalog_shortcode( $post ) && is_product_filters_active() ) {
+			ic_save_global( 'inside_show_catalog_shortcode', 1 );
 		}
 	}
 
@@ -697,6 +698,9 @@ class IC_Shortcode_Catalog {
 
 	// phpcs:ignore Squiz.Commenting.FunctionComment.Missing -- Legacy template method.
 	public function catalog_shortcode() {
+		if ( IC_EPC_Full_Layout_Renderer::instance()->is_active( ic_get_product_id() ) ) {
+			return '';
+		}
 		if ( $this->is_inside_shortcode() ) {
 			return;
 		}
@@ -880,43 +884,84 @@ class IC_Shortcode_Catalog {
 
 			return;
 		}
-		$class_exists = ic_get_global( 'ic_post_class_exists' );
-		if ( is_ic_admin() ) {
-			$class_exists = true;
+		$renderer = IC_EPC_Full_Layout_Renderer::instance();
+		if ( 'product_page' === $id && $renderer->is_active( ic_get_product_id() ) ) {
+			return;
 		}
-		if ( false === $class_exists ) {
+		$page_path = 'product_page' === $id ? $this->resolve_product_page_path() : null;
+		if ( $page_path ) {
+			$renderer->begin_shell( ic_get_product_id(), $page_path['standard'] );
+		}
+		try {
+			$class_exists = ic_get_global( 'ic_post_class_exists' );
+			if ( is_ic_admin() ) {
+				$class_exists = true;
+			}
+			$full_layout = 'product_page' === $id && $renderer->uses_blocks();
+			if ( false === $class_exists ) {
 			?>
 			<div id="<?php echo esc_attr( $id ); ?>" <?php post_class(); ?>>
 			<?php
-		}
-		echo '<div class="ic-catalog-container">';
-		if ( 'product_listing' === $id ) {
-			$this->product_listing();
-		} else {
-			$this->product_page();
-		}
-		echo '</div>';
+			}
+			echo $full_layout ? '<div class="ic-catalog-container ic-epc-full-layout">' : '<div class="ic-catalog-container">';
+			if ( 'product_listing' === $id ) {
+				$this->product_listing();
+			} else {
+				$this->product_page( $page_path );
+			}
+			echo '</div>';
 
-		if ( false === $class_exists ) {
-			?>
+			if ( false === $class_exists ) {
+				?>
 			</div>
 			<?php
+			}
+		} finally {
+			if ( $page_path ) {
+				$renderer->end_shell();
+			}
 		}
 	}
 
 	// phpcs:ignore Squiz.Commenting.FunctionComment.Missing -- Legacy template method.
-	public function product_page() {
-		do_action( 'before_product_page' );
-		$path = $this->get_custom_product_page_path();
-		if ( file_exists( $path ) ) {
-			ob_start();
-			include apply_filters( 'content_product_adder_path', $path );
-			$product_page = ob_get_clean();
-			echo do_shortcode( $product_page );
-		} else {
-			include apply_filters( 'content_product_adder_path', AL_BASE_TEMPLATES_PATH . '/templates/full/shortcode-product-page.php' );
+	public function product_page( $resolved = null ) {
+		$renderer = IC_EPC_Full_Layout_Renderer::instance();
+		if ( $renderer->is_active( ic_get_product_id() ) ) {
+			return;
 		}
-		do_action( 'after_product_page' );
+		$resolved = null === $resolved ? $this->resolve_product_page_path() : $resolved;
+		$renderer->begin_shell( ic_get_product_id(), $resolved['standard'] );
+		try {
+			do_action( 'before_product_page' );
+			if ( $resolved['custom'] ) {
+				ob_start();
+				include $resolved['path'];
+				$product_page = ob_get_clean();
+				echo do_shortcode( $product_page );
+			} else {
+				include $resolved['path'];
+			}
+			do_action( 'after_product_page' );
+		} finally {
+			$renderer->end_shell();
+		}
+	}
+
+	/**
+	 * Resolve the single PHP template exactly once before its wrapper.
+	 *
+	 * @return array Path and ownership.
+	 */
+	private function resolve_product_page_path() {
+		$path     = $this->get_custom_product_page_path();
+		$custom   = file_exists( $path );
+		$default  = AL_BASE_TEMPLATES_PATH . '/templates/full/shortcode-product-page.php';
+		$resolved = apply_filters( 'content_product_adder_path', $custom ? $path : $default );
+		return array(
+			'path'     => $resolved,
+			'custom'   => $custom,
+			'standard' => ! $custom && $resolved === $default,
+		);
 	}
 
 	// phpcs:ignore Squiz.Commenting.FunctionComment.Missing -- Legacy template method.
@@ -1384,7 +1429,7 @@ class IC_Shortcode_Catalog {
 			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Legacy shortcode flow requires overriding the main query.
 			$pre_post = $this->get_pre_shortcode_query();
 			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Legacy shortcode flow requires overriding the main query object.
-			$wp_query = $this->main_listing_query();
+			$wp_query     = $this->main_listing_query();
 			$listing_post = $this->listing_post();
 			$listing_post = $this->prepare_product_search_render_post( $listing_post, $pre_post );
 			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Legacy shortcode flow requires overriding the current post.

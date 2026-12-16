@@ -21,7 +21,7 @@ add_action( 'wp_ajax_nopriv_get_viariation_details', 'ic_ajax_get_viariation_det
  */
 function ic_ajax_get_viariation_details() {
 	$nonce = isset( $_POST['ic_nonce'] ) ? sanitize_text_field( wp_unslash( $_POST['ic_nonce'] ) ) : '';
-	if ( empty( $nonce ) || ! wp_verify_nonce( $nonce, 'ic_variation_lookup' ) || ( is_user_logged_in() && ! current_user_can( 'read' ) ) ) {
+	if ( empty( $nonce ) || ! wp_verify_nonce( $nonce, 'ic_variation_lookup' ) ) {
 		wp_die( -1, 403 );
 	}
 	if ( ! isset( $_POST['selected_variation'] ) ) {

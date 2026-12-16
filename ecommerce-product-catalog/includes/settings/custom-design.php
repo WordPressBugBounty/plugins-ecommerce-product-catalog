@@ -78,30 +78,30 @@ function ic_epc_shared_archive_design_settings_page() {
 
 		$page = new IC_Settings_Page(
 			array(
-				'title'              => __( 'Design Settings', 'ecommerce-product-catalog' ),
-				'option_group'       => 'product_design',
-				'option_name'        => 'archive_template',
-				'registered_options' => array(
+				'title'                            => __( 'Design Settings', 'ecommerce-product-catalog' ),
+				'option_group'                     => 'product_design',
+				'option_name'                      => 'archive_template',
+				'registered_options'               => array(
 					'archive_template',
 					'modern_grid_settings',
 					'classic_grid_settings',
 					'classic_list_settings',
 				),
-				'submenu'            => 'archive-design',
-				'screen'             => 'product-settings.php',
-				'screen_tab'         => 'design-settings',
-				'screen_tab_label'   => __( 'Catalog Design', 'ecommerce-product-catalog' ),
-				'screen_tab_menu_item_id' => 'design-settings',
-				'screen_tab_query_args' => array(
+				'submenu'                          => 'archive-design',
+				'screen'                           => 'product-settings.php',
+				'screen_tab'                       => 'design-settings',
+				'screen_tab_label'                 => __( 'Catalog Design', 'ecommerce-product-catalog' ),
+				'screen_tab_menu_item_id'          => 'design-settings',
+				'screen_tab_query_args'            => array(
 					'submenu' => 'archive-design',
 				),
 				'screen_tab_content_wrapper_class' => 'design-product-settings',
-				'screen_submenu_label' => __( 'Listing Design', 'ecommerce-product-catalog' ),
-				'submenu_item_id'    => 'archive-design',
-				'container_class'    => 'setting-content submenu',
-				'settings'           => $page_settings,
-				'content_settings'   => array(),
-				'sections'           => array(
+				'screen_submenu_label'             => __( 'Listing Design', 'ecommerce-product-catalog' ),
+				'submenu_item_id'                  => 'archive-design',
+				'container_class'                  => 'setting-content submenu',
+				'settings'                         => $page_settings,
+				'content_settings'                 => array(),
+				'sections'                         => array(
 					array(
 						'title'       => __( 'Listing Design', 'ecommerce-product-catalog' ),
 						'table_class' => 'IC_Settings_Design_Table',
@@ -110,10 +110,10 @@ function ic_epc_shared_archive_design_settings_page() {
 						),
 					),
 				),
-				'helpers'            => array(
+				'helpers'                          => array(
 					'ic_epc_main_helper',
 				),
-				'submit_label'       => __( 'Save changes', 'ecommerce-product-catalog' ),
+				'submit_label'                     => __( 'Save changes', 'ecommerce-product-catalog' ),
 			)
 		);
 	}
@@ -133,39 +133,39 @@ function ic_epc_shared_single_design_settings_page() {
 
 		$page = new IC_Settings_Page(
 			array(
-				'title'              => __( 'Design Settings', 'ecommerce-product-catalog' ),
-				'option_group'       => 'single_design',
-				'option_name'        => 'multi_single_options',
-				'registered_options' => array(
+				'title'                            => __( 'Design Settings', 'ecommerce-product-catalog' ),
+				'option_group'                     => 'single_design',
+				'option_name'                      => 'multi_single_options',
+				'registered_options'               => array(
 					'catalog_lightbox',
 					'catalog_magnifier',
 					'multi_single_options',
 					'default_product_thumbnail',
 					'ic_default_product_image_id',
 				),
-				'submenu'            => 'single-design',
-				'screen'             => 'product-settings.php',
-				'screen_tab'         => 'design-settings',
-				'screen_tab_label'   => __( 'Catalog Design', 'ecommerce-product-catalog' ),
-				'screen_tab_menu_item_id' => 'design-settings',
-				'screen_tab_query_args' => array(
+				'submenu'                          => 'single-design',
+				'screen'                           => 'product-settings.php',
+				'screen_tab'                       => 'design-settings',
+				'screen_tab_label'                 => __( 'Catalog Design', 'ecommerce-product-catalog' ),
+				'screen_tab_menu_item_id'          => 'design-settings',
+				'screen_tab_query_args'            => array(
 					'submenu' => 'archive-design',
 				),
 				'screen_tab_content_wrapper_class' => 'design-product-settings',
-				'screen_submenu_label' => __( 'Single Page Design', 'ecommerce-product-catalog' ),
-				'submenu_item_id'    => 'single-design',
-				'container_class'    => 'setting-content submenu',
-				'settings'           => $page_settings,
-				'content_settings'   => array(),
-				'sections'           => ic_epc_single_design_settings_page_sections( $page_settings ),
-				'helpers'            => array(
+				'screen_submenu_label'             => __( 'Single Page Design', 'ecommerce-product-catalog' ),
+				'submenu_item_id'                  => 'single-design',
+				'container_class'                  => 'setting-content submenu',
+				'settings'                         => $page_settings,
+				'content_settings'                 => array(),
+				'sections'                         => ic_epc_single_design_settings_page_sections( $page_settings ),
+				'helpers'                          => array(
 					'ic_epc_main_helper',
 					array(
 						'callback' => 'ic_epc_doc_helper',
 						'args'     => array( __( 'gallery', 'ecommerce-product-catalog' ), 'product-gallery' ),
 					),
 				),
-				'submit_label'       => __( 'Save changes', 'ecommerce-product-catalog' ),
+				'submit_label'                     => __( 'Save changes', 'ecommerce-product-catalog' ),
 			)
 		);
 	}
@@ -185,31 +185,31 @@ function ic_epc_shared_design_schemes_settings_page() {
 
 		$page = new IC_Settings_Page(
 			array(
-				'title'              => __( 'Design Settings', 'ecommerce-product-catalog' ),
-				'option_group'       => 'design_schemes',
-				'option_name'        => 'design_schemes',
-				'registered_options' => array(
+				'title'                            => __( 'Design Settings', 'ecommerce-product-catalog' ),
+				'option_group'                     => 'design_schemes',
+				'option_name'                      => 'design_schemes',
+				'registered_options'               => array(
 					'design_schemes',
 				),
-				'submenu'            => 'design-schemes',
-				'screen'             => 'product-settings.php',
-				'screen_tab'         => 'design-settings',
-				'screen_tab_label'   => __( 'Catalog Design', 'ecommerce-product-catalog' ),
-				'screen_tab_menu_item_id' => 'design-settings',
-				'screen_tab_query_args' => array(
+				'submenu'                          => 'design-schemes',
+				'screen'                           => 'product-settings.php',
+				'screen_tab'                       => 'design-settings',
+				'screen_tab_label'                 => __( 'Catalog Design', 'ecommerce-product-catalog' ),
+				'screen_tab_menu_item_id'          => 'design-settings',
+				'screen_tab_query_args'            => array(
 					'submenu' => 'archive-design',
 				),
 				'screen_tab_content_wrapper_class' => 'design-product-settings',
-				'screen_submenu_label' => __( 'Design Schemes', 'ecommerce-product-catalog' ),
-				'submenu_item_id'    => 'design-schemes',
-				'container_class'    => 'setting-content submenu',
-				'settings'           => $page_settings,
-				'content_settings'   => array(),
-				'sections'           => ic_epc_design_schemes_settings_page_sections( $page_settings ),
-				'helpers'            => array(
+				'screen_submenu_label'             => __( 'Design Schemes', 'ecommerce-product-catalog' ),
+				'submenu_item_id'                  => 'design-schemes',
+				'container_class'                  => 'setting-content submenu',
+				'settings'                         => $page_settings,
+				'content_settings'                 => array(),
+				'sections'                         => ic_epc_design_schemes_settings_page_sections( $page_settings ),
+				'helpers'                          => array(
 					'ic_epc_main_helper',
 				),
-				'submit_label'       => __( 'Save changes', 'ecommerce-product-catalog' ),
+				'submit_label'                     => __( 'Save changes', 'ecommerce-product-catalog' ),
 			)
 		);
 	}
@@ -695,6 +695,9 @@ function ic_epc_single_page_template_table_settings( $page_settings ) {
 		)
 	);
 
+	if ( ic_epc_full_layout_editor_available() && isset( $template_options['boxed'] ) ) {
+		$template_options['boxed'] .= '<span class="description" style="display:block">' . esc_html__( 'Products that use the block layout show tabs where their layout has a Product Tabs block.', 'ecommerce-product-catalog' ) . '</span>';
+	}
 	return array(
 		'rows'                 => array(
 			array(
@@ -726,6 +729,10 @@ function ic_epc_render_product_gallery_table_after( $settings ) {
  * @return void
  */
 function ic_epc_render_single_page_template_table_after() {
+	$settings = get_multiple_settings();
+	if ( ic_epc_full_layout_product_editor_available() && 'full' === $settings['edit_mode'] ) {
+		echo '<p class="description">' . esc_html__( 'Products using the block layout use this style; their structure comes from their blocks.', 'ecommerce-product-catalog' ) . '</p>';
+	}
 	do_action( 'single_product_design' );
 }
 

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://schemas.wp.org/trunk/block.json",
+  "apiVersion": 3,
+  "name": "ic-epc/description",
+  "version": "1.0.0",
+  "title": "Description",
+  "category": "widgets",
+  "textdomain": "ecommerce-product-catalog",
+  "editorScript": "ic-epc-description",
+  "supports": {
+    "inserter": false,
+    "html": false,
+    "reusable": false,
+    "customClassName": false
+  }
+}

@@ -291,6 +291,14 @@ if ( ! class_exists( 'IC_Html_Util' ) ) {
 				$default_attr
 			);
 
+			$auto_id        = in_array( $type, array( 'checkbox', 'radio' ), true ) && ! empty( $label ) && empty( $options ) && '' === (string) $attr['id'];
+			$restore_fix_id = $this->fix_id;
+			if ( $auto_id ) {
+				$attr['id'] = wp_unique_id( 'ic-input-' );
+				// Keep this generated input/label pair identical without touching legacy explicit IDs.
+				$this->fix_id = false;
+			}
+
 			$preserve_empty_checkbox_value = ! empty( $attr['_ic_preserve_empty_value'] );
 			unset( $attr['_ic_preserve_empty_value'] );
 			if ( ! empty( $required ) ) {
@@ -340,6 +348,10 @@ if ( ! class_exists( 'IC_Html_Util' ) ) {
 			if ( ( $type === 'radio' || $type === 'checkbox' ) && ! empty( $label ) && empty( $options ) ) {
 				$return .= $this->label( $label, $attr['id'] );
 			}
+			if ( $auto_id ) {
+				$this->fix_id = $restore_fix_id;
+			}
+
 			if ( ! empty( $comment ) ) {
 				$return .= $this->span( $comment, 'ic-input-comment' );
 			}

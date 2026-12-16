@@ -82,6 +82,7 @@
 		this.perPage = parseInt(data(container, 'per-page', '20'), 10) || 20;
 		this.placeholder = data(container, 'placeholder', '');
 		this.multiple = data(container, 'multiple', '0') === '1' || this.select.multiple;
+		this.showId = data(container, 'show-id', '1') !== '0';
 		this.allowClear = !this.multiple && data(container, 'allow-clear', '0') === '1' && !this.select.disabled;
 		this.strings = {
 			searching: data(container, 'searching', 'Searching...'),
@@ -363,7 +364,9 @@
 			item.setAttribute('data-value', result.id);
 			item.setAttribute('data-label', result.text);
 			item.appendChild(make('span', 'ic-selector-result-label', result.text));
-			item.appendChild(make('span', 'ic-selector-result-id', '#' + result.id));
+			if (self.showId) {
+				item.appendChild(make('span', 'ic-selector-result-id', '#' + result.id));
+			}
 			self.list.appendChild(item);
 		});
 

@@ -15,14 +15,14 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 if ( ! function_exists( 'ic_verify_public_cart_nonce' ) ) {
 	/**
-	 * Verifies a public cart nonce and authorizes logged-in callers.
+	 * Verifies the action nonce for public cart AJAX.
 	 *
 	 * @param string $action Nonce action.
 	 * @return void
 	 */
 	function ic_verify_public_cart_nonce( $action ) {
 		$nonce = isset( $_REQUEST['ic_nonce'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['ic_nonce'] ) ) : '';
-		if ( empty( $nonce ) || ! wp_verify_nonce( $nonce, $action ) || ( is_user_logged_in() && ! current_user_can( 'read' ) ) ) {
+		if ( empty( $nonce ) || ! wp_verify_nonce( $nonce, $action ) ) {
 			wp_die( '', '', array( 'response' => 403 ) );
 		}
 	}
@@ -30,7 +30,7 @@ if ( ! function_exists( 'ic_verify_public_cart_nonce' ) ) {
 
 class ic_cart_ajax {
 	/**
-	 * Verifies a public cart request and authorizes logged-in callers.
+	 * Verifies the action nonce for a public cart request.
 	 *
 	 * @param string $action Nonce action.
 	 * @return void
@@ -103,10 +103,10 @@ class ic_cart_ajax {
 	 */
 	function add_to_cart() {
 		$this->verify_public_request( 'ic_add_to_cart' );
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- verify_public_nonce() validates the action-specific cart nonce before dispatch; logged-in calls also require the read capability.
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- verify_public_request() checks the action-specific cart nonce before the callback uses the payload.
 		if ( isset( $_POST['add_cart_data'] ) ) {
 			$params    = array();
-			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- verify_public_nonce() validates the action-specific cart nonce before dispatch; logged-in calls also require the read capability.
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- verify_public_request() checks the action-specific cart nonce before the callback uses the payload.
 			$ajax_post = $_POST;
 			// phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- The structured request value is shape-checked, unslashed once, and normalized by the field-specific downstream parser before use.
 			parse_str( wp_unslash( $_POST['add_cart_data'] ), $params );
@@ -116,11 +116,11 @@ class ic_cart_ajax {
 			// filters and to the widget/container/icon branches below, all of which run before
 			// content() re-parses the payload and merges its own sanitized copy over the top.
 			// $ajax_post is snapshotted above, so it keeps the pre-merge $_POST either way.
-			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- verify_public_nonce() validates the action-specific cart nonce before dispatch; logged-in calls also require the read capability.
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- verify_public_request() checks the action-specific cart nonce before the callback uses the payload.
 			$_POST = array_merge( $_POST, ic_cart_sanitize_parsed_data( $params ) );
-			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- verify_public_nonce() validates the action-specific cart nonce before dispatch; logged-in calls also require the read capability.
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- verify_public_request() checks the action-specific cart nonce before the callback uses the payload.
 			if ( isset( $_POST['ic_cart_name'] ) ) {
-				// phpcs:ignore WordPress.Security.NonceVerification.Missing -- verify_public_nonce() validates the action-specific cart nonce before dispatch; logged-in calls also require the read capability.
+				// phpcs:ignore WordPress.Security.NonceVerification.Missing -- verify_public_request() checks the action-specific cart nonce before the callback uses the payload.
 				$cart_name = sanitize_text_field( wp_unslash( $_POST['ic_cart_name'] ) );
 			} else {
 				$cart_name = 'cart_content';
@@ -175,7 +175,7 @@ class ic_cart_ajax {
 
 	function get_cart_button() {
 		$this->verify_public_request( 'ic_get_cart_button' );
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- verify_public_nonce() validates the action-specific cart nonce before dispatch; logged-in calls also require the read capability.
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- verify_public_request() checks the action-specific cart nonce before the callback uses the payload.
 		$label = isset( $_POST['label'] ) ? esc_html( sanitize_text_field( wp_unslash( $_POST['label'] ) ) ) : '';
 		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Cart button constructor escapes dynamic leaves and returns trusted form controls; post KSES removes them.
 		echo ic_shopping_cart_button( false, $label );
@@ -197,12 +197,12 @@ class ic_cart_ajax {
 	 * @return void
 	 */
 	function update_products_table() {
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- verify_public_nonce() validates the action-specific cart nonce before dispatch; logged-in calls also require the read capability.
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- The action selects the nonce verified by verify_public_request() on the next line.
 		$action = isset( $_REQUEST['action'] ) ? sanitize_key( wp_unslash( $_REQUEST['action'] ) ) : 'ic_cart_update_products_table';
 		$this->verify_public_request( $action );
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Public nopriv cart refresh (:21-32); writes are session-scoped only.
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- verify_public_request() checks the action-specific nonce above before writing to the caller session.
 		$pre_name = isset( $_POST['pre_name'] ) ? sanitize_key( wp_unslash( $_POST['pre_name'] ) ) : 'quote_cart_';
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Public nopriv cart refresh (:21-32); writes are session-scoped only.
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- verify_public_request() checks the action-specific nonce above before writing to the caller session.
 		$raw = isset( $_POST['raw'] ) ? sanitize_text_field( wp_unslash( $_POST['raw'] ) ) : '0';
 		if ( empty( $pre_name ) ) {
 			$pre_name = 'quote_cart_';

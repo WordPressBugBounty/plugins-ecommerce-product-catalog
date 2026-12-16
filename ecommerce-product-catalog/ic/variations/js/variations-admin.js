@@ -119,3 +119,20 @@ jQuery( document ).ready(
 		);
 	}
 );
+
+/* Optional neutral editor preview adapter; native Update remains the writer. */
+(function (hooks) {
+ if (!hooks) { return; }
+ hooks.addFilter('ic.epc.boxPreviewValues', 'ic/variations', function (parts, registry) {
+  var part = registry.find(function (item) { return item.id === 'epc/variations' && item.preview_schema; });
+  var box = document.getElementById('al_cart_variations');
+  if (!part || !box) { return parts; }
+  var values = {};
+  Object.keys(part.preview_schema.properties).forEach(function (name) {
+   var array = part.preview_schema.properties[name].type === 'array';
+   var nodes = box.querySelectorAll('[name="' + name + (array ? '[]' : '') + '"]');
+   if (nodes.length) { values[name] = array ? Array.from(nodes).map(function (node) { return node.value; }) : nodes[0].value; }
+  });
+  return Object.assign({}, parts, {'epc/variations': values});
+ });
+})(window.wp && window.wp.hooks);

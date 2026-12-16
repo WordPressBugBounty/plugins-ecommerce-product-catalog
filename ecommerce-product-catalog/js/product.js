@@ -380,7 +380,7 @@ function ic_switch_popstate_tabs() {
 	if (window.location.hash !== '') {
 		hash = window.location.hash;
 		hash = hash.replace( '_tab', '' ).replace( '#', '' );
-		jQuery( '.boxed .after-product-details' ).each(
+		jQuery( '.boxed:not(.ic-epc-full-layout) .after-product-details:not(.ic-epc-full-layout .after-product-details)' ).each(
 			function () {
 				current_tab = jQuery( this ).find( 'h3[data-tab_id=' + hash + ']' );
 				ic_enter_tab( hash, current_tab );
@@ -389,7 +389,7 @@ function ic_switch_popstate_tabs() {
 		);
 
 	} else {
-		current_tab = jQuery( '.boxed .after-product-details h3:first-of-type' );
+		current_tab = jQuery( '.boxed:not(.ic-epc-full-layout) .after-product-details:not(.ic-epc-full-layout .after-product-details) h3:first-of-type' );
 		if ( ! current_tab.hasClass( 'active' )) {
 			set_default_ic_tab();
 			history.replaceState( '', document.title, window.location.pathname + window.location.search );
@@ -400,11 +400,11 @@ function ic_switch_popstate_tabs() {
 
 function initialize_ic_tabs() {
 	responsive_product_catalog( false );
-	if (jQuery( '.boxed' ).length) {
+	if (jQuery( '.boxed:not(.ic-epc-full-layout)' ).length) {
 		jQuery( window ).on( 'popstate', ic_switch_popstate_tabs );
-		if (jQuery( '.boxed' ).hasClass( 'responsive' )) {
+		if (jQuery( '.boxed:not(.ic-epc-full-layout)' ).hasClass( 'responsive' )) {
 			ic_accordion();
-		} else if (jQuery( '.boxed' ).length) {
+		} else if (jQuery( '.boxed:not(.ic-epc-full-layout)' ).length) {
 			ic_tabs();
 		}
 		jQuery( document ).trigger( 'ic_tabs_initialized' );
@@ -413,7 +413,7 @@ function initialize_ic_tabs() {
 
 function redefine_ic_tabs() {
 	responsive_product_catalog( false );
-	jQuery( '.boxed .after-product-details' ).each(
+	jQuery( '.boxed:not(.ic-epc-full-layout) .after-product-details:not(.ic-epc-full-layout .after-product-details)' ).each(
 		function () {
 			var after_product_details_container = jQuery( this );
 			if (after_product_details_container.hasClass( 'ic_accordion_container' )) {
@@ -436,7 +436,7 @@ function redefine_ic_tabs() {
 						a.remove();
 						jQuery( this ).addClass( 'catalog-header' );
 						var tab_id = jQuery( this ).data( 'tab_id' );
-						jQuery( '.boxed .after-product-details #' + tab_id ).prepend( jQuery( this ) );
+						jQuery( '.boxed:not(.ic-epc-full-layout) .after-product-details:not(.ic-epc-full-layout .after-product-details) #' + tab_id ).prepend( jQuery( this ) );
 					}
 				);
 				after_product_details_container.find( '> div' ).removeClass( 'ic_tab_content' ).css( 'display', '' );
@@ -449,7 +449,7 @@ function redefine_ic_tabs() {
 }
 
 function ic_accordion() {
-	jQuery( '.boxed .after-product-details > div' ).each(
+	jQuery( '.boxed:not(.ic-epc-full-layout) .after-product-details:not(.ic-epc-full-layout .after-product-details) > div' ).each(
 		function () {
 			jQuery( this ).children().wrapAll( '<div class="ic_accordion_content_container" />' );
 			jQuery( this ).find( '.catalog-header' ).prependTo( jQuery( this ) );
@@ -459,20 +459,20 @@ function ic_accordion() {
 	if (window.location.hash !== '') {
 		var hash = window.location.hash.replace( '_tab', '' ).replace( '#', '' );
 
-		var current_tab = jQuery( '.boxed .after-product-details > #' + hash + ' > .catalog-header' );
+		var current_tab = jQuery( '.boxed:not(.ic-epc-full-layout) .after-product-details:not(.ic-epc-full-layout .after-product-details) > #' + hash + ' > .catalog-header' );
 		if (current_tab.length) {
 			current_tab.addClass( 'open' );
-			jQuery( '.boxed .after-product-details > #' + hash + ' .ic_accordion_content_container' ).show();
+			jQuery( '.boxed:not(.ic-epc-full-layout) .after-product-details:not(.ic-epc-full-layout .after-product-details) > #' + hash + ' .ic_accordion_content_container' ).show();
 		} else {
 			ic_open_default_accordion();
 		}
 	} else {
 		ic_open_default_accordion();
 	}
-	jQuery( '.ecommerce-product-catalog' ).off( 'click', '.boxed.responsive .after-product-details .catalog-header' );
+	jQuery( '.ecommerce-product-catalog' ).off( 'click', '.boxed:not(.ic-epc-full-layout).responsive .after-product-details:not(.ic-epc-full-layout .after-product-details) .catalog-header' );
 	jQuery( '.ecommerce-product-catalog' ).on(
 		'click',
-		'.boxed.responsive .after-product-details .catalog-header',
+		'.boxed:not(.ic-epc-full-layout).responsive .after-product-details:not(.ic-epc-full-layout .after-product-details) .catalog-header',
 		function () {
 				// var current_offset = jQuery( this ).position().top.
 				// ic_accordion_initial_hide().
@@ -489,7 +489,7 @@ function ic_accordion() {
 				var current_scroll = jQuery( window ).scrollTop();
 				var current_offset = jQuery( this )[0].getBoundingClientRect().top;
 
-				jQuery( '.boxed.responsive .after-product-details .catalog-header.open' ).each(
+				jQuery( '.boxed:not(.ic-epc-full-layout).responsive .after-product-details:not(.ic-epc-full-layout .after-product-details) .catalog-header.open' ).each(
 					function () {
 						var to_hide  = jQuery( this ).next( '.ic_accordion_content_container' );
 						var this_top = to_hide.offset().top;
@@ -546,16 +546,16 @@ function ic_accordion() {
 
 		}
 	);
-	jQuery( '.boxed .after-product-details' ).addClass( 'ic_accordion_container' );
+	jQuery( '.boxed:not(.ic-epc-full-layout) .after-product-details:not(.ic-epc-full-layout .after-product-details)' ).addClass( 'ic_accordion_container' );
 }
 
 function ic_open_default_accordion() {
-	jQuery( '.boxed .after-product-details > div:first-child .ic_accordion_content_container' ).show();
-	jQuery( '.boxed .after-product-details > div:first-child .catalog-header' ).addClass( 'open' );
+	jQuery( '.boxed:not(.ic-epc-full-layout) .after-product-details:not(.ic-epc-full-layout .after-product-details) > div:first-child .ic_accordion_content_container' ).show();
+	jQuery( '.boxed:not(.ic-epc-full-layout) .after-product-details:not(.ic-epc-full-layout .after-product-details) > div:first-child .catalog-header' ).addClass( 'open' );
 }
 
 function ic_accordion_initial_hide() {
-	jQuery( '.boxed.responsive .after-product-details > div' ).each(
+	jQuery( '.boxed:not(.ic-epc-full-layout).responsive .after-product-details:not(.ic-epc-full-layout .after-product-details) > div' ).each(
 		function () {
 			jQuery( this ).find( '.ic_accordion_content_container' ).hide();
 			jQuery( this ).find( '.catalog-header' ).show();
@@ -564,7 +564,7 @@ function ic_accordion_initial_hide() {
 }
 
 function ic_tabs() {
-	jQuery( '.boxed .after-product-details' ).each(
+	jQuery( '.boxed:not(.ic-epc-full-layout) .after-product-details:not(.ic-epc-full-layout .after-product-details)' ).each(
 		function () {
 			var after_product_details_container = jQuery( this );
 			if ( ! after_product_details_container.hasClass( 'ic_tabs_container' )) {
@@ -617,7 +617,7 @@ function ic_enter_tab(ic_tab_id, object) {
 			window.location.hash = hash;
 		}
 		var after_product_details_container = object.closest( '.ic_tabs_container' );
-		after_product_details_container.find( '.boxed .after-product-details .ic_tab_content.active' ).hide();
+		after_product_details_container.find( '.boxed:not(.ic-epc-full-layout) .after-product-details:not(.ic-epc-full-layout .after-product-details) .ic_tab_content.active' ).hide();
 		after_product_details_container.find( '#' + ic_tab_id ).show();
 		after_product_details_container.find( '.ic_tab_content.active' ).removeClass( 'active' ).hide();
 		after_product_details_container.find( '.active' ).removeClass( 'active' );
@@ -627,7 +627,7 @@ function ic_enter_tab(ic_tab_id, object) {
 }
 
 function set_default_ic_tab() {
-	jQuery( '.boxed .after-product-details' ).each(
+	jQuery( '.boxed:not(.ic-epc-full-layout) .after-product-details:not(.ic-epc-full-layout .after-product-details)' ).each(
 		function () {
 			var after_product_details_container = jQuery( this );
 			after_product_details_container.find( '.ic_tabs > h3' ).removeClass( 'active' );

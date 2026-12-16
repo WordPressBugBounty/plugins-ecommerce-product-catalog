@@ -29,6 +29,9 @@ function content_product_adder( $is_catalog = null ) {
 	if ( 'is_catalog' !== $is_catalog && ! is_ic_catalog_page() ) {
 		return;
 	}
+	if ( IC_EPC_Full_Layout_Renderer::instance()->is_active( ic_get_product_id() ) ) {
+		return;
+	}
 	echo '<div class="ic-catalog-container">';
 	if ( is_archive() || is_search() || is_home_archive() || is_ic_product_listing() ) {
 		do_action( 'before_product_archive' );
@@ -78,15 +81,26 @@ function content_product_adder_archive() {
  */
 function content_product_adder_single() {
 	add_action( 'product_page_inside', 'content_product_adder_single_content' );
-	$path = get_custom_product_page_path();
-	if ( file_exists( $path ) ) {
-		ob_start();
-		include apply_filters( 'content_product_adder_path', $path );
-		$product_page = ob_get_clean();
-		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Prepared markup, not text: do_shortcode() output. Escaping it would print the tags instead of rendering them.
-		echo do_shortcode( $product_page );
-	} else {
-		include apply_filters( 'content_product_adder_path', AL_BASE_TEMPLATES_PATH . '/templates/full/product-page.php' );
+	$renderer = IC_EPC_Full_Layout_Renderer::instance();
+	if ( $renderer->is_active( ic_get_product_id() ) ) {
+		return;
+	}
+	$path     = get_custom_product_page_path();
+	$custom   = file_exists( $path );
+	$default  = AL_BASE_TEMPLATES_PATH . '/templates/full/product-page.php';
+	$resolved = apply_filters( 'content_product_adder_path', $custom ? $path : $default );
+	$renderer->begin_shell( ic_get_product_id(), ! $custom && $resolved === $default );
+	try {
+		if ( $custom ) {
+			ob_start();
+			include $resolved;
+			$product_page = ob_get_clean();
+			echo do_shortcode( $product_page );
+		} else {
+			include $resolved;
+		}
+	} finally {
+		$renderer->end_shell();
 	}
 }
 
@@ -102,6 +116,12 @@ function content_product_adder_single_content() {
 		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Prepared markup, not text: do_shortcode() output. Escaping it would print the tags instead of rendering them.
 		echo do_shortcode( $product_page );
 	} else {
+		$body = IC_EPC_Full_Layout_Renderer::instance()->render_body( ic_get_product_id() );
+		if ( null !== $body ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Renderer returns prepared block markup.
+			echo $body;
+			return;
+		}
 		include AL_BASE_TEMPLATES_PATH . '/templates/full/product-page-inside.php';
 	}
 }
@@ -114,7 +134,7 @@ function content_product_adder_single_content() {
 function content_product_adder_archive_before() {
 	$page_id = apply_filters( 'before_archive_post_id', get_product_listing_id() );
 	$page    = empty( $page_id ) ? '' : get_post( $page_id );
-	if ( !empty($page) && ! is_ic_shortcode_integration() ) {
+	if ( ! empty( $page ) && ! is_ic_shortcode_integration() ) {
 		if ( 'simple' !== get_integration_type() ) {
 			if ( ic_has_page_catalog_shortcode( $page ) ) {
 				$page->post_content = str_replace(
@@ -704,8 +724,10 @@ add_action( 'before_product_page', 'product_page_additional_styles' );
  */
 function product_page_additional_styles() {
 	$styles = wp_strip_all_tags( apply_filters( 'product_page_additional_styles', '' ) );
+	$styles = str_replace( '<', '', $styles );
 	if ( ! empty( $styles ) && ! is_ic_admin() ) {
-		echo '<style>' . esc_html( $styles ) . '</style>';
+		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Tags and every remaining < are removed above, preventing style-tag breakout while preserving CSS child selectors.
+		echo '<style>' . $styles . '</style>';
 	}
 }
 
@@ -878,7 +900,7 @@ function get_product_listing_title() {
 	$def_page_id   = get_product_listing_id();
 	$page_id       = apply_filters( 'before_archive_post_id', $def_page_id );
 
-	$page = empty( $page_id ) ? '' : get_post( $page_id );
+	$page       = empty( $page_id ) ? '' : get_post( $page_id );
 	$page_title = '';
 	if ( '' === $page ) {
 		$archive_multiple_settings = get_multiple_settings();
@@ -887,7 +909,7 @@ function get_product_listing_title() {
 		} else {
 			$page_title = $archive_names['all_main_categories'];
 		}
-	} else if (isset($page->post_title)) {
+	} elseif ( isset( $page->post_title ) ) {
 		$page_title = apply_filters( 'the_title', $page->post_title, $page_id );
 	}
 
@@ -934,7 +956,7 @@ add_filter( 'nav_menu_css_class', 'product_listing_current_nav_class', 10, 2 );
 function product_listing_current_nav_class( $classes, $item ) {
 	global $post;
 	if ( isset( $post->ID ) && is_ic_product_listing() ) {
-		if (isset($item->object_id) && get_product_listing_id() === $item->object_id ) {
+		if ( isset( $item->object_id ) && get_product_listing_id() === $item->object_id ) {
 			$classes[] = 'current-menu-item';
 			$classes[] = 'current_page_item';
 		} else {

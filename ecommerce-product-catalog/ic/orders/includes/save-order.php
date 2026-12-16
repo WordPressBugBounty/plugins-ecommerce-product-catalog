@@ -19,6 +19,13 @@ class ic_orders_save {
 	 */
 	private $invoice_checkout_contexts = array();
 
+	/**
+	 * Posted checkout transaction reference already bound in this request.
+	 *
+	 * @var string|null
+	 */
+	private $bound_trans_id = null;
+
 	function __construct() {
 		add_action( 'ic_formbuilder_submission_started', array( $this, 'capture_invoice_checkout' ), 10, 2 );
 		add_action( 'ic_formbuilder_before_mail', array( $this, 'save_formbuilder' ), 10, 5 );
@@ -66,12 +73,49 @@ class ic_orders_save {
 
 	function save_formbuilder( $message, $customer_email, $redirect, $contact, $pre_name ) {
 		if ( in_array( $pre_name, array( 'cart_', 'quote_cart_', 'order_form_' ), true ) ) {
+			$this->bind_posted_trans_id();
 			global $ic_formbuilder_filled_fields;
 			$payment_details = apply_filters( 'ic_save_order_payment_details', $ic_formbuilder_filled_fields );
 			$context         = array_key_exists( $pre_name, $this->invoice_checkout_contexts ) ? $this->invoice_checkout_contexts[ $pre_name ] : apply_filters( 'ic_order_checkout_context', array(), $contact, $pre_name );
 			unset( $this->invoice_checkout_contexts[ $pre_name ] );
 			$this->save( $customer_email, $pre_name, $payment_details, array(), $context );
 		}
+	}
+
+	/**
+	 * Binds the posted checkout transaction reference to the current visitor.
+	 *
+	 * A posted reference is kept when it matches the visitor's session reference or
+	 * does not resolve to any order yet. A reference that resolves to another order
+	 * is replaced in the request with a fresh unused reference, so every later
+	 * reader in this request refers to the new order.
+	 *
+	 * @return void
+	 */
+	public function bind_posted_trans_id() {
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- The owning form or AJAX boundary verifies its action-specific nonce before this downstream request value is processed.
+		if ( ! isset( $_POST['trans_id'] ) || ! is_scalar( $_POST['trans_id'] ) ) {
+			return;
+		}
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- The owning form or AJAX boundary verifies its action-specific nonce before this downstream request value is processed.
+		$posted_trans_id = sanitize_text_field( wp_unslash( $_POST['trans_id'] ) );
+		if ( '' === $posted_trans_id || ( null !== $this->bound_trans_id && $this->bound_trans_id === $posted_trans_id ) ) {
+			return;
+		}
+		$session          = function_exists( 'get_product_catalog_session' ) ? get_product_catalog_session() : array();
+		$session_trans_id = is_array( $session ) && isset( $session['trans_id'] ) && is_scalar( $session['trans_id'] ) ? (string) $session['trans_id'] : '';
+		if ( ( '' !== $session_trans_id && hash_equals( $session_trans_id, $posted_trans_id ) ) || empty( ic_order_exists( $posted_trans_id ) ) ) {
+			$this->bound_trans_id = $posted_trans_id;
+
+			return;
+		}
+		$fresh_trans_id = ic_generate_new_trans_id();
+		for ( $attempt = 0; $attempt < 5 && ! empty( ic_order_exists( $fresh_trans_id ) ); $attempt++ ) { // phpcs:ignore Generic.CodeAnalysis.ForLoopWithTestFunctionCall.NotAllowed -- The bounded retry must re-check each freshly generated reference.
+			$fresh_trans_id = ic_generate_new_trans_id();
+		}
+		$_POST['trans_id']    = $fresh_trans_id;
+		$_REQUEST['trans_id'] = $fresh_trans_id;
+		$this->bound_trans_id = (string) $fresh_trans_id;
 	}
 
 	/**
@@ -85,6 +129,7 @@ class ic_orders_save {
 	 * @return int|WP_Error
 	 */
 	public function save( $customer_email, $pre_name, $payment_details = array(), $order = array(), $invoice_context = array() ) {
+		$this->bind_posted_trans_id();
 		$payment_details['status']         = ic_get_default_order_status();
 		$payment_details['date']           = current_time( 'timestamp' );
 		$payment_details['shipping_email'] = empty( $payment_details['shipping_email'] ) ? $customer_email : $payment_details['shipping_email'];
@@ -287,7 +332,7 @@ class ic_orders_save {
 
 	function trans_id( $content ) {
 		$trans_id = function_exists( 'ic_checkout_transaction_id' ) ? ic_checkout_transaction_id() : ic_generate_new_trans_id();
-		$content .= '<input type="hidden" value="' . $trans_id . '" name="trans_id">';
+		$content .= '<input type="hidden" value="' . esc_attr( $trans_id ) . '" name="trans_id">';
 
 		return $content;
 	}

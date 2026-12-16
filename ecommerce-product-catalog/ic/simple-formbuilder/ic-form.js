@@ -149,6 +149,8 @@ jQuery( document ).ready(
 					return;
 				}
 				var country_code = country_select.val();
+				var keep_unselected = this_state_select.attr( 'data-unmatched-state' ) === '1';
+				this_state_select.removeAttr( 'data-unmatched-state' );
 				if (country_code) {
 					var data = {
 						'action': 'ic_state_dropdown',
@@ -169,7 +171,7 @@ jQuery( document ).ready(
 							jQuery( real_options ).each(
 								function (key, value) {
 									var selected = '';
-									if (value.checked || (real_options.length === 1 && value.value === real_options[0].value)) {
+									if (!keep_unselected && (value.checked || (real_options.length === 1 && value.value === real_options[0].value))) {
 										selected = ' selected';
 									}
 									this_state_select.append( '<option' + selected + ' value="' + value.value + '">' + value.label + '</option>' );

@@ -358,3 +358,9 @@
 .ic-not-active {
 	color: #ccc;
 }
+
+/* Keep the profile action clear of the final form or documents table. */
+.ic-user-type-edit-form > p.submit {
+	margin: 20px 0 0;
+	padding: 0;
+}

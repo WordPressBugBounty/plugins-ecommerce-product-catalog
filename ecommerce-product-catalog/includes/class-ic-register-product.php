@@ -19,6 +19,12 @@ if ( ! defined( 'ABSPATH' ) ) {
  * @author        impleCode
  */
 class IC_Register_Product {
+	/**
+	 * Marked main-product schemas emitted in this request.
+	 *
+	 * @var array<int,bool>
+	 */
+	private $full_layout_schemas = array();
 
 	/**
 	 * Hooks product registration callbacks.
@@ -32,6 +38,7 @@ class IC_Register_Product {
 		add_action( 'post_updated', array( $this, 'implecode_save_products_meta' ), 1, 3 );
 		add_action( 'transition_post_status', array( $this, 'status_change' ), 10, 3 );
 		add_action( 'current_screen', array( $this, 'edit_screen' ) );
+		add_action( 'load-post.php', array( $this, 'guard_full_thumbnail' ) );
 
 		add_filter( 'generate_rewrite_rules', array( $this, 'rewrite_rules' ) );
 
@@ -105,13 +112,77 @@ class IC_Register_Product {
 				$post_type,
 				'_thumbnail_id',
 				array(
-					'auth_callback' => '__return_true',
-					'show_in_rest'  => true,
+					'auth_callback' => array( $this, 'authorize_thumbnail' ),
+					'show_in_rest'  => array(
+						'schema' => array(
+							'type'    => 'number',
+							'context' => array( 'edit' ),
+						),
+					),
 					'single'        => true,
 					'type'          => 'number',
 				)
 			);
 			do_action( 'ic_register_post_meta', $post_type );
+		}
+	}
+	/** Authorize raw image metadata only for its editable catalog product.
+	 *
+	 * @param bool   $allowed Prior authorization.
+	 * @param string $key Meta key.
+	 * @param int    $id Product ID.
+	 * @return bool
+	 */
+	public function authorize_thumbnail( $allowed, $key, $id ) {
+		return 'al_product' === get_quasi_post_type( get_post_type( $id ) ) && ! wp_is_post_revision( $id ) && current_user_can( 'edit_post', $id );
+	}
+	/** Refuse a stale legacy thumbnail before the native admin post writer runs. */
+	public function guard_full_thumbnail() {
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized,WordPress.PHP.YodaConditions.NotYoda -- Preserve exact native POST method matching; nonce and edit capability are verified immediately below.
+		if ( 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) || ! isset( $_POST['post_ID'], $_POST['_wpnonce'] ) || ! ic_epc_full_layout_product_editor_available() ) {
+			return;
+		}
+		$id = absint( $_POST['post_ID'] );
+		if ( 'al_product' !== get_quasi_post_type( get_post_type( $id ) ) || ! current_user_can( 'edit_post', $id ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['_wpnonce'] ) ), 'update-post_' . $id ) || ! IC_EPC_Full_Layout::is_enabled( $id ) ) {
+			return;
+		}
+		$data      = IC_EPC_Full_Layout_Data::snapshot( $id );
+		$canonical = is_wp_error( $data ) ? array() : array(
+			'_thumbnail_id' => $data['image'],
+			'_sku'          => $data['sku'],
+			'_mpn'          => $data['mpn'],
+			'_price'        => $data['price'],
+			'excerpt'       => get_post_field( 'post_excerpt', $id, 'raw' ),
+			'post_excerpt'  => get_post_field( 'post_excerpt', $id, 'raw' ),
+		);
+		if ( ! is_wp_error( $data ) ) {
+			foreach ( IC_EPC_Full_Layout_Data::measurement_fields() as $field ) {
+				$canonical[ '_' . $field ] = $data[ $field ]; }
+		}
+
+		foreach ( $canonical as $key => $expected ) {
+			if ( ! array_key_exists( $key, $_POST ) ) {
+				continue; }
+			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Each supported key is normalized by its canonical writer immediately below.
+			$value = wp_unslash( $_POST[ $key ] );
+			if ( '_thumbnail_id' === $key ) {
+				$value = max( 0, (int) $value ); } elseif ( in_array( substr( $key, 1 ), IC_EPC_Full_Layout_Data::measurement_fields(), true ) ) {
+				$value = IC_EPC_Full_Layout_Data::normalize_measurement( $value, substr( $key, 1 ) ); } elseif ( in_array( $key, array( '_sku', '_mpn' ), true ) ) {
+					$value = is_scalar( $value ) ? call_user_func( 'ic_normalize_product' . $key, $value ) : null; } elseif ( '_price' === $key ) {
+					$value = ic_normalize_product_price( $value, 'locale' );
+					if ( ! is_wp_error( $value ) && (string) $value === ic_normalize_product_price( IC_EPC_Full_Layout_Data::price_locale( $expected ), 'locale' ) ) { // phpcs:ignore WordPress.PHP.YodaConditions.NotYoda -- Preserve exact legacy comparison semantics.
+						$value = $expected; }
+					}
+					if ( $value !== $expected ) {
+						wp_die( esc_html__( 'This product was changed by someone else since you opened it. Reload the editor and try again. Your changes weren\'t saved.', 'ecommerce-product-catalog' ), '', array( 'response' => 409 ) );
+					}
+					unset( $_POST[ $key ] );
+		}
+		$echoes = IC_EPC_Full_Layout_Data::guard_provider_echoes( $id, wp_unslash( $_POST ) );
+		if ( ! is_wp_error( $echoes ) ) {
+			$_POST = wp_slash( $echoes ); }
+		if ( is_wp_error( $data ) || is_wp_error( $echoes ) ) {
+			wp_die( esc_html__( 'This product was changed by someone else since you opened it. Reload the editor and try again. Your changes weren\'t saved.', 'ecommerce-product-catalog' ), '', array( 'response' => 409 ) );
 		}
 	}
 
@@ -383,6 +454,10 @@ class IC_Register_Product {
 	public function al_product_short_desc() {
 		global $post;
 		echo '<input type="hidden" name="shortdescmeta_noncename" id="shortdescmeta_noncename" value="' . esc_attr( wp_create_nonce( plugin_basename( __FILE__ ) ) ) . '" />';
+		$inline_box = ic_epc_full_layout_product_editor_available() && 'al_product' === get_quasi_post_type( $post->post_type );
+		if ( $inline_box ) {
+			echo '<p data-ic-epc-excerpt-message hidden>' . esc_html__( 'The short description is edited in the product layout above.', 'ecommerce-product-catalog' ) . '</p><div data-ic-epc-excerpt-controls>';
+		}
 		$shortdesc        = get_product_short_description( $post->ID );
 		$override_excerpt = apply_filters( 'ic_product_short_desc_input', '' );
 		if ( empty( $override_excerpt ) ) {
@@ -406,6 +481,8 @@ class IC_Register_Product {
 			// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Prepared markup, not text: HTML assembled earlier in this scope, so escaping it here would print the tags.
 			echo $override_excerpt;
 		}
+		if ( $inline_box ) {
+			echo '</div>'; }
 	}
 
 	/**
@@ -456,7 +533,7 @@ class IC_Register_Product {
 	 * @return int|void
 	 */
 	public function implecode_save_products_meta( $post_id, $post, $post_prev = null ) {
-		$hook_existed  = remove_filter( 'get_post_metadata', array( $this, 'hidden_product_data' ) );
+		$hook_existed  = false;
 		$post_type_now = substr( $post->post_type, 0, 10 );
 		if ( 'al_product' === $post_type_now ) {
 			$pricemeta_noncename = isset( $_POST['pricemeta_noncename'] ) ? sanitize_text_field( wp_unslash( $_POST['pricemeta_noncename'] ) ) : '';
@@ -479,11 +556,16 @@ class IC_Register_Product {
 			if ( ! current_user_can( 'edit_post', $post->ID ) ) {
 				return $post->ID;
 			}
-				$product_meta = array();
+			$hook_existed = remove_filter( 'get_post_metadata', array( $this, 'hidden_product_data' ) );
+			$product_meta = array();
 
 			$product_meta = apply_filters( 'product_meta_save', $product_meta, $post );
 
 			$product_meta = apply_filters( 'ic_product_meta_save_update_data', $product_meta, $post );
+			if ( ic_epc_full_layout_product_editor_available() && IC_EPC_Full_Layout::is_enabled( $post->ID ) ) {
+				foreach ( IC_EPC_Full_Layout_Data::owned_keys() as $key ) {
+					unset( $product_meta[ $key ] ); }
+			}
 
 			do_action( 'product_meta_save_update', $product_meta, $post );
 
@@ -620,6 +702,7 @@ class IC_Register_Product {
 		if ( empty( $hidden_data ) ) {
 			$hidden_data = array();
 		}
+		$hidden_data         = wp_slash( $hidden_data );
 		$hidden_data[ $key ] = $value;
 		update_post_meta( $product_id, '_ic_hidden_product_data', $hidden_data );
 		if ( '_sku' === $key ) {
@@ -689,6 +772,11 @@ class IC_Register_Product {
 					}
 				}
 			}
+		}
+		// Layout state is read and locked as individual rows by its atomic storage API.
+		// Keep it out of explicit save/batch payloads as well as data_keys() above.
+		foreach ( array( '_ic_epc_full_layout', '_ic_epc_full_layout_version', '_ic_epc_full_layout_original', '_ic_epc_full_layout_archives', '_ic_epc_full_layout_enabled', '_ic_epc_product_layout', '_ic_epc_inline_data_coverage' ) as $layout_key ) {
+			unset( $product_meta[ $layout_key ] );
 		}
 		update_post_meta( $product_id, '_ic_hidden_product_data', $product_meta );
 		foreach ( $product_meta as $key => $val ) {
@@ -823,6 +911,14 @@ class IC_Register_Product {
 			// returns; leaving this one in made a second compression pass delete the blob it had just
 			// written, and nest the blob inside itself. See public_to_hidden().
 			'_ic_hidden_product_data',
+			// Full-layout storage requires separate rows for exact state and transaction locks.
+			'_ic_epc_full_layout',
+			'_ic_epc_full_layout_version',
+			'_ic_epc_full_layout_original',
+			'_ic_epc_full_layout_archives',
+			'_ic_epc_full_layout_enabled',
+			'_ic_epc_product_layout',
+			'_ic_epc_inline_data_coverage',
 			// WordPress trash bookkeeping. wp_untrash_post() READS _wp_trash_meta_status to pick the restore
 			// status and then deletes both keys; once they are swallowed into the blob those deletes hit
 			// nothing, the keys survive the restore and reappear as public rows on a published product.
@@ -940,6 +1036,20 @@ class IC_Register_Product {
 	 * Prints front-end structured data when enabled.
 	 */
 	public function structured_data() {
+		$id = (int) get_queried_object_id();
+		if ( IC_EPC_Full_Layout::is_enabled( $id ) ) {
+			if ( isset( $this->full_layout_schemas[ $id ] ) || empty( get_multiple_settings()['enable_structured_data'] ) || post_password_required( $id ) ) {
+				return;
+			}
+			$this->full_layout_schemas[ $id ] = true;
+			IC_EPC_Full_Layout_Renderer::instance()->with_product(
+				$id,
+				static function () {
+					ic_show_template_file( 'product-page/structured-data.php', AL_BASE_TEMPLATES_PATH );
+				}
+			);
+			return;
+		}
 		$archive_multiple_settings = get_multiple_settings();
 		if ( ! empty( $archive_multiple_settings['enable_structured_data'] ) && is_ic_product_page() ) {
 			ic_show_template_file( 'product-page/structured-data.php', AL_BASE_TEMPLATES_PATH );

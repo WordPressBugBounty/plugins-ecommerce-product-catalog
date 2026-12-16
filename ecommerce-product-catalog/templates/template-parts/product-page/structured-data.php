@@ -34,7 +34,7 @@ if ( empty( $price ) ) {
 	"@id": <?php echo wp_json_encode( get_permalink() . '#product' ); ?>,
 	"name": <?php echo wp_json_encode( get_product_name() ); ?>,
 	"image": <?php echo wp_json_encode( get_product_image_url( $this_product_id ) ); ?>,
-	"description": <?php echo wp_json_encode( wp_strip_all_tags( get_product_short_description( $this_product_id ) ) ); ?>,
+	"description": <?php echo wp_json_encode( wp_strip_all_tags( IC_EPC_Full_Layout::is_enabled( $this_product_id ) && '' === get_product_short_description( $this_product_id ) ? get_product_description( $this_product_id ) : get_product_short_description( $this_product_id ) ) ); ?>,
 	<?php do_action( 'ic_structured_data', $this_product_id ); ?>
 	"offers": {
 	"@type": "Offer",

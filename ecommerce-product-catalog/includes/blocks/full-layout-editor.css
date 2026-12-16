@@ -1,0 +1,228 @@
+.ic-epc-product-layout-panel .ic-epc-layout-source { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.ic-epc-product-layout-panel .ic-epc-source-standard { color: #1e1e1e; text-align: right; }
+.ic-epc-product-layout-panel .ic-epc-source-badge { display: inline-block; border: 1px solid #c3c4c7; border-radius: 9px; background: #f6f7f7; color: #1e1e1e; font-size: 11.5px; line-height: 1.5; padding: 1px 8px; text-align: right; overflow-wrap: anywhere; }
+.ic-epc-product-layout-panel .ic-epc-layout-source .ic-epc-source-custom { background: #fcf9e8; border-color: #f0dc8d; color: #7a5d00; }
+.ic-epc-product-layout-panel .ic-epc-layout-help { color: #50575e; margin: 8px 0 12px; line-height: 1.5; }
+.ic-epc-product-layout-panel .ic-epc-layout-actions { display: flex; flex-direction: column; align-items: stretch; gap: 8px; width: 100%; }
+.ic-epc-product-layout-panel .components-button { height: auto; min-height: 36px; white-space: normal; text-align: left; max-width: 100%; }
+.ic-epc-product-layout-panel .ic-epc-layout-actions > .components-button { width: 100%; }
+.ic-epc-product-layout-panel .ic-epc-stop-layout.is-secondary { color: #cc1818; box-shadow: inset 0 0 0 1px #cc1818; }
+.ic-epc-product-layout-panel .ic-epc-part-count { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; min-width: 20px; min-height: 20px; padding: 0 4px; margin-left: 8px; border-radius: 10px; background: #e8ebee; color: #1e1e1e; font-size: 11px; }
+.ic-epc-layout-dialog { max-width: min(560px, calc(100vw - 32px)); }
+.ic-epc-layout-dialog p { line-height: 1.6; }
+.ic-epc-layout-dialog .ic-epc-layout-dialog-actions { display: flex; gap: 12px; justify-content: flex-end; flex-wrap: wrap; margin-top: 24px; }
+.ic-epc-layout-dialog .ic-epc-part-placement { color: #50575e; }
+.ic-epc-layout-dialog .ic-epc-parts-help { color: #50575e; }
+.ic-epc-editor-description { border: 1px solid #c3c4c7; padding: 16px; min-height: 100px; }
+.ic-epc-editor-description .ic-epc-description-heading { color: #50575e; font-size: 13px; font-weight: 600; margin-bottom: 12px; }
+.ic-epc-editor-part { min-width: 0; position: relative; }
+.ic-epc-editor-part .ic-epc-empty-part, .ic-epc-editor-part .ic-epc-hidden-part { background: #fff; border: 1px solid #ddd; color: #50575e; font-size: 12px; line-height: 1.5; padding: 8px 10px; }
+.ic-epc-editor-part .ic-epc-empty-part strong, .ic-epc-editor-part .ic-epc-hidden-part strong { color: #1e1e1e; }
+.ic-epc-editor-part img { max-width: 100%; height: auto; }
+/* Retained B4 unavailable-part presentation, scoped to the product editor. */
+.ic-epc-editor-part .ic-epc-unavailable-label { display: block; color: #646970; font-size: 11px; margin-bottom: 8px; line-height: 1.4; }
+.ic-epc-editor-part .ic-epc-unavailable-part { border: 1px dashed #dba617; background: #fcf9e8; padding: 12px; font-size: 13px; line-height: 1.6; color: #50575e; }
+.ic-epc-editor-part .ic-epc-unavailable-part strong { color: #1e1e1e; font-weight: 700; }
+.ic-epc-editor-part .ic-epc-unavailable-part .components-button.is-link { font-size: inherit; line-height: inherit; height: auto; padding: 0; vertical-align: baseline; }
+@media (max-width: 480px) {
+ .ic-epc-layout-dialog .ic-epc-layout-dialog-actions .components-button { white-space: normal; height: auto; min-height: 36px; }
+ .ic-epc-editor-description { padding: 12px; }
+}
+
+.ic-epc-source-panel .ic-epc-source-section { margin: 0 0 16px; padding: 0 0 16px; border-bottom: 1px solid #ddd; }
+.ic-epc-source-panel .ic-epc-source-section h3 { font-size: 13px; margin: 0 0 8px; }
+.ic-epc-source-panel .ic-epc-source-section p { margin: 4px 0 0; }
+.ic-epc-source-panel .ic-epc-source-help { color: #757575; font-size: 12px; }
+.ic-epc-source-actions { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
+.ic-epc-source-actions .components-button { height: auto; min-height: 36px; white-space: normal; }
+.ic-epc-source-description { color: #1e1e1e; }
+.ic-epc-source-description > p:only-of-type { color: #757575; }
+
+/* Source SSR keeps the native columns' width instead of its image's intrinsic size. */
+.ic-epc-source-part.wp-block-ic-epc-image-gallery { display: block; width: 100%; max-width: 100%; min-width: 0; }
+.ic-epc-source-part.wp-block-ic-epc-image-gallery .entry-thumbnail { width: 100%; max-width: 100%; }
+.ic-epc-source-part.wp-block-ic-epc-image-gallery img { display: block; max-width: 100%; height: auto; }
+
+/* Native editor block IDs replace saved anchors. Keep the product stylesheet's
+   section geometry on the corresponding native wrappers without changing it. */
+.editor-styles-wrapper #product_page .ic-epc-product-details { display: flex; flex-wrap: nowrap; gap: 0; width: 100%; margin: 0; align-items: flex-start; }
+.editor-styles-wrapper #product_page .ic-epc-product-details > .ic-epc-gallery-column { display: block; flex: 0 0 49%; min-width: 0; }
+.editor-styles-wrapper #product_page .ic-epc-product-details > .ic-epc-details-column { flex: 0 0 49%; width: 49%; min-width: 0; margin-left: 2%; --wp--style--block-gap: 0; }
+.editor-styles-wrapper #product_page .ic-epc-gallery-column .ic-epc-editor-part { display: block; width: 100%; max-width: 100%; }
+.editor-styles-wrapper #product_page .ic-epc-gallery-column .entry-thumbnail.product-image { float: none; width: 100%; margin: 0; }
+.editor-styles-wrapper #product_page .wp-block-ic-epc-image-gallery:not(.ic-epc-gallery-column *) {
+ display: flow-root;
+ width: 100%;
+ max-width: 100%;
+ min-width: 0;
+}
+.editor-styles-wrapper #product_page :is(.wp-block-ic-epc-image-gallery, #product_details_container .wp-block-ic-epc-image-gallery):not(.ic-epc-gallery-column *) .entry-thumbnail.product-image {
+ float: none;
+ clear: none;
+ width: 100%;
+ max-width: 100%;
+ margin-inline: 0;
+}
+.editor-styles-wrapper #product_page.boxed .ic-epc-product-details { align-items: flex-start !important; }
+.editor-styles-wrapper #product_page.boxed .ic-epc-product-details > .ic-epc-gallery-column { flex-basis: 42%; }
+.editor-styles-wrapper #product_page.boxed .ic-epc-product-details > .ic-epc-details-column { flex-basis: 53%; width: 53%; margin-left: 5%; }
+.editor-styles-wrapper #product_page .after-product-details { display: block; width: 100%; }
+.editor-styles-wrapper #product_page .wp-block-ic-epc-part-slot { min-width: 0; }
+.editor-styles-wrapper #product_page .ic-epc-slot-empty:not(.ic-epc-slot-drop-available) { display: none; }
+.editor-styles-wrapper #product_page .ic-epc-slot-empty.ic-epc-slot-drop-available { min-height: 12px; }
+.editor-styles-wrapper #product_page .ic-epc-slot-empty.ic-epc-slot-drop-target {
+ background: linear-gradient(var(--wp-admin-theme-color, #3858e9), var(--wp-admin-theme-color, #3858e9)) center / 100% 2px no-repeat;
+}
+.editor-styles-wrapper #product_page .ic-epc-details-column .price-table .price-label { padding-right: 5px; }
+/* Product fields remain visible while editing a variation product, including in
+   the default-layout canvas. Frontend variation visibility stays authoritative. */
+.editor-styles-wrapper #product_page .price-container,
+.editor-styles-wrapper #product_page .shipping-table-container { display: block !important; opacity: 1 !important; }
+.editor-styles-wrapper #product_page .sku-table { display: table !important; opacity: 1 !important; }
+.editor-styles-wrapper #product_page.boxed .sku-table { display: block !important; }
+/* Match al_product.css's boxed direct-child skin on native surfaces behind
+   Gutenberg's part/SSR wrappers. Empty notes keep their separate editor frame. */
+.editor-styles-wrapper #product_page.boxed .ic-epc-details-column :is(.price-container, .variations-container, .shipping-table-container, .sku-table, .mpn-table, .size-table, .weight-table),
+.editor-styles-wrapper #product_page.boxed .ic-epc-details-column .ic-epc-inline-price:has(> .ic-epc-removed-action-note) {
+ display: block;
+ background-color: #f4f4f4;
+ padding: 15px 20px;
+ border: 1px solid #ccc;
+ border-top: 0;
+ margin: 0;
+ line-height: 1;
+ color: #000;
+ width: 100%;
+}
+/* Extend the selected boxed Price panel around its editor-only notice. */
+.editor-styles-wrapper #product_page.boxed .ic-epc-details-column .ic-epc-inline-price:has(> .ic-epc-removed-action-note) .price-container {
+ background-color: transparent;
+ border: 0;
+ padding: 0;
+}
+.editor-styles-wrapper #product_page.boxed .ic-epc-details-column table { margin: 0; border: 0; }
+.editor-styles-wrapper #product_page.boxed .ic-epc-details-column table td { padding: 0; border: 0; line-height: 1; max-width: 100%; width: auto; }
+.editor-styles-wrapper #product_page.boxed .ic-epc-details-column table > tbody, .editor-styles-wrapper #product_page.boxed .ic-epc-details-column table > tbody > tr, .editor-styles-wrapper #product_page.boxed .ic-epc-details-column table > tbody > tr > td { display: inline-block; }
+.editor-styles-wrapper #product_page.boxed .ic-epc-details-column .price-container > table > tbody > tr:last-child { display: block; }
+/* Native descendant rules use the same editor anchor alias. */
+.editor-styles-wrapper #product_page .ic-epc-details-column table { margin: 0; border: none; width: auto; background: transparent; text-align: left; vertical-align: middle; }
+.editor-styles-wrapper #product_page .ic-epc-details-column table td:first-child { padding: 0 5px 0 0; }
+.editor-styles-wrapper #product_page .ic-epc-details-column table.shipping-table ul { list-style-position: inside; min-width: 150px; padding: 0; }
+.editor-styles-wrapper #product_page:not(.boxed) .ic-epc-details-column table.shipping-table td.shipping-label { padding: 5px; }
+.editor-styles-wrapper #product_page:not(.boxed) .ic-epc-details-column table.shipping-table td:nth-child(2) { padding: 0; }
+.editor-styles-wrapper #product_page:not(.boxed) .ic-epc-details-column table.shipping-table ul { box-sizing: content-box; }
+.editor-styles-wrapper #product_page.boxed .ic-epc-details-column table tr td ul { margin-left: 15px; }
+.editor-styles-wrapper #product_page.boxed .ic-epc-details-column .shipping-table ul li { line-height: 1.3; }
+.editor-styles-wrapper #product_page .ic-epc-details-column select.variation_select { margin-left: 5px; }
+.editor-styles-wrapper #product_page.boxed .ic-epc-details-column .variation_select:last-of-type { margin-bottom: 0; }
+
+.editor-styles-wrapper #product_page .ic-epc-details-column > [data-block], .editor-styles-wrapper #product_page .ic-epc-details-column .wp-block-ic-epc-part-slot > [data-block] { margin-block: 0; }
+.editor-styles-wrapper #product_page.boxed .ic-epc-details-column p { margin-bottom: .8em; }
+.editor-styles-wrapper #product_page.boxed .ic-epc-details-column .shortdesc { padding: 0 0 7px; border: 0; border-bottom: 1px solid #ccc; background: none; margin: 0; }
+@media (max-width: 850px) {
+ .editor-styles-wrapper #product_page.responsive .ic-epc-product-details { display: block; }
+ .editor-styles-wrapper #product_page.responsive .ic-epc-product-details > :is(.ic-epc-gallery-column, .ic-epc-details-column) { width: 100%; max-width: 100%; margin-left: 0; }
+}
+/* Native Product Tabs canvas chrome. Open state is request-local editor state. */
+/* Native panes are editor-only wrappers; classic panels must remain direct flow children. */
+.editor-styles-wrapper .ic-epc-tabs-editor-panes { display: contents; }
+.editor-styles-wrapper .ic-epc-tab-editor:not(.ic-section) { margin-block: 0; }
+/* Core's editable Description wrapper is chrome, not a second product panel. */
+.editor-styles-wrapper .ic-epc-tab-editor .ic-epc-editor-description { border: 0; padding: 0; min-height: 0; }
+.editor-styles-wrapper .ic-epc-tab-editor .ic-epc-editor-description > .ic-epc-description-heading,
+.editor-styles-wrapper .ic-epc-tab-editor .ic-epc-source-description > .ic-epc-description-heading,
+.editor-styles-wrapper .ic-epc-tab-editor .ic-epc-editor-part :is(.product-features, .related-products) > .catalog-header { display: none; }
+/* Use the same classic header wrapper and link geometry as real tabs. */
+.editor-styles-wrapper .ic-epc-tab-headers .ic-epc-add-tab-header { display: inline; cursor: pointer; }
+.editor-styles-wrapper .ic-epc-add-tab-header > .ic-lock { display: inline-block; vertical-align: baseline; margin-right: 4px; }
+.editor-styles-wrapper .ic-epc-tab-headers .ic-epc-add-tab-header:focus-visible { outline: 2px solid #3858e9; outline-offset: -2px; }
+.editor-styles-wrapper .ic-epc-add-tab-panel { padding: 16px; border: 1px solid #dcdcde; background: #f6f7f7; color: #50575e; }
+/* Native absolute appenders cover the final block when its text wraps. Give
+   this composition's direct inserter its own row after the authored content. */
+.editor-styles-wrapper .ic-epc-tab-inner > .block-list-appender.block-list-appender { position: relative; inset: auto; display: flex; justify-content: flex-end; margin-top: 12px; }
+.ic-epc-tab-add-sidebar { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.ic-epc-tab-add-sidebar .ic-epc-add-tab { min-height: 36px; }
+.ic-epc-tab-add .ic-epc-add-tab.is-locked, .editor-styles-wrapper .ic-epc-tab-headers .ic-epc-add-tab-header.is-locked { background: #f6f7f7; color: #8c8f94; border-color: #dcdcde; }
+
+.ic-epc-tab-lock-note .ic-locked-note { margin: 6px 0; font-size: 12.5px; line-height: 1.5; color: #50575e; }
+.ic-epc-tab-add-sidebar .ic-locked-note { position: relative; margin: 0; padding-left: 18px; }
+.ic-epc-tab-add-sidebar .ic-locked-note > .ic-lock { position: absolute; left: 0; top: calc(.75em + 3px); margin: 0; transform: translateY(-50%); }
+.ic-epc-tab-lock-note a { color: #2271b1; text-decoration: underline; }
+.editor-styles-wrapper .ic-epc-tab-canvas-description { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.ic-epc-tab-editor.is-locked .ic-epc-tab-inner { opacity: .5; }
+.ic-epc-locked-part { background: #f6f7f7; padding: 12px; color: #646970; }
+
+/* Keep the 48px retained-part toolbar plus an 8px gap below the full note box. */
+.editor-styles-wrapper .ic-epc-tab-editor.is-locked:has(.is-selected) > .ic-epc-tab-inner { padding-top: 56px; }
+
+/* The inline image remains entity data; these styles affect editor controls only. */
+.ic-epc-inline-image { display: block; width: 100%; height: auto; max-width: 100%; }
+.ic-epc-inline-image-thumb { display: block; max-width: 100%; max-height: 160px; width: auto; height: auto; margin-bottom: 12px; object-fit: contain; }
+.ic-epc-inline-image-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+/* The changed marker overlays the content edge without reserving a row. */
+
+.ic-epc-inline-data-pending { position: absolute; top: 0; right: 0; z-index: 2; transform: translateY(-50%); display: inline-flex; align-items: center; gap: 5px; box-sizing: border-box; max-width: calc(100% - 12px); min-height: 21px; padding: 3px 6px; border: 1px solid transparent; border-radius: 12px; color: #7a5d00; font-size: 11px; font-weight: 400; line-height: 1.3; }
+.ic-epc-change-dot { width: 7px; height: 7px; flex: 0 0 7px; border-radius: 50%; background: #dba617; }
+.ic-epc-change-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ic-epc-editor-part:is(.is-inline-selected, :hover, :focus-within) > .ic-epc-inline-data-pending { background: #fcf9e8; border-color: #f0dc8d; }
+.ic-epc-editor-part:is(.is-inline-selected, :hover, :focus-within) > .ic-epc-inline-data-pending .ic-epc-change-text { position: static; width: auto; height: auto; clip-path: none; white-space: normal; }
+
+.ic-epc-editor-part:focus-visible { outline: 2px solid var(--wp-admin-theme-color, #2271b1); outline-offset: 2px; }
+
+.editor-styles-wrapper .ic-epc-editor-part.ic-epc-inline-text { display: block; position: relative; min-width: 0; overflow-wrap: anywhere; }
+.ic-epc-inline-excerpt { min-height: 1.5em; }
+.ic-epc-inline-excerpt[data-empty="true"]:before { color: #757575; }
+.ic-epc-inline-excerpt:focus { outline: 2px solid var(--wp-admin-theme-color, #2271b1); outline-offset: 3px; }
+[data-ic-epc-excerpt-controls][hidden], [data-ic-epc-excerpt-message][hidden] { display: none !important; }
+
+.editor-styles-wrapper .ic-epc-inline-price > .ic-epc-removed-action-note {
+ margin: 8px 0 0;
+ padding: 6px 8px;
+ border-inline-start: 3px solid #dba617;
+ background: #fff;
+ color: #50575e;
+ font: 12px/1.5 system-ui, sans-serif;
+ overflow-wrap: anywhere;
+}
+.ic-epc-removed-action-note .components-button.is-link {
+ height: auto;
+ padding: 0;
+ font: inherit;
+ vertical-align: baseline;
+}
+
+/* Price extension sections stay inside the native Product Price panel. */
+.ic-epc-inline-price.is-invalid input[aria-invalid="true"] { border-color: #cc1818; }
+.ic-epc-inline-price.is-invalid .components-base-control__help { color: #cc1818; }
+.ic-epc-price-sidebar-section { margin: 12px 0; overflow-wrap: anywhere; }
+.ic-epc-price-sidebar-section .ic-epc-price-sidebar-heading { display: flex; align-items: center; gap: 4px; margin: 0 0 4px; font-size: 11px; font-weight: 600; line-height: 1.5; text-transform: uppercase; }
+.ic-epc-price-sidebar-section .ic-epc-price-sidebar-heading.is-locked { color: #8c8f94; }
+.ic-epc-price-sidebar-section .ic-locked-note { margin: 0; color: #646970; font-size: 12px; line-height: 1.5; }
+.ic-epc-price-sidebar-section .ic-epc-price-sidebar-summary { padding: 6px 8px; border: 1px solid #dcdcde; background: #f6f7f7; color: #50575e; font-size: 12px; line-height: 1.5; }
+.ic-epc-price-sidebar-section .ic-epc-price-sidebar-summary p { margin: 0 0 4px; }
+
+/* Units and currency are attached to a labelled control, within the inspector. */
+.ic-epc-adorned-field { margin-bottom: 12px; }
+.ic-epc-adorned-field > label { display: block; margin-bottom: 8px; font-size: 11px; font-weight: 500; text-transform: uppercase; }
+.ic-epc-adorned-field .ic-epc-input-group { display: flex; align-items: stretch; min-width: 0; border: 1px solid #949494; border-radius: 2px; background: #fff; }
+.ic-epc-adorned-field .ic-epc-input-group:focus-within { outline: 2px solid var(--wp-admin-theme-color, #2271b1); outline-offset: -1px; }
+.ic-epc-adorned-field .ic-epc-input-group input { flex: 1; width: 100%; min-width: 0; margin: 0; padding: 6px 8px; border: 0; border-radius: 2px; box-shadow: none; }
+.ic-epc-adorned-field .ic-epc-input-unit { display: flex; align-items: center; padding: 0 8px; background: #f6f7f7; color: #50575e; font-size: 12px; }
+.ic-epc-adorned-field.is-invalid .ic-epc-input-group { border-color: #cc1818; }
+.ic-epc-adorned-field.is-invalid .ic-epc-layout-help { color: #cc1818; }
+.ic-epc-box-link { text-align: left; height: auto; white-space: normal; }
+.postbox .ic-epc-box-section-highlight { outline: 2px solid #dba617; outline-offset: 4px; background-color: #fcf9e8; }
+
+.ic-epc-measurements { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.ic-epc-measurements .ic-epc-adorned-field { display: flex; flex-direction: column; min-width: 0; }
+.ic-epc-measurements .ic-epc-adorned-field > label { order: 2; margin: 4px 0 0; color: #757575; font-size: 11px; font-weight: 400; text-transform: none; }
+.ic-epc-measurements-label { margin-bottom: 8px; font-size: 11px; font-weight: 500; text-transform: uppercase; }
+.ic-epc-measurements .ic-epc-input-group input { padding-inline: 5px; }
+.ic-epc-measurements .ic-epc-input-unit { padding-inline: 4px; }
+
+/* Empty notes share the approved frame; filled surfaces retain native geometry. */
+.editor-styles-wrapper .ic-epc-editor-part:has(.ic-epc-empty-part, .ic-epc-hidden-part) { border: 1px dashed #c3c4c7; padding: 8px; }
+.editor-styles-wrapper .ic-epc-editor-part .ic-epc-hidden-part { background: #fff; border: 1px solid #ddd; padding: 8px 10px; }
+.editor-styles-wrapper .ic-epc-editor-part.is-inline-changed { position: relative; }
+.editor-styles-wrapper .ic-epc-editor-description:not(:has(.ic-epc-description-appender)) { border: 0; padding: 0; min-height: 0; }
+.ic-epc-description-appender { min-height: 1.5em; cursor: text; }

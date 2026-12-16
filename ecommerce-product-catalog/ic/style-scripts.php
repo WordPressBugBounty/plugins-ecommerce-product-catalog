@@ -24,6 +24,8 @@ add_action( 'init', 'ic_register_styles_scripts' );
 function ic_register_styles_scripts() {
 	$path_root = __DIR__;
 	$url_root  = plugins_url( '/', __FILE__ );
+	wp_register_style( 'ic-documents', $url_root . 'css/ic-documents.min.css', array(), (string) ic_filemtime( $path_root . '/css/ic-documents.min.css', true ) );
+	wp_register_script( 'ic-documents', $url_root . 'js/ic-documents.min.js', array(), (string) ic_filemtime( $path_root . '/js/ic-documents.min.js', true ), true );
 	wp_register_style( 'jquery-ui-css', plugins_url( '/customers/css/jquery-ui.css', __FILE__ ), array(), (string) ic_filemtime( $path_root . '/customers/css/jquery-ui.css', true ) );
 	wp_register_style( 'ic-selectors', $url_root . 'css/ic-selectors.min.css', array(), (string) ic_filemtime( $path_root . '/css/ic-selectors.min.css', true ) );
 	wp_register_style( 'ic-html', $url_root . 'css/ic-html.min.css', array(), (string) ic_filemtime( $path_root . '/css/ic-html.min.css', true ) );

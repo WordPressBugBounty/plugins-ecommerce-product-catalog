@@ -59,14 +59,14 @@ function ic_simple_formbuilder_product_object_nonces( $nonces ) {
 
 if ( ! function_exists( 'ic_verify_formbuilder_public_nonce' ) ) {
 	/**
-	 * Verify a public formbuilder AJAX request and the minimum logged-in capability.
+	 * Verify the action nonce for a public FormBuilder AJAX request.
 	 *
 	 * @param string $action Nonce action.
 	 * @return void
 	 */
 	function ic_verify_formbuilder_public_nonce( $action ) {
 		$nonce = isset( $_REQUEST['ic_nonce'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['ic_nonce'] ) ) : '';
-		if ( empty( $nonce ) || ! wp_verify_nonce( $nonce, $action ) || ( is_user_logged_in() && ! current_user_can( 'read' ) ) ) {
+		if ( empty( $nonce ) || ! wp_verify_nonce( $nonce, $action ) ) {
 			wp_die( '', '', array( 'response' => 403 ) );
 		}
 	}
@@ -248,7 +248,8 @@ if ( ! function_exists( 'formbuilder_raw_fields' ) ) {
 			$field_values = ic_formbuilder_decode_raw_value( $field_values );
 		}
 		foreach ( $fields->fields as $field ) {
-			$cid         = $field->cid;
+			$field->original_cid = $field->cid;
+			$cid                 = $field->cid;
 			$default_cid = $pre_name . $field->cid;
 			$field->cid  = ic_formbuilder_field_cid( $field, $pre_name );
 			$value_cid   = $value_by_default_cid ? $default_cid : $field->cid;
@@ -273,16 +274,25 @@ if ( ! function_exists( 'formbuilder_raw_fields' ) ) {
 				$field->field_options = new stdClass();
 			}
 
+			$field_value = apply_filters( 'ic_formbuilder_raw_field_value', $field_value, $field, $pre_name, $field_values );
+
 			$required         = $set_required && ! empty( $field->required ) ? 'required' : '';
 			$field_attributes = apply_filters( 'ic_forumbuilder_raw_field_attributes', '', $field, $pre_name, $field_value );
 			$added            = false;
 			$content          = '';
 
 			if ( 'dropdown_country' === $field->field_type ) {
+				$field_value                                = ic_location_country_code( $field_value );
 				$field->field_options->options              = ic_dropdown_country_options( $field_value );
 				$field->field_options->include_blank_option = true;
 			} elseif ( 'dropdown_state' === $field->field_type ) {
-				$field->field_options->options              = ic_dropdown_state_options( $field_value );
+				$country     = ic_location_render_country( $field, $fields->fields, $pre_name, $field_values, $value_by_default_cid );
+				$state_value = ic_location_state_code( $field_value, $country );
+				if ( ! empty( $field_value ) && '' === $state_value ) {
+					$field_attributes .= ' data-unmatched-state="1"';
+				}
+				$field->field_options->options              = ic_dropdown_state_options( $field_value, false, $country );
+				$field_value                                = $state_value;
 				$field->field_options->include_blank_option = true;
 			}
 
@@ -467,8 +477,140 @@ if ( ! function_exists( 'implecode_supported_states' ) ) {
 	}
 }
 
+
+
+if ( ! function_exists( 'ic_location_country_code' ) ) {
+	/**
+	 * Resolve a supported country code or complete display/canonical name in memory.
+	 *
+	 * @param mixed $value Country prefill or submitted value.
+	 * @return string Supported code, or an empty string.
+	 */
+	function ic_location_country_code( $value ) {
+		if ( ! is_scalar( $value ) ) {
+			return '';
+		}
+		$value     = wp_specialchars_decode( (string) $value, ENT_QUOTES );
+		$countries = implecode_supported_countries();
+		$code      = strtoupper( $value );
+		if ( isset( $countries[ $code ] ) ) {
+			return $code;
+		}
+		$data = ic_get_global( 'ic_location_country_names' );
+		if ( false === $data ) {
+			$file = IC_FORMBUILDER_PATH . '/json/country-states.json';
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads a bundled local JSON data file, not a remote URL.
+			$data = file_exists( $file ) ? json_decode( file_get_contents( $file ), true ) : array();
+			$data = is_array( $data ) ? $data : array();
+			ic_save_global( 'ic_location_country_names', $data );
+		}
+		foreach ( $countries as $country_code => $name ) {
+			$canonical = isset( $data[ $country_code ]['name'] ) ? $data[ $country_code ]['name'] : $name;
+			if ( 1 === preg_match( '/\A' . preg_quote( $value, '/' ) . '\z/iu', wp_specialchars_decode( $name, ENT_QUOTES ) ) || 1 === preg_match( '/\A' . preg_quote( $value, '/' ) . '\z/iu', wp_specialchars_decode( $canonical, ENT_QUOTES ) ) ) {
+				return (string) $country_code;
+			}
+		}
+		return '';
+	}
+}
+
+
+if ( ! function_exists( 'ic_location_state_code' ) ) {
+	/**
+	 * Resolve a state code/name only within its supported country.
+	 *
+	 * @param mixed  $value   State prefill.
+	 * @param string $country Paired country code or name.
+	 * @return string Composite code, or an empty string.
+	 */
+	function ic_location_state_code( $value, $country ) {
+		$country = ic_location_country_code( $country );
+		if ( '' === $country || ! is_scalar( $value ) ) {
+			return '';
+		}
+		$value = wp_specialchars_decode( (string) $value, ENT_QUOTES );
+		foreach ( implecode_supported_states( $country ) as $code => $name ) {
+			if ( 0 === strcasecmp( $value, $country . '_' . $code ) || 1 === preg_match( '/\A' . preg_quote( $value, '/' ) . '\z/iu', wp_specialchars_decode( $name, ENT_QUOTES ) ) ) {
+				return $country . '_' . $code;
+			}
+		}
+		return '';
+	}
+}
+
+
+if ( ! function_exists( 'ic_location_country_field' ) ) {
+	/**
+	 * Find the state field's country within the same form, using effective names first.
+	 *
+	 * @param object $state    State definition.
+	 * @param array  $fields   This form's definitions.
+	 * @param string $pre_name Form prefix.
+	 * @return object|null Original country definition.
+	 */
+	function ic_location_country_field( $state, $fields, $pre_name ) {
+		$state      = clone $state;
+		$state->cid = isset( $state->original_cid ) ? $state->original_cid : $state->cid;
+		$state_key  = ic_formbuilder_field_cid( $state, $pre_name );
+		$preceding  = null;
+		$reached    = false;
+		foreach ( $fields as $field ) {
+			$original      = clone $field;
+			$original->cid = isset( $field->original_cid ) ? $field->original_cid : $field->cid;
+			if ( $original->cid === $state->cid && 'dropdown_state' === $original->field_type ) {
+				$reached = true;
+			}
+			if ( 'dropdown_country' !== $original->field_type ) {
+				continue;
+			}
+			if ( preg_replace( '/country$/', 'state', ic_formbuilder_field_cid( $original, $pre_name ) ) === $state_key ) {
+				return $original;
+			}
+			if ( ! $reached ) {
+				$preceding = $original;
+			}
+		}
+		return $preceding;
+	}
+}
+
+
+if ( ! function_exists( 'ic_location_render_country' ) ) {
+	/**
+	 * Resolve a paired country for a full or raw field renderer without changing saved values.
+	 *
+	 * @param object     $state    State definition.
+	 * @param array      $fields   Form definitions.
+	 * @param string     $pre_name Form prefix.
+	 * @param array|null $values   Raw prefill, or null for request/default values.
+	 * @param bool       $value_by_default_cid Whether raw values use the original prefixed name.
+	 * @return string Supported country code.
+	 */
+	function ic_location_render_country( $state, $fields, $pre_name, $values = null, $value_by_default_cid = false ) {
+		$country = ic_location_country_field( $state, $fields, $pre_name );
+		if ( ! $country ) {
+			return '';
+		}
+		$key = ic_formbuilder_field_cid( $country, $pre_name );
+		if ( is_array( $values ) ) {
+			$value     = '';
+			$first_key = $value_by_default_cid ? $pre_name . $country->cid : $key;
+			foreach ( array( $first_key, $pre_name . $country->cid, $country->cid ) as $candidate ) {
+				if ( isset( $values[ $candidate ] ) ) {
+					$value = $values[ $candidate ];
+					break;
+				}
+			}
+			$value = apply_filters( 'ic_formbuilder_raw_field_value', $value, $country, $pre_name, $values );
+			return ic_location_country_code( $value );
+		}
+		return ic_location_country_code( ic_formbuilder_field_value( $key, $pre_name ) );
+	}
+}
+
 if ( ! function_exists( 'ic_dropdown_country_options' ) ) {
 	function ic_dropdown_country_options( $selected = null, $null_option = true ) {
+		$selected = ic_location_country_code( $selected );
 		$options = array();
 		if ( $null_option ) {
 			$option          = new stdClass();
@@ -490,7 +632,15 @@ if ( ! function_exists( 'ic_dropdown_country_options' ) ) {
 }
 
 if ( ! function_exists( 'ic_dropdown_state_options' ) ) {
-	function ic_dropdown_state_options( $selected = null, $null_option = true ) {
+	/**
+	 * Build state options with a runtime-only selected value and optional paired country.
+	 *
+	 * @param mixed       $selected    Selected country/state code or state name.
+	 * @param bool        $null_option Whether to include the blank placeholder.
+	 * @param string|null $country     Paired country, or null to infer it from the value.
+	 * @return array State option definitions.
+	 */
+	function ic_dropdown_state_options( $selected = null, $null_option = true, $country = null ) {
 		$options = array();
 		if ( $null_option ) {
 			$option          = new stdClass();
@@ -499,23 +649,20 @@ if ( ! function_exists( 'ic_dropdown_state_options' ) ) {
 			$option->value   = '';
 			$options[]       = $option;
 		}
-
-		if ( ic_string_contains( (string) $selected, '_' ) ) {
-			$selected_a       = explode( '_', (string) $selected );
-			$selected_country = $selected_a[0];
-			$selected         = isset( $selected_a[1] ) ? $selected_a[1] : '';
-		} else {
-			$selected_country = $selected;
+		if ( null === $country ) {
+			$parts   = explode( '_', is_scalar( $selected ) ? (string) $selected : '' );
+			$country = $parts[0];
 		}
-
-		foreach ( implecode_supported_states( (string) $selected_country ) as $state_code => $state_name ) {
+		$country    = ic_location_country_code( $country );
+		$normalized = ic_location_state_code( $selected, $country );
+		$states     = '' !== $country ? implecode_supported_states( $country ) : array();
+		foreach ( $states as $state_code => $state_name ) {
 			$option          = new stdClass();
-			$option->checked = $selected === $state_code;
+			$option->value   = $country . '_' . $state_code;
+			$option->checked = $normalized === $option->value;
 			$option->label   = $state_name;
-			$option->value   = $selected_country . '_' . $state_code;
 			$options[]       = $option;
 		}
-
 		return $options;
 	}
 }
@@ -676,16 +823,14 @@ if ( ! function_exists( 'ic_validate_formbuilder_form' ) ) {
 			return $form;
 		}
 		$ic_form_updates = (int) get_option( 'ic_formbuilder_updates', 1 );
-		$form            = str_replace(
-			array( '"cid":"c', '"rules":"c' ),
-			array(
-				'"cid":"' . $ic_form_updates . 'ic',
-				'"rules":"' . $ic_form_updates . 'ic',
-			),
+		$form            = preg_replace_callback(
+			'/("(?:cid|rules)"\s*:\s*")c([0-9]+)(")/',
+			static function ( $matches ) use ( $ic_form_updates ) {
+				return $matches[1] . $ic_form_updates . 'ic' . $matches[2] . $matches[3];
+			},
 			$form
 		);
 		update_option( 'ic_formbuilder_updates', ++$ic_form_updates, false );
-
 		return apply_filters( 'validate_shopping_checkout_form', $form );
 	}
 }

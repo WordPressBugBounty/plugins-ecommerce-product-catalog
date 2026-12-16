@@ -3,9 +3,9 @@ Contributors: impleCode, ndre
 Donate link: https://implecode.com/wordpress/plugins/premium-support/#cam=wordpress-org-catalog-page&key=donate-link
 Tags: ecommerce, shopping cart, catalog, quote, request a quote
 Requires at least: 5.9
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 3.6.10
+Stable tag: 3.7.0
 License: GPLv3
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -388,6 +388,16 @@ This can be a store but it is not limited to it. It's main purpose is to present
 == Changelog ==
 
 Use [EPC Translate Project](https://translate.wordpress.org/projects/wp-plugins/ecommerce-product-catalog "eCommerce Product Catalog Translation Project") to add new or fix the existing translations in eCommerce Product Catalog. Use [Premium EPC Translation Project](https://translate.implecode.com/projects/ "eCommerce Product Catalog Translation Project") for all the extensions.
+
+= 3.7.0 - 15/12/2026 =
+
+* New Full block edit mode (WordPress 6.7 or newer): arrange the whole product page in the block editor, with one shared default layout for all products and your own layout for any single product. Existing products keep their current page until you switch them.
+* Edit the shared layout in Products > Product Layout, with Reset to default.
+* Security: the comparison table escapes compared product fields and accepts only valid column keys.
+* Logged-in visitors without special permissions can use the public catalog, cart and form actions.
+* The variation selector refresh no longer fails.
+* Order and notification emails stay inside their frame on narrow screens.
+* Hidden conditional form fields are no longer submitted, and saving a form keeps its field IDs.
 
 = 3.6.10 - 18/11/2026 =
 

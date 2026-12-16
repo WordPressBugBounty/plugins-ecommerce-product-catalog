@@ -28,3 +28,4 @@ require_once AL_BASE_PATH . '/includes/settings/extension-info.php';
 require_once AL_BASE_PATH . '/includes/settings/search.php';
 
 require_once AL_BASE_PATH . '/includes/settings/class-ic-email-design-settings.php';
+require_once AL_BASE_PATH . '/includes/settings/class-ic-epc-full-layout-notice.php';

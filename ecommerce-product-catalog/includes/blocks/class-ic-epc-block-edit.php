@@ -15,6 +15,19 @@ if ( ! defined( 'ABSPATH' ) ) {
 class IC_EPC_Block_Edit {
 
 	/**
+	 * Get the registered block editor integration.
+	 *
+	 * @return self
+	 */
+	public static function instance() {
+		static $instance;
+		if ( ! $instance ) {
+			$instance = new self();
+		}
+		return $instance;
+	}
+
+	/**
 	 * Register block editing hooks.
 	 */
 	public function __construct() {
@@ -22,15 +35,31 @@ class IC_EPC_Block_Edit {
 		add_filter( 'catalog_multiple_settings', array( $this, 'default_edit' ) );
 		add_action( 'admin_init', array( $this, 'admin_init' ) );
 		add_action( 'init', array( $this, 'init' ), 1 );
+		add_filter( 'block_editor_settings_all', array( $this, 'template_mode_settings' ), 10, 2 );
 	}
 
 	/**
-	 * Enable Gutenberg on the frontend when block editing is active.
+	 * Keep catalog description editing independent of the product template.
+	 *
+	 * @param array                   $settings Editor settings.
+	 * @param WP_Block_Editor_Context $context  Current editor context.
+	 * @return array
+	 */
+	public function template_mode_settings( $settings, $context ) {
+		if ( isset( $context->post ) && $context->post instanceof WP_Post && 'al_product' === get_quasi_post_type( $context->post->post_type ) ) {
+			$settings['supportsTemplateMode'] = (bool) apply_filters( 'ic_epc_product_template_mode', false, $context->post, $context );
+		}
+
+		return $settings;
+	}
+
+	/**
+	 * Enable Gutenberg before product registration when block editing is active.
 	 *
 	 * @return void
 	 */
 	public function init() {
-		if ( is_admin() || ! $this->enabled() ) {
+		if ( ! $this->enabled() ) {
 			return;
 		}
 		add_filter( 'ic_epc_allow_gutenberg', array( $this, 'ret_true' ) );
@@ -113,24 +142,41 @@ class IC_EPC_Block_Edit {
 		}
 		?>
 		<h3><?php esc_html_e( 'Edit Mode', 'ecommerce-product-catalog' ); ?></h3>
-		<table>
 		<?php
-			implecode_settings_radio(
-				__( 'Product Edit Mode', 'ecommerce-product-catalog' ),
-				'archive_multiple_settings[edit_mode]',
-				$settings['edit_mode'],
-				array(
-					'classic' => __( 'Classic Editor', 'ecommerce-product-catalog' ),
-					'blocks'  => __( 'Blocks', 'ecommerce-product-catalog' ) . ' (Gutenberg)',
-					// Full-page block mode remains intentionally disabled here.
-				),
-				1,
-				__( 'Choose how would you like to edit the products.', 'ecommerce-product-catalog' )
-			);
-		?>
-		</table>
-		<?php
-		if ( 'blocks' !== $settings['edit_mode'] && $this->is_forced() ) {
+		$modes        = array(
+			'classic' => __( 'Classic Editor', 'ecommerce-product-catalog' ),
+			'blocks'  => __( 'Blocks', 'ecommerce-product-catalog' ) . ' (Gutenberg)',
+		);
+		$full_enabled = ic_epc_full_layout_editor_available();
+		if ( $full_enabled ) {
+			$modes['blocks'] .= '<span class="description ic-epc-edit-mode-help" style="display:block;margin:4px 0 10px">' . esc_html__( 'Edit the long description in blocks.', 'ecommerce-product-catalog' ) . '</span>';
+			$modes['full']    = __( 'Full block edit', 'ecommerce-product-catalog' ) . '<span class="description ic-epc-edit-mode-help" style="display:block;margin:4px 0 10px">' . esc_html__( 'Arrange the product page in blocks. Products use one shared layout, and you can customize it for a single product. Existing products keep their current page until you switch them to the block layout.', 'ecommerce-product-catalog' );
+			if ( current_user_can( 'manage_product_settings' ) ) {
+				$modes['full'] .= ' <a href="' . esc_url( IC_EPC_Product_Layout_Admin::management_url() ) . '">' . esc_html__( 'Edit product layout', 'ecommerce-product-catalog' ) . '</a>';
+			}
+			$modes['full'] .= '</span>';
+			echo '<div class="ic-epc-edit-mode-settings" style="width:640px;max-width:calc(100vw - 60px)">';
+		} else {
+			echo "<table>\n\t\t";
+		}
+		implecode_settings_radio(
+			__( 'Product Edit Mode', 'ecommerce-product-catalog' ),
+			'archive_multiple_settings[edit_mode]',
+			$settings['edit_mode'],
+			$modes,
+			1,
+			__( 'Choose how would you like to edit the products.', 'ecommerce-product-catalog' ),
+			'<br>',
+			'number_box',
+			! $full_enabled
+		);
+		if ( $full_enabled ) {
+			echo '</div>';
+		} else {
+			echo "\t\t</table>\n\t\t";
+		}
+
+		if ( 'blocks' !== $settings['edit_mode'] && 'full' !== $settings['edit_mode'] && $this->is_forced() ) {
 			?>
 			<script>
 				jQuery('[name="archive_multiple_settings[edit_mode]"][value="classic"]').prop('disabled', true);
@@ -175,6 +221,9 @@ class IC_EPC_Block_Edit {
 			$mode                      = $archive_multiple_settings['edit_mode'];
 		}
 		if ( 'blocks' === $mode ) {
+			return true;
+		}
+		if ( 'full' === $mode ) {
 			return true;
 		}
 		if ( $this->is_forced() ) {
@@ -320,4 +369,4 @@ class IC_EPC_Block_Edit {
 	}
 }
 
-$ic_epc_block_edit = new IC_EPC_Block_Edit();
+$ic_epc_block_edit = IC_EPC_Block_Edit::instance();

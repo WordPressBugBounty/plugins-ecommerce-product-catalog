@@ -183,3 +183,215 @@ input.ic-hidden {
 	opacity: 0.7;
 	pointer-events: none;
 }
+
+/* Search controls are sections so legacy item layout and click rules do not apply. */
+.ic-selector-searchable.ic-selector-qty {
+	display: block;
+	border: 1px solid #8c8f94;
+	padding: 12px;
+	box-sizing: border-box;
+}
+.ic-selector-searchable > .ic-selector-search,
+.ic-selector-searchable > .ic-selector-search-message {
+	display: block;
+	width: 100%;
+	box-sizing: border-box;
+}
+.ic-selector-searchable > .ic-selector-search {
+	display: flow-root;
+	margin-bottom: 16px;
+	padding: 0;
+}
+.ic-selector-search-input {
+	display: block;
+	width: 100%;
+	box-sizing: border-box;
+	border: 1px solid #dcdcde;
+	border-radius: 4px;
+	padding: 9px 12px;
+	font-size: 14px;
+}
+.ic-selector-search-status {
+	font-size: 12.5px;
+	color: #50575e;
+	margin: 6px 0 0;
+}
+.ic-selector-search-status:empty,
+.ic-selector-search-message:empty {
+	display: none;
+}
+.ic-selector-search-empty {
+	border: 1px dashed #c3c4c7;
+	padding: 14px;
+	text-align: center;
+	color: #50575e;
+	font-size: 13px;
+}
+.ic-selector-search-path {
+	display: block;
+	font-size: 11.5px;
+	color: #646970;
+}
+.ic-selector-searchable mark {
+	background: #fcf0c3;
+	padding: 0 1px;
+}
+.ic-selector-searchable.ic-selector-qty > .ic-selector-item {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	border: 0;
+	border-bottom: 1px solid #f0f0f1;
+	padding: 6px 0;
+}
+.ic-selector-searchable.ic-selector-qty .ic-selector-qty-left {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 0;
+	min-width: 0;
+	flex: 1;
+}
+.ic-selector-searchable.ic-selector-qty .ic-selector-qty-left input {
+	width: 62px;
+	flex: 0 0 62px;
+	min-height: 0;
+	border: 1px solid #8c8f94;
+	border-radius: 3px;
+	padding: 3px 6px;
+	font-size: 12px;
+}
+.ic-selector-searchable.ic-selector-qty .ic-selector-qty-right {
+	display: block;
+	width: 58px;
+	padding: 0;
+	margin-left: 10px;
+}
+.ic-selector-searchable.ic-selector-qty .ic-selector-image img {
+	max-width: 58px;
+	max-height: 44px;
+}
+.ic-selector-searchable.ic-selector-qty > .ic-sub-item- {
+	padding-left: 24px;
+}
+.ic-selector-pagination .ic-selector-page-number.ic-current {
+	background: #2271b1;
+	color: #fff;
+	border-color: #2271b1;
+}
+.ic-selector-page-gap {
+	display: inline-block;
+	padding: 2px 7px;
+}
+.ic-selector-searchable.ic-selector-pagination-loading {
+	opacity: 1;
+	pointer-events: auto;
+}
+.ic-selector-searchable.ic-selector-pagination-loading > .ic-selector-item,
+.ic-selector-searchable.ic-selector-pagination-loading > .ic-selector-pagination,
+.ic-selector-searchable.ic-selector-pagination-loading > .ic-selector-search-message {
+	opacity: .7;
+	pointer-events: none;
+}
+@media (max-width: 600px) {
+	.ic-selector-searchable.ic-selector-qty {
+		max-width: 100%;
+	}
+	.ic-selector-searchable .ic-selector-qty-name {
+		overflow-wrap: anywhere;
+	}
+	.ic-selector-searchable > .ic-selector-item {
+		box-sizing: border-box;
+	}
+}
+
+/* Shared read-only selection presentation, independent of the host's row option. */
+.ic-selector-readonly {
+	display: block;
+}
+
+.ic-selector-readonly-large > .ic-selector-item {
+	display: block;
+	width: 90px;
+	max-width: 100%;
+	margin: 0 0 1%;
+}
+
+.ic-selector-readonly-compact > .ic-selector-item {
+	display: inline-block;
+	width: 18%;
+	margin: 0 0 1% 1%;
+	vertical-align: top;
+}
+
+.ic-selector-readonly-compact > .ic-selector-item:nth-child(5n + 1) {
+	margin-left: 0;
+}
+
+.ic-selector-readonly .ic-selector-name {
+	display: none;
+}
+
+.ic-selector-readonly > .ic-selector-more {
+	display: block;
+	width: 100%;
+	white-space: normal;
+	word-break: normal;
+	overflow-wrap: normal;
+}
+
+.ic-selector-readonly-compact:has(> .ic-selector-more) {
+	min-width: 120px;
+}
+
+@media (min-width: 783px) {
+	table:has(.ic-selector-readonly-compact > .ic-selector-more) {
+		table-layout: auto;
+	}
+
+	table:has(.ic-selector-readonly-compact > .ic-selector-more) td {
+		overflow-wrap: anywhere;
+		max-width: 150px;
+	}
+
+	table:has(.ic-selector-readonly-compact > .ic-selector-more) :is(thead, tfoot) th {
+		white-space: nowrap;
+	}
+
+	table:has(.ic-selector-readonly-compact > .ic-selector-more) tbody th {
+		white-space: normal;
+		overflow-wrap: anywhere;
+		max-width: 150px;
+	}
+}
+
+/* Hosts opt single grid selectors into selected-item display. */
+.ic-selector-collapse-single :is(.ic-selector-grid, .ic-selector-grid-visible)[data-ic-select-multiple="0"]:is(.ic-selected-first, .ic-selected-later):not(.ic-disabled-container) > :is(.ic-selector-item, .ic-selector-pagination, .ic-selector-search, .ic-selector-search-message) {
+	display: none;
+}
+
+.ic-selector-collapse-single :is(.ic-selector-grid, .ic-selector-grid-visible)[data-ic-select-multiple="0"]:is(.ic-selected-first, .ic-selected-later):not(.ic-disabled-container) > .ic-selector-item.ic-selected {
+	/* A selected item can belong to a hidden pagination page. */
+	display: block !important;
+	width: 100%;
+	max-width: 360px;
+	margin: 0 auto;
+}
+
+.ic-selector-collapse-single :is(.ic-selector-grid, .ic-selector-grid-visible)[data-ic-select-multiple="0"]:is(.ic-selected-first, .ic-selected-later):not(.ic-disabled-container) > .ic-selected .ic-selector-image img {
+	width: 100%;
+	height: auto;
+	max-height: none;
+}
+
+.ic-selector-collapse-single :is(.ic-selector-grid, .ic-selector-grid-visible)[data-ic-select-multiple="0"]:is(.ic-selected-first, .ic-selected-later):not(.ic-disabled-container) > .ic-selected .ic-selector-name {
+	display: block;
+	position: static;
+	transform: none;
+}
+
+@media screen and (max-width: 782px) {
+	.ic-selector-readonly-large > .ic-selector-item {
+		width: 150px;
+	}
+}

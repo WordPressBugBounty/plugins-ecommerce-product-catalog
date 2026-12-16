@@ -65,9 +65,9 @@ class IC_Product {
 	 * @return string
 	 */
 	public function archive_price_html() {
-			if ( empty( $this->post ) ) {
-				return '';
-			}
+		if ( empty( $this->post ) ) {
+			return '';
+		}
 
 			$html = apply_filters( 'archive_price_filter', '', $this->post );
 

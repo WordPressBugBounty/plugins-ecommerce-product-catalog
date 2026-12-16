@@ -71,7 +71,8 @@ if ( ! function_exists( 'ic_htmlize_email' ) ) {
 				}
 
 				<?php echo esc_attr( apply_filters( 'ic_catalog_notification_styling', '' ) ); ?>
-			</style>
+			@media (min-width:600px){.ic-email-classic-service{width:100%!important;}}
+</style>
 		</head>
 		<body style="">
 
@@ -95,7 +96,7 @@ if ( ! function_exists( 'ic_htmlize_email' ) ) {
 			<?php
 			if ( ! is_email( $sender_name ) ) {
 				?>
-				<div style="text-align:center;line-height:1.5em;padding:5px;font-size:12px;color:#696969;width:100%;">
+				<div class="ic-email-classic-service" style="text-align:center;line-height:1.5em;padding:5px;font-size:12px;color:#696969;width:auto;">
 					<?php /* translators: %s: linked site name. */ ?>
 					<?php echo wp_kses_post( sprintf( __( 'This email is a service from %s.', 'ecommerce-product-catalog' ), '<a href="' . esc_url( site_url() ) . '" style="color:#696969">' . esc_html( $sender_name ) . '</a>' ) ); ?>
 				</div>

@@ -617,7 +617,28 @@ class ic_orders {
 			$payment_details        = isset( $_GET['payment_details'] ) && is_scalar( $_GET['payment_details'] ) ? ic_sanitize_decoded_payload( $_GET['payment_details'] ) : '';
 			$order_summary['email'] = $payment_details['shipping_email'];
 		}
-		if ( $order_summary['price'] == 0 ) {
+		/**
+		 * Filters the presentation of an order's admin Summary.
+		 *
+		 * Rows contain plain-text label/value pairs prepended to the existing rows.
+		 * A listener may keep a numeric zero total visible and override its display value.
+		 *
+		 * @param array $display       Rows, show_zero_total flag and optional total_value.
+		 * @param int   $order_id      Order ID.
+		 * @param array $order_summary Original saved order summary.
+		 */
+		$summary_display = apply_filters(
+			'ic_order_admin_summary_display',
+			array(
+				'rows'            => array(),
+				'show_zero_total' => false,
+				'total_value'     => null,
+			),
+			$post->ID,
+			$order_summary
+		);
+		$show_zero_total = ! empty( $summary_display['show_zero_total'] ) && is_numeric( $order_summary['price'] ) && 0.0 === (float) $order_summary['price'];
+		if ( $order_summary['price'] == 0 && ! $show_zero_total ) {
 			$order_summary['price'] = '';
 		}
 		?>
@@ -629,6 +650,12 @@ class ic_orders {
 			}
 			?>
 			<table>
+				<?php foreach ( $summary_display['rows'] as $summary_row ) { ?>
+					<tr>
+						<td><?php echo esc_html( $summary_row['label'] ); ?>:</td>
+						<td style="white-space:nowrap"><?php echo esc_html( $summary_row['value'] ); ?></td>
+					</tr>
+				<?php } ?>
 				<?php if ( ! empty( $order_summary['total_net'] ) && ( ( ! empty( $order_summary['tax'] ) && floatval( $order_summary['tax'] ) !== floatval( 0 ) ) || ! empty( $order_summary['handling'] ) ) ) { ?>
 					<tr>
 						<td><?php esc_html_e( 'Total Net', 'ecommerce-product-catalog' ); ?>:</td>
@@ -654,10 +681,10 @@ class ic_orders {
 						<td><?php echo esc_html( price_format( $order_summary['handling'], 1, 0 ) ); ?></td>
 					</tr>
 				<?php } ?>
-				<?php if ( ! empty( $order_summary['price'] ) ) { ?>
+				<?php if ( ! empty( $order_summary['price'] ) || $show_zero_total ) { ?>
 					<tr>
 						<td><?php esc_html_e( 'Total', 'ecommerce-product-catalog' ); ?>:</td>
-						<td><?php echo esc_html( price_format( $order_summary['price'], 1, 0 ) ); ?></td>
+						<td><?php echo esc_html( null !== $summary_display['total_value'] ? $summary_display['total_value'] : price_format( $order_summary['price'], 1, 0 ) ); ?></td>
 					</tr>
 				<?php } ?>
 			</table>
@@ -743,7 +770,7 @@ class ic_orders {
 				} elseif ( in_array( $meta_key, array( 'email', 'shipping_email' ), true ) ) {
 					$value = sanitize_email( $value );
 				} elseif ( in_array( $meta_key, array( 'currency', 'order-currency' ), true ) ) {
-					$value = sanitize_key( $value );
+					$value = strtoupper( sanitize_key( $value ) );
 				}
 				$order_meta['_payment_details'][ $meta_key ] = $value;
 				if ( 'country' === $meta_key && ! isset( $_POST['payment_details_country_code'] ) ) {
@@ -775,6 +802,9 @@ class ic_orders {
 					$order_summary['price'] = array_sum( $order_products['product_summary'] );
 				} elseif ( isset( $order_products['product_name'], $order_products['product_summary'] ) && ! is_array( $order_products['product_name'] ) && is_scalar( $order_products['product_summary'] ) && is_numeric( $order_products['product_summary'] ) ) {
 					$order_summary['price'] = $order_products['product_summary'];
+				} elseif ( empty( $order_products['product_summary'] ) ) {
+					// Manual-only order: the posted total already includes the manual lines added below.
+					$order_summary['price'] = 0;
 				}
 				$i = 1;
 				for ( $a = 1; $a <= $order_meta['manual_products']; $a++ ) {

@@ -107,25 +107,52 @@ class ic_attribute_comparison {
 		return apply_filters( 'ic_comparison_table_rows', $rows );
 	}
 
-	function products( $i = null ) {
-		$max     = 2;
-		$session = get_product_catalog_session();
-		if ( ! isset( $session['comparison'] ) || ! is_array( $session['comparison'] ) ) {
-			$session['comparison'] = array();
+	/**
+	 * Retains product IDs at canonical, non-negative comparison column keys.
+	 *
+	 * @param mixed $products Comparison data from a request or saved session.
+	 * @return array
+	 */
+	private function normalize_products( $products ) {
+		$normalized = array();
+		if ( ! is_array( $products ) ) {
+			return $normalized;
 		}
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Public, bookmarkable product comparison parameter that only affects the current visitor's own catalog session; every value is cast with intval().
+		foreach ( $products as $key => $product_id ) {
+			if ( (string) absint( $key ) !== (string) $key ) {
+				continue;
+			}
+			$product_id = intval( $product_id );
+			if ( ! empty( $product_id ) ) {
+				$normalized[ $key ] = $product_id;
+			}
+		}
+
+		return $normalized;
+	}
+
+	function products( $i = null ) {
+		$max                   = 2;
+		$session               = get_product_catalog_session();
+		$comparison            = array_key_exists( 'comparison', $session ) ? $session['comparison'] : array();
+		$session['comparison'] = $this->normalize_products( $comparison );
+		$save_session          = $comparison !== $session['comparison'];
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Public bookmarkable comparison; canonical column keys and integer IDs affect only the visitor's catalog session.
 		if ( ! empty( $_GET['compare'] ) ) {
-			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Public, bookmarkable product comparison parameter; the value is cast with intval() on this line.
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Public comparison input; scalar IDs are cast and array keys/IDs are normalized below.
 			if ( ! is_array( $_GET['compare'] ) ) {
-				// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Public, bookmarkable product comparison parameter; the value is cast with intval() on this line.
+				// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Public comparison ID is cast to an integer before saving.
 				$new_compare = intval( $_GET['compare'] );
 				if ( ! empty( $new_compare ) && ! in_array( $new_compare, $session['comparison'] ) ) {
 					$session['comparison'][] = $new_compare;
 				}
 			} else {
-				// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Public, bookmarkable product comparison parameter; the value is cast with intval() on this line.
-				$session['comparison'] = array_filter( array_map( 'intval', wp_unslash( $_GET['compare'] ) ) );
+				// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Public comparison input; normalization rejects noncanonical keys and casts IDs before saving.
+				$session['comparison'] = $this->normalize_products( wp_unslash( $_GET['compare'] ) );
 			}
+			$save_session = true;
+		}
+		if ( $save_session ) {
 			set_product_catalog_session( $session );
 		}
 		ksort( $session['comparison'] );
@@ -145,18 +172,18 @@ class ic_attribute_comparison {
 	}
 
 	function choose( $i = 0, $exclude = null ) {
-		$names               = get_catalog_names( 'singular' );
+		$names = get_catalog_names( 'singular' );
 		/* translators: Placeholders are substituted with runtime values. */
 		$label               = sprintf( __( 'Select %s to compare', 'ecommerce-product-catalog' ), $names );
 		$selected_product_id = $this->products( $i );
 		if ( ! empty( $selected_product_id ) && ( $key = array_search( $selected_product_id, $exclude ) ) !== false ) {
 			unset( $exclude[ $key ] );
 		}
-		$select = '<form method="get" action="' . $this->url() . '">';
+		$select = '<form method="get" action="' . esc_url( $this->url() ) . '">';
 
 		foreach ( $exclude as $key => $product_id ) {
 			if ( ! empty( $product_id ) && $product_id !== $selected_product_id ) {
-				$select .= '<input type="hidden" name="compare[' . $key . ']" value="' . $product_id . '" >';
+				$select .= '<input type="hidden" name="compare[' . esc_attr( $key ) . ']" value="' . esc_attr( $product_id ) . '" >';
 			}
 		}
 		$select .= ic_select_product( $label, $selected_product_id, 'compare[' . $i . ']', 'ic_self_submit', 0, null, $exclude );
@@ -220,7 +247,7 @@ class ic_attribute_comparison {
 	}
 
 	function label() {
-		$names   = get_catalog_names( 'singular' );
+		$names = get_catalog_names( 'singular' );
 		/* translators: Placeholders are substituted with runtime values. */
 		$default = sprintf( __( 'Compare %s', 'ecommerce-product-catalog' ), $names );
 

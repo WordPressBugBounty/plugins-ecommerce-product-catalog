@@ -190,3 +190,7 @@ article.variable-single-price-effect .product-entry .sku-table, .boxed.variable-
         max-width: 79px;
     }
 }
+/* Space stacked dropdown wrappers without affecting mixed variation types. */
+#product_details .variations-container:not(.mixed-variation-types) > .variation-dropdown-container + .variation-dropdown-container {
+    margin-top: 12px;
+}

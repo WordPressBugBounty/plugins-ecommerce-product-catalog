@@ -13,6 +13,8 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Renders the AI metabox and handles preview/apply requests.
  */
 class IC_AI_Admin {
+	/** Neutral post-field adapter support, including saved-review writes. */
+	const POST_FIELD_HOOKS = true;
 	/**
 	 * Memoized taxonomy review contexts for this request.
 	 *
@@ -595,8 +597,8 @@ class IC_AI_Admin {
 		if ( ! $integration || '' === $mode ) {
 			return;
 		}
-		$post_id       = 'editor' === $mode ? $this->current_admin_post_id( $screen ) : 0;
-		$editor_type   = '';
+		$post_id     = 'editor' === $mode ? $this->current_admin_post_id( $screen ) : 0;
+		$editor_type = '';
 		if ( $post_id && function_exists( 'use_block_editor_for_post' ) ) {
 			$editor_post = get_post( $post_id );
 			if ( $editor_post instanceof WP_Post ) {
@@ -1288,8 +1290,8 @@ class IC_AI_Admin {
 		}
 
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only list-table filter selection.
-		$current = isset( $_GET['ic_ai_status'] ) ? sanitize_key( wp_unslash( $_GET['ic_ai_status'] ) ) : '';
-		$options = array(
+		$current     = isset( $_GET['ic_ai_status'] ) ? sanitize_key( wp_unslash( $_GET['ic_ai_status'] ) ) : '';
+		$options     = array(
 			''         => __( '&mdash; All impleCode AI statuses &mdash;', 'ecommerce-product-catalog' ),
 			'enhanced' => __( 'Suggestions applied', 'ecommerce-product-catalog' ),
 			'draft'    => __( 'Suggestions pending review', 'ecommerce-product-catalog' ),
@@ -2676,8 +2678,8 @@ class IC_AI_Admin {
 		$job_id    = isset( $_POST['job_id'] ) ? sanitize_text_field( wp_unslash( $_POST['job_id'] ) ) : '';
 		$parsed    = array();
 		wp_parse_str( $form_data, $parsed );
-		$payload = 'taxonomy' === $target->kind() ? $this->collect_target_term_payload( $target, $object_id, $parsed ) : $this->collect_payload( $integration, $object_id, $parsed );
-		$context = 'taxonomy' === $target->kind() ? array_merge( $this->collect_context_payload( $target, $object_id, $parsed ), is_callable( $target->context_callback() ) ? (array) call_user_func( $target->context_callback(), $object_id, $target ) : array() ) : $this->collect_context_payload( $integration, $object_id, $parsed );
+		$payload     = 'taxonomy' === $target->kind() ? $this->collect_target_term_payload( $target, $object_id, $parsed ) : $this->collect_payload( $integration, $object_id, $parsed );
+		$context     = 'taxonomy' === $target->kind() ? array_merge( $this->collect_context_payload( $target, $object_id, $parsed ), is_callable( $target->context_callback() ) ? (array) call_user_func( $target->context_callback(), $object_id, $target ) : array() ) : $this->collect_context_payload( $integration, $object_id, $parsed );
 		$editor_type = 'post' === $target->kind() ? $this->request_editor_type() : '';
 		$result      = $this->manager->client()->request_enhancement( $target, $payload, $context, $job_id, 1, false, '', array(), false, $editor_type );
 		if ( is_wp_error( $result ) ) {
@@ -5098,6 +5100,30 @@ class IC_AI_Admin {
 	 * @return WP_Error|null
 	 */
 	private function apply_saved_preview_field_to_post( $post_id, $field_key, $field, $value, &$post_update, &$post_dirty, &$enhanced ) {
+		$adapted = apply_filters(
+			'ic_ai_apply_saved_preview_post_field',
+			array(
+				'handled' => false,
+				'success' => false,
+				'error'   => null,
+			),
+			$post_id,
+			$field_key,
+			$field,
+			$value,
+			$this
+		);
+		if ( is_array( $adapted ) && ! empty( $adapted['handled'] ) ) {
+			if ( is_wp_error( $adapted['error'] ?? null ) ) {
+				return $adapted['error'];
+			}
+			if ( empty( $adapted['success'] ) ) {
+				return new WP_Error( 'ic_ai_field_apply_failed', __( 'The AI service request failed.', 'ecommerce-product-catalog' ) );
+			}
+			$enhanced = true;
+			return null;
+		}
+
 		$type = $this->field_type( $field );
 
 		if ( 'group' === $type ) {
@@ -6044,6 +6070,21 @@ class IC_AI_Admin {
 	 * @return mixed
 	 */
 	private function collect_field_value( $field, $post_id, $parsed ) {
+		$adapted = apply_filters(
+			'ic_ai_collect_field_value',
+			array(
+				'handled' => false,
+				'value'   => null,
+			),
+			$field,
+			$post_id,
+			$parsed,
+			$this
+		);
+		if ( is_array( $adapted ) && ! empty( $adapted['handled'] ) ) {
+			return $adapted['value'] ?? null;
+		}
+
 		$type = isset( $field['type'] ) ? $field['type'] : 'meta';
 		if ( 'post_field' === $type ) {
 			$form_key = ! empty( $field['form_field'] ) ? $field['form_field'] : '';

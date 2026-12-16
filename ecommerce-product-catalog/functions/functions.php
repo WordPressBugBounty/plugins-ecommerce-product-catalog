@@ -245,15 +245,15 @@ if ( ! function_exists( 'ic_select_product' ) ) {
 		if ( $product_count < 1000 ) {
 			$catalogs = product_post_type_array();
 			$set      = array(
-				'posts_per_page'   => - 1,
-				'offset'           => 0,
-				'orderby'          => 'name',
-				'order'            => 'ASC',
-				'post_type'        => $catalogs,
-				'post_status'      => ic_visible_product_status(),
-				'fields'           => 'ids',
+				'posts_per_page' => - 1,
+				'offset'         => 0,
+				'orderby'        => 'name',
+				'order'          => 'ASC',
+				'post_type'      => $catalogs,
+				'post_status'    => ic_visible_product_status(),
+				'fields'         => 'ids',
 				// phpcs:ignore WordPressVIPMinimum.Performance.WPQueryParams.PostNotIn_exclude -- The public helper contract explicitly supports excluding requested category IDs.
-				'exclude'          => $exclude,
+				'exclude'        => $exclude,
 			);
 			if ( ! empty( $orderby ) ) {
 				$set['orderby'] = $orderby;
@@ -433,6 +433,9 @@ add_action( 'single_product_header', 'add_product_name', 10, 1 );
  * @return void
  */
 function add_product_name( $product_id = false ) {
+	if ( IC_EPC_Full_Layout_Renderer::instance()->uses_blocks() ) {
+		return;
+	}
 	if ( is_ic_product_name_enabled() ) {
 		if ( is_object( $product_id ) && isset( $product_id->ID ) ) {
 			$product_id = $product_id->ID;
@@ -514,42 +517,62 @@ function show_short_desc( $product_id = false ) {
 	if ( is_object( $product_id ) && isset( $product_id->ID ) ) {
 		$product_id = $product_id->ID;
 	}
-	add_filter( 'product_short_description', 'wptexturize' );
-	add_filter( 'product_short_description', 'convert_smilies' );
-	add_filter( 'product_short_description', 'convert_chars' );
-	add_filter( 'product_short_description', 'wpautop' );
-	add_filter( 'product_short_description', 'shortcode_unautop' );
-	add_filter( 'product_short_description', 'do_shortcode', 11 );
-	ic_show_template_file( 'product-page/product-short-description.php', AL_BASE_TEMPLATES_PATH, $product_id );
+	$guard_id = $product_id ? $product_id : ic_get_product_id();
+	if ( ! ic_epc_product_text_guard( $guard_id, 'short' ) ) {
+		return; }
+	try {
+		add_filter( 'product_short_description', 'wptexturize' );
+		add_filter( 'product_short_description', 'convert_smilies' );
+		add_filter( 'product_short_description', 'convert_chars' );
+		add_filter( 'product_short_description', 'wpautop' );
+		add_filter( 'product_short_description', 'shortcode_unautop' );
+		add_filter( 'product_short_description', 'do_shortcode', 11 );
+		ic_show_template_file( 'product-page/product-short-description.php', AL_BASE_TEMPLATES_PATH, $product_id );
+	} finally {
+		ic_epc_product_text_guard( $guard_id, 'short', false ); }
 }
 
 add_action( 'after_product_details', 'show_product_description', 10, 1 );
 
 /**
- * Shows the full product description.
- *
- * @param int|object|false $product_id Product ID or post object.
+ * Register the existing simple-mode Description formatting pipeline.
  *
  * @return void
  */
-function show_product_description( $product_id = false ) {
-	if ( is_object( $product_id ) && isset( $product_id->ID ) ) {
-		$product_id = $product_id->ID;
-	}
+function ic_register_product_description_filters() {
 	add_filter( 'product_simple_description', 'wptexturize' );
 	add_filter( 'product_simple_description', 'convert_smilies' );
 	add_filter( 'product_simple_description', 'convert_chars' );
 	add_filter( 'product_simple_description', 'wpautop' );
 	add_filter( 'product_simple_description', 'shortcode_unautop' );
-	$add_filter = false;
-	if ( has_filter( 'the_content', array( 'ic_catalog_template', 'product_page_content' ) ) ) {
-		remove_filter( 'the_content', array( 'ic_catalog_template', 'product_page_content' ) );
-		$add_filter = true;
+}
+
+/**
+ * Shows the full product description through its existing PHP template.
+ *
+ * @param int|object|false $product_id Product.
+ */
+function show_product_description( $product_id = false ) {
+	if ( is_object( $product_id ) && isset( $product_id->ID ) ) {
+		$product_id = $product_id->ID;
 	}
-	ic_show_template_file( 'product-page/product-description.php', AL_BASE_TEMPLATES_PATH, $product_id );
-	if ( $add_filter ) {
-		add_filter( 'the_content', array( 'ic_catalog_template', 'product_page_content' ) );
-	}
+	$guard_id = $product_id ? $product_id : ic_get_product_id();
+	if ( ! ic_epc_product_text_guard( $guard_id, 'long' ) ) {
+		return; }
+	try {
+		ic_register_product_description_filters();
+		$add_filter = has_filter( 'the_content', array( 'ic_catalog_template', 'product_page_content' ) );
+		if ( false !== $add_filter ) {
+			remove_filter( 'the_content', array( 'ic_catalog_template', 'product_page_content' ), $add_filter );
+		}
+		try {
+			ic_show_template_file( 'product-page/product-description.php', AL_BASE_TEMPLATES_PATH, $product_id ); } finally {
+			if ( false !== $add_filter ) {
+				add_filter( 'the_content', array( 'ic_catalog_template', 'product_page_content' ), $add_filter );
+			}
+			}
+	} finally {
+		ic_epc_product_text_guard( $guard_id, 'long', false ); }
 }
 
 add_action( 'single_product_end', 'show_related_categories', 10, 3 );
@@ -2081,23 +2104,24 @@ function ic_override_product_post_thumbnail( $metadata, $object_id, $meta_key = 
 }
 
 if ( ! function_exists( 'ic_filemtime' ) ) {
-    /**
-     * Gets a cache-busting timestamp query string for a file.
-     *
-     * @param string $path File path.
-     *
-     * @return string|null
-     */
-    function ic_filemtime( $path, $time_only = false ) {
-        if ( file_exists( $path ) ) {
-            if ( $time_only ) {
-                return filemtime( $path );
-            }
-            return '?timestamp=' . filemtime( $path );
-        }
+	/**
+	 * Gets a cache-busting timestamp query string for a file.
+	 *
+	 * @param string $path File path.
+	 * @param bool   $time_only Return only the timestamp.
+	 *
+	 * @return string|null
+	 */
+	function ic_filemtime( $path, $time_only = false ) {
+		if ( file_exists( $path ) ) {
+			if ( $time_only ) {
+				return filemtime( $path );
+			}
+			return '?timestamp=' . filemtime( $path );
+		}
 
-        return null;
-    }
+		return null;
+	}
 }
 
 /**
@@ -2734,3 +2758,103 @@ if ( ! function_exists( 'ic_force_purge_cache' ) ) {
 		}
 	}
 }
+
+/**
+ * Enter or leave a product text filter scope. Always leave in finally.
+ *
+ * @param int    $id Product ID.
+ * @param string $kind Long or short text.
+ * @param bool   $enter Enter rather than leave.
+ * @return bool Whether entry was permitted.
+ */
+function ic_epc_product_text_guard( $id, $kind, $enter = true ) {
+	static $active = array();
+	$key           = (int) $id . ':' . $kind;
+	if ( ! $enter ) {
+		unset( $active[ $key ] );
+		return true; }
+	if ( isset( $active[ $key ] ) ) {
+		return false; }
+	$active[ $key ] = true;
+	return true;
+}
+
+/**
+ * Bound nested product output without affecting independent sequential calls.
+ *
+ * @param string $key Operation and normalized product/selector identity.
+ * @param bool   $enter Whether to enter or release the scope.
+ * @return bool Whether entry was permitted.
+ */
+function ic_epc_product_output_guard( $key, $enter = true ) {
+	static $active = array();
+	if ( ! $enter ) {
+		unset( $active[ $key ] );
+		return true; }
+	if ( isset( $active[ $key ] ) || count( $active ) >= 32 ) {
+		return false; }
+	$active[ $key ] = true;
+	return true;
+}
+
+/** Only nested-output paths execute through the guard; leaves stay in core. */
+function ic_epc_product_shortcode_policies() {
+	$policies = array();
+	foreach ( array( 'product_name', 'product_price', 'product_sku', 'product_sku_table', 'product_mpn', 'product_mpn_table', 'product_size', 'product_weight', 'product_shipping', 'product_gallery', 'product_variations', 'product_price_table', 'product_attributes', 'product_related_categories', 'related_products' ) as $tag ) {
+		$policies[ $tag ] = array(
+			'context'    => true,
+			'attributes' => array( 'product' ),
+			'guard'      => in_array( $tag, array( 'product_variations', 'product_price_table', 'product_attributes', 'product_related_categories', 'related_products' ), true ),
+		);
+	}
+	$policies['related_products']['attributes'] = array();
+	$policies['product_price_label']            = array(
+		'context'    => true,
+		'attributes' => array(),
+		'guard'      => false,
+	);
+	foreach ( array( 'content_product_adder', 'show_products', 'show_product_catalog', 'product_listing_products', 'product_listing_categories', 'product_listing_title' ) as $tag ) {
+		$policies[ $tag ] = array( 'guard' => true ); }
+	return apply_filters( 'ic_epc_product_shortcode_policies', $policies );
+}
+
+/**
+ * Mirror core do_shortcode_tag exactly while a nested-output scope is held.
+ *
+ * @param mixed  $output Earlier pre-render result.
+ * @param string $tag Registered shortcode tag.
+ * @param array  $attrs Parsed shortcode attributes.
+ * @param array  $shortcode_match Core shortcode regular-expression matches.
+ * @return mixed Earlier result, native output, or false for core execution.
+ */
+function ic_epc_guard_product_shortcode( $output, $tag, $attrs, $shortcode_match ) {
+	if ( false !== $output ) {
+		return $output; }
+	$policy = ic_epc_product_shortcode_policies()[ $tag ] ?? null;
+	if ( ! $policy ) {
+		return false; }
+	$id = (int) get_the_ID();
+	foreach ( $policy['attributes'] ?? array() as $attribute ) {
+		if ( isset( $attrs[ $attribute ] ) ) {
+			$id = (int) $attrs[ $attribute ];
+			break; }
+	}
+	if ( ! empty( $policy['context'] ) && ( ! $id || ! is_ic_product( $id ) ) ) {
+		return ''; }
+	if ( empty( $policy['guard'] ) ) {
+		return false; }
+	// The same tag/selector may render again later, but never inside itself.
+	$selector = $attrs;
+	ksort( $selector );
+	// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Hash-only request identity preserves PHP attribute types; the value is never deserialized.
+	$key = 'shortcode:' . $tag . ':' . $id . ':' . hash( 'sha256', serialize( $selector ) );
+	if ( ! ic_epc_product_output_guard( $key ) ) {
+		return ''; }
+	try {
+		global $shortcode_tags;
+		$result = $shortcode_match[1] . call_user_func( $shortcode_tags[ $tag ], $attrs, $shortcode_match[5] ?? null, $tag ) . $shortcode_match[6];
+		return apply_filters( 'do_shortcode_tag', $result, $tag, $attrs, $shortcode_match );
+	} finally {
+		ic_epc_product_output_guard( $key, false ); }
+}
+add_filter( 'pre_do_shortcode_tag', 'ic_epc_guard_product_shortcode', PHP_INT_MAX, 4 );
