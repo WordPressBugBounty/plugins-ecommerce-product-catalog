@@ -78,7 +78,7 @@ class IC_Catalog_Ajax {
 			$this->self_submit_data = wp_unslash( $_POST['self_submit_data'] );
 			if ( is_string( $this->self_submit_data ) ) {
 				parse_str( $this->self_submit_data, $params );
-				$_GET = array_map( 'ic_sanitize', $params );
+				$_GET = array_map( 'ic_sanitize', self::allowed_self_submit_params( $params ) );
 			}
 		}
 	}
@@ -99,8 +99,9 @@ class IC_Catalog_Ajax {
 		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- The serialized payload is sanitized after parsing.
 		$this->self_submit_data = isset( $_POST['self_submit_data'] ) ? wp_unslash( $_POST['self_submit_data'] ) : '';
 		$security               = isset( $_POST['security'] ) ? sanitize_text_field( wp_unslash( $_POST['security'] ) ) : '';
-		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- JSON is decoded and sanitized before use.
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- JSON is decoded, signature-verified before use, then sanitized.
 		$query_vars_json   = isset( $_POST['query_vars'] ) ? wp_unslash( $_POST['query_vars'] ) : '';
+		$query_vars_sig    = isset( $_POST['query_vars_sig'] ) && is_string( $_POST['query_vars_sig'] ) ? sanitize_text_field( wp_unslash( $_POST['query_vars_sig'] ) ) : '';
 		$this->request_url = isset( $_POST['request_url'] ) ? esc_url_raw( wp_unslash( $_POST['request_url'] ) ) : '';
 		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Ajax element metadata is normalized before use.
 		$this->ajax_elements = isset( $_POST['ajax_elements'] ) && is_array( $_POST['ajax_elements'] ) ? wp_unslash( $_POST['ajax_elements'] ) : array();
@@ -110,10 +111,15 @@ class IC_Catalog_Ajax {
 			remove_filter( 'parse_tax_query', 'exclude_products_from_child_cat' );
 			$params = array();
 			parse_str( $this->self_submit_data, $params );
-			$params = array_map( 'ic_sanitize', $params );
+			$params = array_map( 'ic_sanitize', self::allowed_self_submit_params( $params ) );
 			$_GET   = $params;
 			global $ic_ajax_query_vars;
-			$ic_ajax_query_vars = apply_filters( 'ic_catalog_query', json_decode( $query_vars_json, true ) );
+			$client_query_vars = is_string( $query_vars_json ) ? json_decode( $query_vars_json, true ) : null;
+			if ( ! self::verify_query_vars( $client_query_vars, $query_vars_sig ) ) {
+				// Unsigned or tampered query vars are never applied; the default listing is used instead.
+				$client_query_vars = self::default_query_vars();
+			}
+			$ic_ajax_query_vars = apply_filters( 'ic_catalog_query', $client_query_vars );
 			if ( ! empty( $ic_ajax_query_vars ) ) {
 				$ic_ajax_query_vars = ic_sanitize( $ic_ajax_query_vars );
 			}
@@ -190,9 +196,15 @@ class IC_Catalog_Ajax {
 			$old_request_url             = isset( $_SERVER['REQUEST_URI'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '';
 			$_SERVER['REQUEST_URI']      = $this->get_ajax_request_url();
 			ob_start();
+			// Core next/previous page links read the global $paged, which admin-ajax never sets.
+			global $paged;
+			$previous_paged = $paged;
+			$paged          = max( 1, absint( $GLOBALS['wp_query']->get( 'paged' ) ) ); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restored right after the pagination render.
 			add_filter( 'get_pagenum_link', array( $this, 'pagenum_link' ) );
 			product_archive_pagination();
 			remove_filter( 'get_pagenum_link', array( $this, 'pagenum_link' ) );
+			$paged = $previous_paged; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restores the original value.
+
 			$response['product-pagination'] = ob_get_clean();
 			if ( ! empty( $this->ajax_elements['product-category-filter-container'] ) ) {
 				$category_filter_settings                      = $this->get_ajax_widget_settings( 'product-category-filter-container' );
@@ -407,9 +419,10 @@ class IC_Catalog_Ajax {
 		} elseif ( isset( $post->post_content ) && ic_has_page_catalog_shortcode( $post ) ) {
 			$query_vars['post_type'] = 'al_product';
 		}
-		$active_filters = get_active_product_filters();
-		$search_title   = '';
-		$search_keyword = '';
+		$query_vars_json = wp_json_encode( $query_vars );
+		$active_filters  = get_active_product_filters();
+		$search_title    = '';
+		$search_keyword  = '';
 		if ( is_ic_product_search() ) {
 			$search_keyword = ic_get_search_keyword();
 			if ( '' !== $search_keyword ) {
@@ -422,7 +435,9 @@ class IC_Catalog_Ajax {
 			'ic_product_ajax',
 			'ic_ajax',
 			array(
-				'query_vars'        => wp_json_encode( $query_vars ),
+				'query_vars'        => $query_vars_json,
+				// The browser receives the entity-decoded string (WP_Scripts::localize()), so that is what gets signed.
+				'query_vars_sig'    => self::sign_query_vars( json_decode( html_entity_decode( (string) $query_vars_json, ENT_QUOTES, 'UTF-8' ), true ) ),
 				'request_url'       => esc_url( remove_query_arg( $active_filters, get_pagenum_link( 1, false ) ) ),
 				'filters_reset_url' => get_filters_bar_reset_url(),
 				'is_search'         => is_search(),
@@ -446,7 +461,11 @@ class IC_Catalog_Ajax {
 		global $shortcode_query;
 		if ( ! empty( $shortcode_query->query ) ) {
 			unset( $shortcode_query->query['post_status'] );
-			$attr .= " data-ic_ajax_query='" . esc_attr( wp_json_encode( $shortcode_query->query ) ) . "'";
+			$json      = wp_json_encode( $shortcode_query->query );
+			$attr_json = esc_attr( $json );
+			$attr     .= " data-ic_ajax_query='" . $attr_json . "'";
+			// Sign what the browser reads back from the attribute (entity-decoded).
+			$attr .= ' data-ic_ajax_query_sig="' . esc_attr( self::sign_query_vars( json_decode( html_entity_decode( $attr_json, ENT_QUOTES, 'UTF-8' ), true ) ) ) . '"';
 		}
 
 		return $attr;
@@ -467,12 +486,15 @@ class IC_Catalog_Ajax {
 			$request        = remove_query_arg( array( 'paged' ), $this->get_ajax_request_url() );
 			$active_filters = get_active_product_filters( true, true );
 			$request        = add_query_arg( $active_filters, $request );
-			if ( ! empty( $this->ajax_elements ) ) {
-				if ( '' !== $this->self_submit_data ) {
-					parse_str( $this->self_submit_data, $submit_params );
-					if ( isset( $submit_params['s'] ) && isset( $submit_params['post_type'] ) ) {
-						$request = add_query_arg( $submit_params, $request );
-					}
+			// Carry every submitted key a direct page load would keep, except paging and keys already added as active filters.
+			// This applies to every refresh, including sort-only refreshes that send no Ajax elements.
+			if ( is_string( $this->self_submit_data ) && '' !== $this->self_submit_data ) {
+				parse_str( $this->self_submit_data, $submit_params );
+				$submit_params = self::allowed_self_submit_params( $submit_params );
+				unset( $submit_params['page'], $submit_params['paged'], $submit_params['reset_filters'] );
+				$submit_params = array_diff_key( $submit_params, $active_filters );
+				if ( ! empty( $submit_params ) ) {
+					$request = add_query_arg( ic_urlencode( array_map( 'ic_sanitize', $submit_params ) ), $request );
 				}
 			}
 			$home_root = wp_parse_url( home_url() );
@@ -531,5 +553,218 @@ class IC_Catalog_Ajax {
 	 */
 	public function get_ajax_request_url() {
 		return $this->request_url;
+	}
+
+	/**
+	 * Returns query vars in a canonical form for signing.
+	 *
+	 * Keys are sorted at every level and scalar leaves are normalized to strings, so the same
+	 * vars verify after a browser JSON round trip (key order, int/string, float formatting).
+	 *
+	 * @param mixed $query_vars Query vars.
+	 * @return array
+	 */
+	public static function canonical_query_vars( $query_vars ) {
+		if ( ! is_array( $query_vars ) ) {
+			return array();
+		}
+		$canonical = array();
+		foreach ( $query_vars as $key => $value ) {
+			if ( is_array( $value ) ) {
+				$canonical[ (string) $key ] = self::canonical_query_vars( $value );
+			} elseif ( is_string( $value ) ) {
+				$canonical[ (string) $key ] = $value;
+			} elseif ( is_int( $value ) || is_float( $value ) ) {
+				$canonical[ (string) $key ] = (string) $value;
+			} elseif ( true === $value ) {
+				$canonical[ (string) $key ] = '1';
+			} elseif ( false === $value || null === $value ) {
+				$canonical[ (string) $key ] = '';
+			}
+		}
+		ksort( $canonical, SORT_STRING );
+
+		return $canonical;
+	}
+
+	/**
+	 * Signs query vars that the server emits for the Ajax listing.
+	 *
+	 * @param mixed $query_vars Query vars.
+	 * @return string Signature, or an empty string for non-array input.
+	 */
+	public static function sign_query_vars( $query_vars ) {
+		if ( ! is_array( $query_vars ) ) {
+			return '';
+		}
+
+		return wp_hash( 'ic_catalog_ajax_query_vars|' . wp_json_encode( self::canonical_query_vars( $query_vars ) ), 'nonce' );
+	}
+
+	/**
+	 * Checks that client query vars carry a valid server signature.
+	 *
+	 * @param mixed  $query_vars Decoded client query vars.
+	 * @param string $signature  Client supplied signature.
+	 * @return bool
+	 */
+	public static function verify_query_vars( $query_vars, $signature ) {
+		if ( ! is_array( $query_vars ) || ! is_string( $signature ) || '' === $signature ) {
+			return false;
+		}
+
+		return hash_equals( self::sign_query_vars( $query_vars ), $signature );
+	}
+
+	/**
+	 * Returns the default listing query vars used when client query vars are not signed.
+	 *
+	 * @return array
+	 */
+	public static function default_query_vars() {
+		$post_type = get_current_screen_post_type();
+		if ( ! is_ic_valid_post_type( $post_type ) ) {
+			$post_type = 'al_product';
+		}
+
+		return array( 'post_type' => $post_type );
+	}
+
+	/**
+	 * Returns the catalog request keys that may be submitted through self-submit data.
+	 *
+	 * Names only. Extensions add their own keys through `active_product_filters` or
+	 * `ic_catalog_ajax_allowed_params`.
+	 *
+	 * @return array
+	 */
+	private static function static_self_submit_params() {
+		return array(
+			's',
+			'page',
+			'paged',
+			'post_type',
+			'reset_filters',
+			'product_category',
+			'min-price',
+			'max-price',
+			'product_order',
+			'_size_length',
+			'_size_width',
+			'_size_height',
+			'attribute_filter',
+			'attribute_filter_recent',
+			'attribute_filter_future',
+			'attribute_type',
+			'price-range',
+			'product_tag',
+			'letter',
+			'letters',
+			'attribute',
+			'attribute_label',
+			'_only_sku',
+			'search-terms',
+			'search-content-switch',
+			'switch_listing',
+			'manufacturer',
+			'catalog',
+			'location',
+			'ic-location-choose',
+			'inventory-filter-availability',
+			'new-products-filter',
+			'discount-products-availability',
+			'lang',
+		);
+	}
+
+	/**
+	 * Returns the structured query keys that self-submit data may never set.
+	 *
+	 * @return array
+	 */
+	private static function denied_self_submit_params() {
+		return array(
+			'date_query',
+			'meta_query',
+			'tax_query',
+			'meta_key',
+			'meta_value',
+			'meta_value_num',
+			'meta_compare',
+			'meta_compare_key',
+			'meta_type',
+			'meta_type_key',
+			'suppress_filters',
+			'post_status',
+			'perm',
+			'fields',
+		);
+	}
+
+	/**
+	 * Keeps only allowlisted self-submit params with safe value shapes.
+	 *
+	 * WordPress public and taxonomy query vars may be scalars or flat arrays of scalars. Other
+	 * allowlisted catalog filter keys may also be two-level arrays with scalar leaves. Anything
+	 * deeper, any denied key and any unknown key is dropped whole.
+	 *
+	 * @param mixed $params Parsed self-submit params.
+	 * @return array
+	 */
+	public static function allowed_self_submit_params( $params ) {
+		if ( ! is_array( $params ) || empty( $params ) ) {
+			return array();
+		}
+		$flat_keys = array();
+		if ( isset( $GLOBALS['wp'] ) && $GLOBALS['wp'] instanceof WP ) {
+			$public_query_vars = apply_filters( 'query_vars', $GLOBALS['wp']->public_query_vars );
+			if ( is_array( $public_query_vars ) ) {
+				$flat_keys = $public_query_vars;
+			}
+		}
+		$taxonomies = get_object_taxonomies( product_post_type_array(), 'objects' );
+		foreach ( $taxonomies as $taxonomy ) {
+			if ( ! empty( $taxonomy->query_var ) && is_string( $taxonomy->query_var ) ) {
+				$flat_keys[] = $taxonomy->query_var;
+			}
+		}
+		$flat_keys   = array_map( 'strval', array_filter( $flat_keys, 'is_scalar' ) );
+		$filter_keys = get_active_product_filters();
+		$filter_keys = is_array( $filter_keys ) ? $filter_keys : array();
+		$keys        = array_merge( $flat_keys, $filter_keys, self::static_self_submit_params() );
+		$keys        = apply_filters( 'ic_catalog_ajax_allowed_params', $keys, $params );
+		$keys        = is_array( $keys ) ? array_map( 'strval', array_filter( $keys, 'is_scalar' ) ) : array();
+		$keys        = array_diff( $keys, self::denied_self_submit_params() );
+		$allowed     = array_fill_keys( $keys, true );
+		$flat_only   = array_fill_keys( $flat_keys, true );
+		$filtered    = array();
+		foreach ( $params as $key => $value ) {
+			if ( ! is_string( $key ) || ! isset( $allowed[ $key ] ) ) {
+				continue;
+			}
+			if ( is_scalar( $value ) ) {
+				$filtered[ $key ] = $value;
+				continue;
+			}
+			if ( ! is_array( $value ) ) {
+				continue;
+			}
+			$valid = true;
+			foreach ( $value as $element ) {
+				if ( is_scalar( $element ) ) {
+					continue;
+				}
+				if ( ! isset( $flat_only[ $key ] ) && is_array( $element ) && count( array_filter( $element, 'is_scalar' ) ) === count( $element ) ) {
+					continue;
+				}
+				$valid = false;
+				break;
+			}
+			if ( $valid ) {
+				$filtered[ $key ] = $value;
+			}
+		}
+
+		return $filtered;
 	}
 }

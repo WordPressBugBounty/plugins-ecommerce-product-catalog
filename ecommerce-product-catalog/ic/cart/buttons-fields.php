@@ -210,8 +210,7 @@ function ic_ajax_shopping_add_cart_get() {
 	if ( ! is_array( $args ) ) {
 		$args = array();
 	}
-	$args[0] = 0;
-	if ( ! empty( $args[3] ) ) {
+	if ( ! empty( $args[3] ) && is_scalar( $args[3] ) ) {
 		$product_id = intval( $args[3] );
 		if ( function_exists( 'is_ic_product' ) && is_ic_product( $product_id ) ) {
 			ic_set_product_id( $product_id );
@@ -219,7 +218,7 @@ function ic_ajax_shopping_add_cart_get() {
 	}
 	// Generated cart controls escape each attribute and label; post KSES would remove functional inputs.
 	// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Generated cart controls are escaped at construction time.
-	echo call_user_func_array( 'ic_cart_add_button', $args );
+	echo call_user_func_array( 'ic_cart_add_button', ic_cart_add_button_request_args( $args ) );
 	wp_die();
 }
 
@@ -238,6 +237,9 @@ function ic_ajax_shopping_add_cart_add_part( $parts, $args = array() ) {
 		return $parts;
 	}
 	$this_args = isset( $args['ic_shopping_add_cart_get'] ) ? $args['ic_shopping_add_cart_get'] : array();
+	if ( ! is_array( $this_args ) ) {
+		return $parts;
+	}
 	$first_arg = reset( $this_args );
 	if ( is_array( $first_arg ) ) {
 		foreach ( $this_args as $product_id => $product_args ) {
@@ -259,6 +261,40 @@ function ic_ajax_shopping_add_cart_add_part( $parts, $args = array() ) {
 }
 
 /**
+ * Rebuilds request-supplied add-to-cart button arguments as a safe positional list.
+ *
+ * String keys are dropped so they can never act as named parameters. Each allowed
+ * position is cast to its expected type. The HTML before the button (7) and the cart
+ * content (8) are never taken from the request: the visitor's own cart is used.
+ *
+ * @param mixed $args Request arguments for ic_cart_add_button().
+ *
+ * @return array Ten positional arguments for ic_cart_add_button().
+ */
+function ic_cart_add_button_request_args( $args ) {
+	if ( ! is_array( $args ) ) {
+		$args = array();
+	}
+	$args = array_filter( $args, 'is_int', ARRAY_FILTER_USE_KEY );
+	// Set before array_values() so sparse cached args keep their legacy positional order.
+	$args[0] = 0;
+	$args    = array_values( $args );
+
+	return array(
+		0,
+		array_key_exists( 1, $args ) ? ( 1 === intval( $args[1] ) ? 1 : 0 ) : 1,
+		array_key_exists( 2, $args ) ? ( 1 === intval( $args[2] ) ? 1 : 0 ) : 1,
+		array_key_exists( 3, $args ) && is_scalar( $args[3] ) && absint( $args[3] ) > 0 ? absint( $args[3] ) : null,
+		array_key_exists( 4, $args ) ? (bool) $args[4] : true,
+		array_key_exists( 5, $args ) && is_scalar( $args[5] ) ? sanitize_text_field( (string) $args[5] ) : null,
+		array_key_exists( 6, $args ) ? (bool) $args[6] : false,
+		'',
+		null,
+		array_key_exists( 9, $args ) && is_array( $args[9] ) ? array_values( array_map( 'absint', array_filter( $args[9], 'is_scalar' ) ) ) : null,
+	);
+}
+
+/**
  * Renders one shared add-to-cart precache fragment.
  *
  * @param array $this_args Button arguments.
@@ -269,15 +305,14 @@ function ic_get_cart_add_button_part( $this_args ) {
 	if ( ! is_array( $this_args ) ) {
 		return '';
 	}
-	$this_args[0] = 0;
-	if ( ! empty( $this_args[3] ) ) {
+	if ( ! empty( $this_args[3] ) && is_scalar( $this_args[3] ) ) {
 		$product_id = intval( $this_args[3] );
 		if ( function_exists( 'is_ic_product' ) && is_ic_product( $product_id ) ) {
 			ic_set_product_id( $product_id );
 		}
 	}
 
-	return call_user_func_array( 'ic_cart_add_button', $this_args );
+	return call_user_func_array( 'ic_cart_add_button', ic_cart_add_button_request_args( $this_args ) );
 }
 
 /**

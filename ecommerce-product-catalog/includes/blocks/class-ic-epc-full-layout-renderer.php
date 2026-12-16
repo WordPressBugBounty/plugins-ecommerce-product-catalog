@@ -83,6 +83,7 @@ class IC_EPC_Full_Layout_Renderer {
 	/** Register neutral frontend signals and scoped core block filters. */
 	private function __construct() {
 		add_action( 'clean_post_cache', array( $this, 'invalidate' ) );
+		add_action( 'ic_epc_product_layout_invalidate', array( $this, 'invalidate' ) );
 		foreach ( array( 'add_option_' . IC_EPC_Product_Layouts::OPTION, 'update_option_' . IC_EPC_Product_Layouts::OPTION, 'delete_option_' . IC_EPC_Product_Layouts::OPTION ) as $hook ) {
 			add_action( $hook, array( $this, 'invalidate' ) );
 		}

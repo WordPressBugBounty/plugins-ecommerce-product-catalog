@@ -371,7 +371,7 @@ class IC_EPC_Full_Layout_Save /* phpcs:ignore Generic.Files.OneObjectStructurePe
 		if ( is_wp_error( $layout ) ) {
 			return $layout;
 		}
-		$result                = array_intersect_key( $layout, array_flip( array( 'schema_version', 'enabled', 'source', 'source_id', 'source_status', 'source_generation', 'fingerprint', 'inherited_fingerprint', 'warnings' ) ) );
+		$result                = array_intersect_key( $layout, array_flip( array( 'schema_version', 'enabled', 'source', 'source_id', 'source_status', 'inherited_source', 'inherited_source_id', 'source_generation', 'fingerprint', 'inherited_fingerprint', 'warnings' ) ) );
 		$result['state_token'] = $raw['token'];
 		// phpcs:ignore WordPress.WP.Capabilities.Unknown -- Existing EPC settings capability granted by catalog role setup; this service introduces no new role or capability.
 		$result['can_edit_default'] = current_user_can( 'manage_product_settings' );
@@ -522,7 +522,14 @@ class IC_EPC_Full_Layout_Save /* phpcs:ignore Generic.Files.OneObjectStructurePe
 		$type     = get_post_type( $id );
 		$selected = apply_filters( 'ic_epc_product_default_layout_id', get_option( IC_EPC_Product_Layouts::OPTION, 0 ), $type, $id );
 		if ( is_numeric( $selected ) && (int) $selected > 0 && (int) $selected !== (int) $persisted ) {
-			return $this->lock_source_row( (int) $selected );
+			$locked = $this->lock_source_row( (int) $selected );
+			if ( is_wp_error( $locked ) ) {
+				return $locked;
+			}
+		}
+		$assigned = IC_EPC_Full_Layout::assigned_layout_id( $id, (string) $type );
+		if ( $assigned > 0 && $assigned !== (int) $selected && $assigned !== (int) $persisted ) {
+			return $this->lock_source_row( $assigned );
 		}
 		return true;
 	}
@@ -1259,6 +1266,56 @@ class IC_EPC_Full_Layout_Save /* phpcs:ignore Generic.Files.OneObjectStructurePe
 			},
 			function () use ( $revision_id ) {
 				return $this->raw_state( $revision_id, true );
+			}
+		);
+	}
+
+	/**
+	 * Turn on the block layout opt-in for one product without touching anything else.
+	 *
+	 * Writes only the opt-in flag inside the save boundary. The stored override,
+	 * the post content and product data are kept. A product held by another
+	 * user's post lock is skipped.
+	 *
+	 * @param int $product_id Product ID.
+	 * @return true|string|WP_Error True when switched, 'already' when already on, or an error.
+	 */
+	public function enable_flag( $product_id ) {
+		$id      = absint( $product_id );
+		$allowed = $this->authorize( $id );
+		if ( is_wp_error( $allowed ) ) {
+			return $allowed;
+		}
+		if ( ! $this->transactional_storage() ) {
+			return $this->error( 'storage', 500 );
+		}
+		return $this->boundary(
+			$id,
+			null,
+			// phpcs:ignore Universal.NamingConventions.NoReservedKeywordParameterNames.parentFound -- Same closure shape as the other boundary callers.
+			function ( $parent ) use ( $id ) {
+				if ( isset( $parent['values'][ IC_EPC_Full_Layout::ENABLED ] ) ) {
+					return array(
+						'response' => 'already',
+						'notify'   => false,
+					);
+				}
+				// Keep the stored pair order (flag first) so the read-back comparison matches.
+				$values = array( IC_EPC_Full_Layout::ENABLED => '1' ) + $parent['values'];
+				if ( ! $this->pair( $id, $values ) ) {
+					return $this->error( 'meta_write', 500 );
+				}
+				$after = $this->raw_state( $id, true );
+				if ( is_wp_error( $after ) || $after['values'] !== $values || $after['post']['post_content'] !== $parent['post']['post_content'] || $after['post']['post_excerpt'] !== $parent['post']['post_excerpt'] ) {
+					return $this->error( 'flag', 500 );
+				}
+				return array(
+					'response'       => true,
+					'notify'         => true,
+					'operation'      => 'enable',
+					'storage_id'     => $id,
+					'changed_fields' => array(),
+				);
 			}
 		);
 	}

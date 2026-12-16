@@ -30,8 +30,67 @@ class IC_EPC_Product_Layout_Admin {
 	public static function management_url() {
 		return admin_url( 'edit.php?post_type=al_product&page=' . self::PAGE );
 	}
+	/**
+	 * Products menu row for product layouts, filterable by extensions.
+	 *
+	 * @return array{title:string,url:string} Visible title and optional replacement URL.
+	 */
+	public static function menu_row() {
+		$default = array(
+			'title' => __( 'Product Layout', 'ecommerce-product-catalog' ),
+			'url'   => '',
+		);
+		/**
+		 * Filters the Products submenu row for product layouts.
+		 *
+		 * A non-empty url replaces the visible row; the default layout page stays registered.
+		 *
+		 * @param array $row Title and url.
+		 */
+		$row = apply_filters( 'ic_epc_product_layout_menu', $default );
+		if ( ! is_array( $row ) ) {
+			return $default; }
+		return array(
+			'title' => isset( $row['title'] ) && is_string( $row['title'] ) && '' !== $row['title'] ? $row['title'] : $default['title'],
+			'url'   => isset( $row['url'] ) && is_string( $row['url'] ) ? $row['url'] : '',
+		);
+	}
+	/**
+	 * Whether the named layouts promo shows in a context.
+	 *
+	 * @param string $context 'layout-editor' or 'product-panel'.
+	 * @return bool
+	 */
+	public static function promo_visible( $context ) {
+		// phpcs:ignore WordPress.WP.Capabilities.Unknown -- Custom capability is registered by the plugin.
+		if ( ! current_user_can( 'manage_product_settings' ) ) {
+			return false; }
+		if ( ! function_exists( 'is_plugin_active' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/plugin.php'; }
+		$plugin = 'product-page-customizer/product-page-customizer.php';
+		$show   = ! is_plugin_active( $plugin ) && ! ( is_multisite() && is_plugin_active_for_network( $plugin ) );
+		/**
+		 * Filters whether the named product layouts promo shows.
+		 *
+		 * @param bool   $show    Whether to show it.
+		 * @param string $context 'layout-editor' or 'product-panel'.
+		 */
+		return (bool) apply_filters( 'ic_epc_show_named_layouts_promo', $show, $context );
+	}
+	/**
+	 * Promo link for a context.
+	 *
+	 * @param string $context 'layout-editor' or 'product-panel'.
+	 * @return string URL.
+	 */
+	public static function promo_url( $context ) {
+		return 'https://implecode.com/wordpress/plugins/product-page-customizer/#cam=named-layouts&key=' . rawurlencode( $context );
+	}
 	/** Destination for the source editor's fullscreen back button. */
 	public static function source_back_url() {
+		$row = self::menu_row();
+		if ( '' !== $row['url'] ) {
+			return admin_url( $row['url'] ); }
 		$counts = (array) wp_count_posts( IC_EPC_Product_Layouts::POST_TYPE, 'readable' );
 		unset( $counts['trash'], $counts['auto-draft'], $counts['inherit'] );
 		$type = array_sum( $counts ) > 1 ? IC_EPC_Product_Layouts::POST_TYPE : 'al_product';
@@ -42,7 +101,8 @@ class IC_EPC_Product_Layout_Admin {
 		if ( ! ic_epc_full_layout_product_editor_available() || ! current_user_can( 'manage_product_settings' ) ) {
 			return; }
 		$parent = 'edit.php?post_type=al_product';
-		$hook   = add_submenu_page( $parent, __( 'Product Layout', 'ecommerce-product-catalog' ), __( 'Product Layout', 'ecommerce-product-catalog' ), 'manage_product_settings', self::PAGE, array( $this, 'screen' ) );
+		$row    = self::menu_row();
+		$hook   = add_submenu_page( $parent, $row['title'], $row['title'], 'manage_product_settings', self::PAGE, array( $this, 'screen' ) ); // phpcs:ignore WordPress.WP.Capabilities.Unknown -- Custom capability is registered by the plugin.
 		add_action( 'load-' . $hook, array( $this, 'open_source' ) );
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Reordering this plugin's own submenu entry.
 		global $submenu;
@@ -53,6 +113,9 @@ class IC_EPC_Product_Layout_Admin {
 				$entry = $row;
 				unset( $rows[ $index ] ); }
 		}
+		if ( $entry && '' !== self::menu_row()['url'] ) {
+			// The page stays registered for management_url(); only the visible row changes.
+			$entry[2] = self::menu_row()['url']; }
 		if ( $entry ) {
 			$ordered  = array();
 			$inserted = false;
@@ -207,8 +270,14 @@ class IC_EPC_Product_Layout_Admin {
 		$available = 'available' === $source['status'] && isset( $source['validated']['layout'] );
 		$effective = $available ? IC_EPC_Product_Layouts::effective_layout( $source['validated']['layout'] ) : $post->post_content;
 		$factory   = $available ? $source : IC_EPC_Product_Layouts::source_factory();
-		$config    = array(
+		$is_default = (int) get_option( IC_EPC_Product_Layouts::OPTION, 0 ) === (int) $post->ID;
+		$config     = array(
 			'tabs'            => IC_EPC_Product_Tabs::config( $effective, 'layout:' . $post->ID ),
+			'isDefault'       => $is_default,
+			'promo'           => array(
+				'visible' => $is_default && self::promo_visible( 'layout-editor' ),
+				'url'     => self::promo_url( 'layout-editor' ),
+			),
 			'id'              => (int) $post->ID,
 			'backUrl'         => self::source_back_url(),
 			'storedLayout'    => $effective,
@@ -216,7 +285,10 @@ class IC_EPC_Product_Layout_Admin {
 			'factoryHash'     => $factory['factory_hash'],
 			'rawStoredLayout' => $post->post_content,
 			'factory'         => $factory['factory'],
-			'counts'          => self::used_by( $post->ID ),
+			'counts'          => $is_default ? self::used_by( $post->ID ) : array(
+				'inherited' => 0,
+				'own'       => 0,
+			),
 			'partRegistry'    => array_values( IC_EPC_Full_Layout_Registry::client( 0 ) ),
 			'canvasClasses'   => IC_EPC_Full_Layout_Editor::canvas_classes( 0 ),
 			'productTypes'    => array(),

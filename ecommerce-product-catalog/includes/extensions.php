@@ -534,7 +534,7 @@ function implecode_extensions() {
 		'product-page-customizer'     => array(
 			'url'  => 'product-page-customizer',
 			'name' => 'Product Page Customizer',
-			'desc' => 'Customize product page with simple settings. Change product page elements, their size, position and colors easily in a few seconds.',
+			'desc' => 'Customize product page with simple settings. Change product page elements, their size, position and colors easily in a few seconds. Create named block layouts and choose one for each product or category.',
 			'comp' => 'simple',
 			'slug' => 'product-page-customizer',
 		),

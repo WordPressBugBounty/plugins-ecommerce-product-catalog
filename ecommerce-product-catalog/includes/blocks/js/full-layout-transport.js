@@ -98,11 +98,23 @@
   if (!normalizedLayouts.has(layout)) { normalizedLayouts.set(layout, strip(validate(wp.blocks.serialize(wp.blocks.parse(layout))))); }
   return normalizedLayouts.get(layout);
  }
+ function defaultDescriptor() {
+  return {source: baseline.state?.inherited_source || (baseline.state?.source === 'override' ? 'default' : baseline.state?.source), source_id: baseline.state?.inherited_source_id, inherited_layout: baseline.editor.inherited_layout, source_generation: baseline.state?.source_generation, copy: null};
+ }
+ // Extensions may replace the inherited layout for the edited (unsaved) product state.
+ function inherited() {
+  const fallback = defaultDescriptor();
+  if (!wp.hooks?.applyFilters) { return fallback; }
+  const meta = wp.data.select('core/editor')?.getEditedPostAttribute('meta') || {};
+  const descriptor = wp.hooks.applyFilters('ic.epc.productLayout.inherited', fallback, {productId: config.id, meta, baseline});
+  return descriptor && typeof descriptor.inherited_layout === 'string' && typeof descriptor.source_generation === 'string' ? descriptor : fallback;
+ }
  function compare(layout) {
   // Native serializers add their own formatting inside known containers. Compare
   // with that initialized representation; retain exact stored bytes for keep.
-  const raw = window.icEpcLayoutCanonicalizer.compare(layout, baseline.editor.inherited_layout, baseline.editor.saved_override);
-  const normalized = window.icEpcLayoutCanonicalizer.compare(layout, normalizeLayout(baseline.editor.inherited_layout), baseline.editor.saved_override === null ? null : normalizeLayout(baseline.editor.saved_override));
+  const inheritedLayout = inherited().inherited_layout;
+  const raw = window.icEpcLayoutCanonicalizer.compare(layout, inheritedLayout, baseline.editor.saved_override);
+  const normalized = window.icEpcLayoutCanonicalizer.compare(layout, normalizeLayout(inheritedLayout), baseline.editor.saved_override === null ? null : normalizeLayout(baseline.editor.saved_override));
   return {inherited_equal: raw.inherited_equal || normalized.inherited_equal, override_equal: raw.override_equal || normalized.override_equal, fingerprint: raw.fingerprint};
  }
  function currentRaw() { return wp.data.select('core/editor').getEditedPostContent(); }
@@ -216,7 +228,7 @@
    Object.values(providers).forEach(provider => { const expected = {}; Object.keys(provider.changes || {}).forEach(field => { expected[field] = provider.expected?.[field]; }); provider.expected = expected; });
    data.ic_epc_inline_providers = providers;
   }
-  data.ic_epc_layout_save = {version: 1, expected_state: baseline.state.state_token, source_generation: baseline.state.source_generation, layout_operation: operation, enabled_operation: enabledOperation};
+  data.ic_epc_layout_save = {version: 1, expected_state: baseline.state.state_token, source_generation: inherited().source_generation, layout_operation: operation, enabled_operation: enabledOperation};
   // Metadata-only edits need not create the entity's transient blocks field.
   // Keep the loaded native tree too, rather than remounting every SSR part.
   const currentBlocks = wp.data.select('core').getEditedEntityRecord('postType', config.type, config.id).blocks || wp.data.select('core/block-editor').getBlocks?.();
@@ -401,5 +413,5 @@
  }
  wp.data.subscribe(syncEditor);
  syncEditor();
- window.icEpcFullLayout = {version: 1, merge, split, validate, serialize, compare, refreshAfterNativeSave, getEditedDescription, getRecoveryDescription, getBaseline: () => baseline, getStatus: () => status, subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener); }, isVirtual: virtual, findDescription: findEditorDescription, errorMessage, enabledKey: ENABLED, overrideKey: OVERRIDE};
+ window.icEpcFullLayout = {version: 1, inherited, merge, split, validate, serialize, compare, refreshAfterNativeSave, getEditedDescription, getRecoveryDescription, getBaseline: () => baseline, getStatus: () => status, subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener); }, isVirtual: virtual, findDescription: findEditorDescription, errorMessage, enabledKey: ENABLED, overrideKey: OVERRIDE};
 })(window.wp, window.icEpcFullLayoutConfig);

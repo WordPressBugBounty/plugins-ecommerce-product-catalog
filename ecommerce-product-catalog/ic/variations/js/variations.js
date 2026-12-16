@@ -5,6 +5,14 @@
  */
 
 jQuery(document).ready(function () {
+    ic_variations_when_cart_ready(ic_variations_initialize);
+});
+
+function ic_variations_when_cart_ready(callback) {
+    return typeof ic_cart_when_ready === 'function' ? ic_cart_when_ready(callback) : callback();
+}
+
+function ic_variations_initialize() {
     /* globals ic_variations, product_object */
     jQuery.ic.addAction('ic_cart_variation_after_update', function (swicher, product_id) {
         ic_variations_exluded_front(swicher, 1);
@@ -336,18 +344,28 @@ jQuery(document).ready(function () {
         if (all_selected === 1) {
             var single_price_effect_container = dropdown.closest('.variable-single-price-effect');
             var variable_price_effect_container = dropdown.closest('.variable-price-effect');
-            single_price_effect_container.find('.price-container').fadeTo("slow", 0);
-            single_price_effect_container.find('.shipping-table-container').fadeTo("slow", 0);
-            single_price_effect_container.find('.sku-table').fadeTo("slow", 0);
+            var dimmed = single_price_effect_container.find('.price-container, .shipping-table-container, .sku-table').filter(':visible');
+            var previous_opacity = dimmed.map(function () {
+                return jQuery(this).css('opacity');
+            }).get();
+            dimmed.fadeTo("slow", 0);
             var spinner = dropdown.next('.ic_spinner');
             if (spinner.length < 1) {
                 spinner = dropdown.next('label').next('.ic_spinner');
             }
             spinner.show().css('display', 'inline-block');
             var fields = jQuery.ic.applyFilters('ic_variation_details_fields', ['shipping', 'in_cart', 'price', 'sku', 'size', 'weight', 'image']);
-            jQuery.when(ic_get_variation_details(fields, values, product_id, variation_id, var_lp, var_qties, var_lps)).done(function (out) {
+            function restore_details() {
+                dimmed.each(function (index) {
+                    jQuery(this).stop(true).css('opacity', previous_opacity[index]);
+                });
+            }
+
+            jQuery.when(ic_get_variation_details(fields, values, product_id, variation_id, var_lp, var_qties, var_lps)).always(function () {
+                spinner.hide();
+            }).done(function (out) {
                 if (out === '') {
-                    spinner.hide();
+                    restore_details();
                     return;
                 }
                 out = JSON.parse(out);
@@ -404,8 +422,7 @@ jQuery(document).ready(function () {
 //jQuery( ".variable-price-effect .shipping-table-container" ).show( );
                 jQuery('.variable-price-effect .price-container, .variable-price-effect .shipping-table-container, .variable-price-effect .sku-table').fadeTo('slow', 1);
                 jQuery.ic.doAction('ic_update_variation_details', [out, product_id]);
-                spinner.hide();
-            });
+            }).fail(restore_details);
         } else if (jQuery('article.al_product').hasClass('variable-single-price-effect')) {
             if (jQuery('.price-container').is(':visible')) {
                 jQuery('.price-container').fadeTo('fast', 0).css('display', 'none');
@@ -511,7 +528,7 @@ jQuery(document).ready(function () {
     jQuery('.product-list').on('change', '.table-listing-element .variation_select', function () {
         ic_variations_update_archive_variation_price(jQuery(this));
     });
-});
+}
 
 function ic_variations_get_ajax_url() {
     if (typeof product_object !== 'undefined' && product_object.ajaxurl) {
@@ -537,115 +554,129 @@ function ic_variations_format_price(value) {
 }
 
 function ic_variations_update_shopping_row_variation(swicher) {
-    var product_id = swicher.closest('tr').find('.product_id').val();
-    var values = {};
-    var row = swicher.closest('tr');
-    var quantity = row.find('.edit-product-quantity').val();
-
-    if (jQuery.ic && typeof jQuery.ic.doAction === 'function') {
-        jQuery.ic.doAction('ic_cart_variation_before_update', swicher, product_id);
-    }
-
-    row.find('.variation_select').each(function () {
-        var this_value = jQuery(this).val();
-        var this_name = jQuery(this).attr('name');
-        if (this_value === '') {
-            this_value = 'not_selected';
+    return ic_variations_when_cart_ready(function () {
+        if (!jQuery.contains(document, swicher[0])) {
+            return;
         }
-        values[this_name] = this_value;
-    });
 
-    if (!product_id) {
-        row.find('.edit-product-quantity').trigger('change');
+        var product_id = swicher.closest('tr').find('.product_id').val();
+        var values = {};
+        var row = swicher.closest('tr');
+        var quantity = row.find('.edit-product-quantity').val();
+
         if (jQuery.ic && typeof jQuery.ic.doAction === 'function') {
-            jQuery.ic.doAction('ic_cart_variation_after_update', swicher, product_id);
+            jQuery.ic.doAction('ic_cart_variation_before_update', swicher, product_id);
         }
-        return;
-    }
 
-    if (typeof ic_hide_products_table === 'function') {
-        ic_hide_products_table();
-    }
-    jQuery.post(
-        ic_variations_get_ajax_url(),
-        {
-            'action': 'get_shopping_cart_product_price',
-            'selected_variation': values,
-            'product_id': product_id,
-            'quantity': quantity,
-            'ic_nonce': product_object.variation_nonce
-        },
-        function (response) {
-            row.find('.td-price').text(ic_variations_format_price(response));
-            if (typeof ic_show_products_table === 'function') {
-                ic_show_products_table();
+        row.find('.variation_select').each(function () {
+            var this_value = jQuery(this).val();
+            var this_name = jQuery(this).attr('name');
+            if (this_value === '') {
+                this_value = 'not_selected';
             }
+            values[this_name] = this_value;
+        });
+
+        if (!product_id) {
             row.find('.edit-product-quantity').trigger('change');
             if (jQuery.ic && typeof jQuery.ic.doAction === 'function') {
                 jQuery.ic.doAction('ic_cart_variation_after_update', swicher, product_id);
             }
+            return;
         }
-    );
+
+        if (typeof ic_hide_products_table === 'function') {
+            ic_hide_products_table();
+        }
+        return jQuery.post(
+            ic_variations_get_ajax_url(),
+            {
+                'action': 'get_shopping_cart_product_price',
+                'selected_variation': values,
+                'product_id': product_id,
+                'quantity': quantity,
+                'ic_nonce': product_object.variation_nonce
+            }
+        ).always(function () {
+            if (typeof ic_show_products_table === 'function') {
+                ic_show_products_table();
+            }
+        }).done(
+            function (response) {
+                row.find('.td-price').text(ic_variations_format_price(response));
+                row.find('.edit-product-quantity').trigger('change');
+                if (jQuery.ic && typeof jQuery.ic.doAction === 'function') {
+                    jQuery.ic.doAction('ic_cart_variation_after_update', swicher, product_id);
+                }
+            }
+        );
+    });
 }
 
 function ic_variations_update_archive_variation_price(swicher) {
-    var variation = swicher.attr('name');
-    var value = swicher.val();
-    var current_row = swicher.parents('.table-listing-element');
-    var product_id = current_row.find('input[name="current_product"]').val();
-    var variation_id = variation.substr(0, variation.indexOf('_'));
-
-    current_row.find('form.add-to-shopping-cart input[name="' + variation + '"]').val(value);
-
-    var values = {};
-    var var_lps = {};
-    var var_qties = {};
-    var mod_prices = false;
-
-    current_row.find('.variation_select').each(function () {
-        var this_var_num = jQuery(this).data('var_num');
-        var this_value = jQuery(this).val();
-        var this_lp = jQuery(this).find(':selected').data('var_lp');
-        var this_name = jQuery(this).attr('name');
-
-        if (this_value === '') {
-            this_value = 'not_selected';
+    return ic_variations_when_cart_ready(function () {
+        if (!jQuery.contains(document, swicher[0])) {
+            return;
         }
-        values[this_name] = this_value;
-        var_lps[this_name] = this_lp;
 
-        var var_qty_field = jQuery(this).closest('tr').find('.delete_variation[data-var_num=' + this_var_num + ']').next('.ic-current-quantity');
-        if (var_qty_field.length) {
-            var_qties[this_name] = parseInt(var_qty_field.val(), 10);
-        }
-        if (jQuery(this).attr('data-mod-prices')) {
-            mod_prices = true;
-        }
-    });
+        var variation = swicher.attr('name');
+        var value = swicher.val();
+        var current_row = swicher.parents('.table-listing-element');
+        var product_id = current_row.find('input[name="current_product"]').val();
+        var variation_id = variation.substr(0, variation.indexOf('_'));
 
-    if (!mod_prices) {
-        return;
-    }
+        current_row.find('form.add-to-shopping-cart input[name="' + variation + '"]').val(value);
 
-    jQuery.post(
-        ic_variations_get_ajax_url(),
-        {
-            'action': 'modify_variations_price',
-            'selected_variation': values,
-            'product_id': product_id,
-            'variation_id': variation_id,
-            'var_qties': var_qties,
-            'selected_variation_lps': var_lps,
-            'ic_nonce': product_object.variation_nonce
-        },
-        function (response) {
-            var price_container = current_row.find('div.product-price span');
-            if (price_container.length === 0) {
-                price_container = current_row.find('div.product-price');
+        var values = {};
+        var var_lps = {};
+        var var_qties = {};
+        var mod_prices = false;
+
+        current_row.find('.variation_select').each(function () {
+            var this_var_num = jQuery(this).data('var_num');
+            var this_value = jQuery(this).val();
+            var this_lp = jQuery(this).find(':selected').data('var_lp');
+            var this_name = jQuery(this).attr('name');
+
+            if (this_value === '') {
+                this_value = 'not_selected';
             }
-            price_container.text(response);
+            values[this_name] = this_value;
+            var_lps[this_name] = this_lp;
+
+            var var_qty_field = jQuery(this).closest('tr').find('.delete_variation[data-var_num=' + this_var_num + ']').next('.ic-current-quantity');
+            if (var_qty_field.length) {
+                var_qties[this_name] = parseInt(var_qty_field.val(), 10);
+            }
+            if (jQuery(this).attr('data-mod-prices')) {
+                mod_prices = true;
+            }
+        });
+
+        if (!mod_prices) {
+            return;
         }
-    );
+
+        return jQuery.post(
+            ic_variations_get_ajax_url(),
+            {
+                'action': 'modify_variations_price',
+                'selected_variation': values,
+                'product_id': product_id,
+                'variation_id': variation_id,
+                'var_qties': var_qties,
+                'selected_variation_lps': var_lps,
+                'ic_nonce': product_object.variation_nonce
+            },
+            function (response) {
+                var price_container = current_row.find('div.product-price span');
+                if (price_container.length === 0) {
+                    price_container = current_row.find('div.product-price');
+                }
+                price_container.text(response);
+            }
+        );
+    });
 }
 
 function ic_find_var_qty_field(var_selector) {
@@ -707,18 +738,20 @@ function ic_find_aty_var_field(var_qty_field) {
 }
 
 function ic_get_variation_details(what, values, product_id, variation_id, var_lp, var_qties, var_lps) {
-    var data = {
-        'action': 'get_viariation_details',
-        'selected_variation': values,
-        'selected_variation_lp': var_lp,
-        //'selected_variation_lps': var_lps,
-        'product_id': product_id,
-        'variation_id': variation_id,
-        'variation_field': what,
-        'var_qties': var_qties,
-        'ic_nonce': product_object.variation_nonce
-    };
-    return jQuery.post(product_object.ajaxurl, data);
+    return ic_variations_when_cart_ready(function () {
+        var data = {
+            'action': 'get_viariation_details',
+            'selected_variation': values,
+            'selected_variation_lp': var_lp,
+            //'selected_variation_lps': var_lps,
+            'product_id': product_id,
+            'variation_id': variation_id,
+            'variation_field': what,
+            'var_qties': var_qties,
+            'ic_nonce': product_object.variation_nonce
+        };
+        return jQuery.post(product_object.ajaxurl, data);
+    });
 }
 
 function ic_variations_exluded_front(dropdown, all_selected) {

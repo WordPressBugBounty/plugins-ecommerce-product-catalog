@@ -440,7 +440,16 @@ class IC_EPC_Product_Tabs {
 				'scope'  => 'product:' . $product_id,
 			); }
 		$selected = apply_filters( 'ic_epc_product_default_layout_id', get_option( IC_EPC_Product_Layouts::OPTION, 0 ), get_post_type( $product_id ), $product_id );
-		$source   = IC_EPC_Product_Layouts::read_source( $selected );
+		$assigned = IC_EPC_Full_Layout::assigned_layout_id( $product_id );
+		if ( $assigned > 0 && $assigned !== (int) $selected ) {
+			$source = IC_EPC_Product_Layouts::read_source( $assigned );
+			if ( 'available' === $source['status'] ) {
+				return array(
+					'layout' => $source['validated']['layout'],
+					'scope'  => 'layout:' . $source['id'],
+				); }
+		}
+		$source = IC_EPC_Product_Layouts::read_source( $selected );
 		return array(
 			'layout' => $source['validated']['layout'] ?? '',
 			'scope'  => 'layout:' . ( $source['id'] ?? 0 ),

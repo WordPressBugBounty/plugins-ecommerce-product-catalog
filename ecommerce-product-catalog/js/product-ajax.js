@@ -215,17 +215,20 @@ function ic_ajax_update_product_listing(form_data, url_replace, change_only, scr
 		ic_filters_bar = jQuery( '.product-sort-bar' ).first();
 	}
 
-	var query_vars = ic_ajax.query_vars;
-	var shortcode  = 0;
+	var query_vars     = ic_ajax.query_vars;
+	var query_vars_sig = ic_ajax.query_vars_sig;
+	var shortcode      = 0;
 	if (ic_product_list.data( 'ic_ajax_query' )) {
-		query_vars = JSON.stringify( ic_product_list.data( 'ic_ajax_query' ) );
-		shortcode  = 1;
+		query_vars     = JSON.stringify( ic_product_list.data( 'ic_ajax_query' ) );
+		query_vars_sig = ic_product_list.attr( 'data-ic_ajax_query_sig' );
+		shortcode      = 1;
 	}
 
 	var data = {
 		'action': 'ic_self_submit',
 		'self_submit_data': form_data,
 		'query_vars': query_vars,
+		'query_vars_sig': query_vars_sig,
 		// 'request_url': '/' + ( location.pathname + location.search ).substr( 1 ),
 		'request_url': ic_ajax.request_url,
 		'ajax_elements': {},

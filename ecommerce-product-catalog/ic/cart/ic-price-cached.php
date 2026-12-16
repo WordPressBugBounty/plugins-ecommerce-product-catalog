@@ -45,6 +45,9 @@ class ic_price_cached {
 			return $parts;
 		}
 		$this_args = $args['ic_price_table_get'];
+		if ( ! is_array( $this_args ) ) {
+			return $parts;
+		}
 		$first_arg = reset( $this_args );
 		if ( is_array( $first_arg ) ) {
 			foreach ( $this_args as $product_id => $args ) {

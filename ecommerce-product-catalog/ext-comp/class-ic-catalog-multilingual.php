@@ -46,6 +46,23 @@ class IC_Catalog_Multilingual {
 	}
 
 	/**
+	 * Product layout meta keys copied once into a new translation.
+	 *
+	 * @return array Meta keys; EPC's opt-in and override keys are always included.
+	 */
+	private function full_layout_translation_keys() {
+		$pair = array( IC_EPC_Full_Layout::ENABLED, IC_EPC_Full_Layout::OVERRIDE );
+		/**
+		 * Filters the product layout meta keys copied once into a new translation.
+		 *
+		 * @param array $keys Meta keys.
+		 */
+		$extra = apply_filters( 'ic_epc_product_layout_translation_keys', $pair );
+		$extra = array_filter( (array) $extra, 'is_string' );
+		return array_values( array_unique( array_merge( $pair, $extra ) ) );
+	}
+
+	/**
 	 * Copy layered state once into a new translation, never during synchronization.
 	 *
 	 * @param array  $keys Metadata keys selected for copying.
@@ -56,7 +73,7 @@ class IC_Catalog_Multilingual {
 	 * @return array Allowed metadata keys.
 	 */
 	public function full_layout_copy_metas( $keys, $sync, $from, $to, $lang = '' ) { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- Polylang's fifth filter argument is language-independent for layout copying.
-		$pair    = array( IC_EPC_Full_Layout::ENABLED, IC_EPC_Full_Layout::OVERRIDE );
+		$pair    = $this->full_layout_translation_keys();
 		$private = array_merge( $pair, array( IC_EPC_Full_Layout::MARKER, IC_EPC_Full_Layout::VERSION, IC_EPC_Full_Layout::ORIGINAL, IC_EPC_Full_Layout::ARCHIVES ) );
 		$keys    = array_values( array_diff( $keys, $private ) );
 		if ( $sync || ! $this->copied_full_layout( $from, $to, true ) || isset( $this->polylang_layout_copies[ $to ] ) ) {
@@ -120,7 +137,7 @@ class IC_Catalog_Multilingual {
 			// A nonempty read result tells WPML there is nothing to copy; it is never stored.
 			return $values ? $values : array( true );
 		}
-		if ( ! in_array( $key, array( IC_EPC_Full_Layout::ENABLED, IC_EPC_Full_Layout::OVERRIDE ), true ) ) {
+		if ( ! in_array( $key, $this->full_layout_translation_keys(), true ) ) {
 			return $values;
 		}
 		$id                                      = (int) ( $args['post_id'] ?? 0 );

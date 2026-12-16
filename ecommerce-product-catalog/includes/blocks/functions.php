@@ -63,3 +63,13 @@ function ic_epc_full_layout_part_scope() {
 function ic_epc_get_product_layout( $product_id, $args = array() ) {
 	return IC_EPC_Full_Layout::instance()->resolve_layout( $product_id, $args );
 }
+
+/**
+ * Turn on the block layout for one product. Writes only the opt-in flag.
+ *
+ * @param int $product_id Product ID.
+ * @return true|string|WP_Error True when switched, 'already' when it was on, or an error.
+ */
+function ic_epc_enable_product_full_layout( $product_id ) {
+	return IC_EPC_Full_Layout_Save::instance()->enable_flag( $product_id );
+}

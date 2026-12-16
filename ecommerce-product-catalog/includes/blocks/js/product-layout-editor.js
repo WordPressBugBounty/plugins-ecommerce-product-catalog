@@ -3,7 +3,11 @@
  if (!config) { return; }
  const {createElement: el, Fragment, useState, useEffect, useRef} = wp.element;
  const {__, _n, sprintf} = wp.i18n;
- const {Button, Modal, SelectControl, PanelBody} = wp.components;
+ const {Button, Modal, SelectControl, PanelBody, ExternalLink} = wp.components;
+ // Extension slots: IcEpcLayoutSource replaces Used by/Reset on non-default layouts; IcEpcLayoutMore sits between Used by and Reset on the default.
+ const slots = window.icEpcLayoutSlots = window.icEpcLayoutSlots || {};
+ ['IcEpcLayoutSource', 'IcEpcLayoutMore'].forEach(name => { if (!slots[name]) { slots[name] = wp.components.createSlotFill(name); } });
+ const isDefault = config.isDefault !== false;
  const SSR = wp.serverSideRender.default || wp.serverSideRender;
  const STORE = 'ic-epc/layout-preview';
  // This store is deliberately separate from every core entity and undo history.
@@ -113,6 +117,7 @@
    }
   }, [raw]);
   useEffect(() => {
+   if (!isDefault) { return; }
    settingsNotice(config.settingsChanged);
    wp.data.dispatch('core/notices').createInfoNotice(__('Changes here apply to every product that uses the default layout as soon as you save. Products with their own layout don\'t change.', 'ecommerce-product-catalog'), {id: 'ic-epc-layout-source-scope', isDismissible: false});
   }, []);
@@ -122,8 +127,12 @@
     el(BackButtonFill, null, el(FullscreenModeClose, {href: config.backUrl, initialPost: {type: 'ic_epc_layout'}, showTooltip: !showIconLabels})),
    el(PANEL, {name: 'ic-epc-default-layout', title: __('Layout', 'ecommerce-product-catalog'), className: 'ic-epc-source-panel', initialOpen: true},
     el('div', {className: 'ic-epc-source-section'}, el(SelectControl, {label: __('Preview with product', 'ecommerce-product-catalog'), value: selected, options: [{label: __('Choose a product', 'ecommerce-product-catalog'), value: 0}].concat(products.map(product => ({label: wp.htmlEntities.decodeEntities(product.title.raw || product.title.rendered), value: product.id}))), onChange: value => wp.data.dispatch(STORE).select(Number(value))}), el('p', {className: 'ic-epc-source-help'}, __('Only for previewing here. Not saved in the layout.', 'ecommerce-product-catalog'))),
-    el('div', {className: 'ic-epc-source-section'}, el('h3', null, __('Used by', 'ecommerce-product-catalog')), el('p', null, sprintf(_n('%d product uses this layout.', '%d products use this layout.', config.counts.inherited, 'ecommerce-product-catalog'), config.counts.inherited)), el('p', {className: 'ic-epc-source-help'}, sprintf(_n("%d product has its own layout and won't change.", "%d products have their own layout and won't change.", config.counts.own, 'ecommerce-product-catalog'), config.counts.own))),
-    el('div', {className: 'ic-epc-source-actions'}, el(Button, {variant: 'secondary', onClick: event => { trigger.current = event.currentTarget; setReset(true); }}, __('Reset to EPC default…', 'ecommerce-product-catalog')), el(toolkit.NewParts))),
+    !isDefault && el(slots.IcEpcLayoutSource.Slot, {fillProps: {layoutId: config.id}}),
+    !isDefault && el('div', {className: 'ic-epc-source-actions'}, el(toolkit.NewParts)),
+    isDefault && el('div', {className: 'ic-epc-source-section'}, el('h3', null, __('Used by', 'ecommerce-product-catalog')), el('p', null, sprintf(_n('%d product uses this layout.', '%d products use this layout.', config.counts.inherited, 'ecommerce-product-catalog'), config.counts.inherited)), el('p', {className: 'ic-epc-source-help'}, sprintf(_n("%d product has its own layout and won't change.", "%d products have their own layout and won't change.", config.counts.own, 'ecommerce-product-catalog'), config.counts.own))),
+    isDefault && el(slots.IcEpcLayoutMore.Slot, {fillProps: {layoutId: config.id}}),
+    isDefault && config.promo?.visible && el('div', {className: 'ic-epc-source-section ic-epc-layout-promo'}, el('h3', null, __('More layouts', 'ecommerce-product-catalog')), el('div', {className: 'ic-epc-layout-promo-box'}, el('p', null, __('All products share this one layout. To create more layouts and choose one for each product or category, use Product Page Customizer.', 'ecommerce-product-catalog')), el(ExternalLink, {href: config.promo.url}, __('See Product Page Customizer', 'ecommerce-product-catalog')))),
+    isDefault && el('div', {className: 'ic-epc-source-actions'}, el(Button, {variant: 'secondary', onClick: event => { trigger.current = event.currentTarget; setReset(true); }}, __('Reset to EPC default…', 'ecommerce-product-catalog')), el(toolkit.NewParts))),
    // Keep the canvas notice and its dialog alive when the native sidebar closes.
    el(toolkit.NewParts, {pattern: true, noticeOnly: true}),
    el(toolkit.HistoryTracker, {enabled: true}),

@@ -233,6 +233,42 @@ class IC_EPC_Full_Layout {
 	public function layout_error( $code, $status = 400 ) {
 		return new WP_Error( 'ic_epc_layout_' . $code, __( 'The product layout is unavailable or invalid.', 'ecommerce-product-catalog' ), array( 'status' => $status ) ); }
 	/**
+	 * Layout post assigned to a product by an extension (0 = none).
+	 *
+	 * @param int    $product_id Product ID.
+	 * @param string $post_type  Catalog post type.
+	 * @return int Layout post ID.
+	 */
+	public static function assigned_layout_id( $product_id, $post_type = '' ) {
+		$product_id = absint( $product_id );
+		$post_type  = $post_type ? $post_type : (string) get_post_type( $product_id );
+		$ids        = self::inherited_source_ids( $product_id, $post_type );
+		return $ids['assigned'];
+	}
+
+	/**
+	 * Inherited layout source IDs for a product: assigned (extension hook) and shared default.
+	 *
+	 * @param int    $product_id Product ID.
+	 * @param string $post_type  Catalog post type.
+	 * @return array{assigned:int,default:mixed}
+	 */
+	private static function inherited_source_ids( $product_id, $post_type ) {
+		/**
+		 * Filters the layout post assigned to a product before the shared default applies.
+		 *
+		 * @param int    $layout_id  Layout post ID, 0 for none.
+		 * @param int    $product_id Product ID.
+		 * @param string $post_type  Catalog post type.
+		 */
+		$assigned = apply_filters( 'ic_epc_product_assigned_layout_id', 0, $product_id, $post_type );
+		return array(
+			'assigned' => is_numeric( $assigned ) ? max( 0, (int) $assigned ) : 0,
+			'default'  => apply_filters( 'ic_epc_product_default_layout_id', get_option( IC_EPC_Product_Layouts::OPTION, 0 ), $post_type, $product_id ),
+		);
+	}
+
+	/**
 	 * Read saved layout precedence without any writes or inferred opt-in.
 	 *
 	 * @param int   $product_id Product ID.
@@ -272,16 +308,32 @@ class IC_EPC_Full_Layout {
 		$source_id = 0;
 		// Preserve source bytes as well as the completed tree in the CAS generation.
 		$source_layout = $inherited['layout'];
-		$selected      = apply_filters( 'ic_epc_product_default_layout_id', get_option( IC_EPC_Product_Layouts::OPTION, 0 ), $post->post_type, $id );
-		$default       = IC_EPC_Product_Layouts::read_source( $selected );
-		if ( 'available' === $default['status'] ) {
+		$sources       = self::inherited_source_ids( $id, $post->post_type );
+		$default       = IC_EPC_Product_Layouts::read_source( $sources['default'] );
+		$assigned      = $sources['assigned'] > 0 ? IC_EPC_Product_Layouts::read_source( $sources['assigned'] ) : null;
+		if ( $assigned && 'available' === $assigned['status'] && ( 'available' !== $default['status'] || (int) $assigned['id'] !== (int) $default['id'] ) ) {
+			$source_layout = $assigned['stored_validated']['layout'] . ':' . wp_json_encode( $assigned['origin'] ) . ':' . $assigned['factory_hash'];
+			$inherited     = IC_EPC_Full_Layout_Registry::complete_defaults( $assigned['validated'], $id );
+			if ( is_wp_error( $inherited ) ) {
+				return $inherited; }
+			$source    = 'assigned';
+			$source_id = $assigned['id'];
+			if ( 'available' !== $default['status'] && 'uncreated' !== $default['status'] ) {
+				$warnings[] = 'default_' . $default['status']; }
+		} elseif ( 'available' === $default['status'] ) {
+			if ( $assigned && 'available' !== $assigned['status'] ) {
+				$warnings[] = 'assigned_' . $assigned['status']; }
 			$source_layout = $default['stored_validated']['layout'] . ':' . wp_json_encode( $default['origin'] ) . ':' . $default['factory_hash'];
 			$inherited     = IC_EPC_Full_Layout_Registry::complete_defaults( $default['validated'], $id );
 			if ( is_wp_error( $inherited ) ) {
 				return $inherited; }
 			$source    = 'default';
-			$source_id = $default['id']; } elseif ( 'uncreated' !== $default['status'] ) {
-					$warnings[] = 'default_' . $default['status']; }
+			$source_id = $default['id']; } else {
+			if ( $assigned && 'available' !== $assigned['status'] ) {
+				$warnings[] = 'assigned_' . $assigned['status']; }
+			if ( 'uncreated' !== $default['status'] ) {
+				$warnings[] = 'default_' . $default['status']; }
+			}
 			$chosen           = $inherited;
 			$inherited_source = $source;
 			$inherited_id     = $source_id;
@@ -302,6 +354,8 @@ class IC_EPC_Full_Layout {
 				'source'                => $source,
 				'source_id'             => $source_id,
 				'source_status'         => $default['status'],
+				'inherited_source'      => $inherited_source,
+				'inherited_source_id'   => $inherited_id,
 				'source_generation'     => $generation,
 				'layout'                => $chosen['layout'],
 				'blocks'                => $chosen['blocks'],

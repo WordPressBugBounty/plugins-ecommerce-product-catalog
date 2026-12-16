@@ -32,6 +32,8 @@
 .ic-epc-source-panel .ic-epc-source-section { margin: 0 0 16px; padding: 0 0 16px; border-bottom: 1px solid #ddd; }
 .ic-epc-source-panel .ic-epc-source-section h3 { font-size: 13px; margin: 0 0 8px; }
 .ic-epc-source-panel .ic-epc-source-section p { margin: 4px 0 0; }
+.ic-epc-source-panel .ic-epc-layout-promo-box { background: #f6f7f7; border-radius: 2px; padding: 10px 12px; }
+.ic-epc-source-panel .ic-epc-layout-promo-box p { margin: 0 0 6px; line-height: 1.5; }
 .ic-epc-source-panel .ic-epc-source-help { color: #757575; font-size: 12px; }
 .ic-epc-source-actions { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
 .ic-epc-source-actions .components-button { height: auto; min-height: 36px; white-space: normal; }

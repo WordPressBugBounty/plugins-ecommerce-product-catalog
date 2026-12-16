@@ -746,7 +746,7 @@ class IC_EPC_Full_Layout_Editor {
 		wp_enqueue_script( 'ic-epc-layout-canonicalizer' );
 		wp_enqueue_script( 'ic-epc-description' );
 		wp_add_inline_script( 'ic-epc-description', 'window.icEpcFullDescription=true;', 'before' );
-		$dependencies = array( 'wp-api-fetch', 'wp-blocks', 'wp-data', 'wp-block-editor', 'wp-editor', 'wp-i18n', 'ic-epc-layout-canonicalizer' );
+		$dependencies = array( 'wp-api-fetch', 'wp-blocks', 'wp-data', 'wp-block-editor', 'wp-editor', 'wp-i18n', 'ic-epc-layout-canonicalizer', 'wp-hooks' );
 		wp_enqueue_media( array( 'post' => $post->ID ) );
 		wp_enqueue_script( 'ic-epc-full-layout-transport', AL_PLUGIN_BASE_PATH . 'includes/blocks/js/full-layout-transport.min.js' . ic_filemtime( AL_BASE_PATH . '/includes/blocks/js/full-layout-transport.min.js' ), $dependencies, IC_EPC_VERSION, true );
 		$tab_baseline = IC_EPC_Product_Tabs::baseline( $post->ID );
@@ -765,6 +765,10 @@ class IC_EPC_Full_Layout_Editor {
 			'partRegistry'  => array_values( IC_EPC_Full_Layout_Registry::client( $post->ID ) ),
 			'canvasClasses' => self::canvas_classes( $post->ID ),
 			'legacyImage'   => $this->thumbnail_config( $post->ID ),
+			'promo'         => array(
+				'visible' => IC_EPC_Product_Layout_Admin::promo_visible( 'product-panel' ),
+				'url'     => IC_EPC_Product_Layout_Admin::promo_url( 'product-panel' ),
+			),
 		);
 		wp_add_inline_script( 'ic-epc-product-tabs', 'window.icEpcTabsConfig=' . wp_json_encode( $config['tabs'] ) . ';', 'before' );
 		wp_add_inline_script( 'ic-epc-full-layout-transport', 'window.icEpcFullLayoutConfig=' . wp_json_encode( $config ) . ';', 'before' );

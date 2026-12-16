@@ -4,6 +4,16 @@ Adds appropriate scripts to admin settings
 (c) 2014 Norbert Dreszer - http://implecode.com
  */
 
+var ic_cart_readiness = jQuery.Deferred();
+
+function ic_cart_when_ready(callback) {
+	if (ic_cart_readiness.state() === 'resolved') {
+		return callback();
+	}
+
+	return ic_cart_readiness.then( callback );
+}
+
 function ic_cart_initialize() {
 	if (window.ic_cart_initialized) {
 		return;
@@ -38,26 +48,6 @@ function ic_cart_initialize() {
 				}
 			} );
 		}
-		var cart_button = jQuery( '.cart-widget-container.check-if-empty' );
-		if (cart_button.length) {
-			var label = cart_button.find( ".shopping-cart-widget" ).data( "label" );
-			var data  = {
-				'action': 'ic_get_cart_button',
-				'label': label
-			};
-
-			jQuery.post(
-				product_object.ajaxurl,
-				data,
-				function (response) {
-					if (response && ! (response.indexOf( "empty-cart" ) >= 0)) {
-						cart_button.find( "#shopping_cart_widget" ).replaceWith( response );
-						ic_cart_show();
-					}
-				}
-			);
-		}
-		ic_sitewide_icons_refresh();
 		jQuery.ic.addAction( 'ic_cart_qties_updated', ic_sitewide_icons_refresh );
 		jQuery.ic.addAction( 'ic_cart_added', ic_sitewide_icons_refresh );
 		var cart_ajax_submit_on = true;
@@ -83,7 +73,7 @@ function ic_cart_initialize() {
 				if (jQuery( '.ic-bar-icon .dashicons-cart' ).length) {
 					cart_icon = 1;
 				}
-				label    = cart_button.find( ".shopping-cart-widget" ).data( "label" );
+				var label = jQuery( '.cart-widget-container.check-if-empty .shopping-cart-widget' ).data( "label" );
 				var data = {
 					'action': 'ic_add_to_cart',
 					'add_cart_data': form_data,
@@ -151,13 +141,30 @@ function ic_cart_initialize() {
 						}
 						jQuery( ".to_cart_submit" ).show();
 					}
+				).fail(
+					function () {
+						add_cart_form.css( "opacity", "1" );
+						add_cart_button.prop( "disabled", false );
+						add_cart_form.find( ".ic_spinner" ).remove();
+						if (jQuery.ic && typeof jQuery.ic.doAction === 'function') {
+							jQuery.ic.doAction( 'ic_cart_add_form_after_response', add_cart_form, false );
+						}
+					}
 				);
 			}
 		);
-	}
+	ic_cart_readiness.resolve();
+}
 
 jQuery( document ).ready(
 	function () {
+		ic_cart_when_ready(
+			function () {
+				ic_cart_refresh_widget();
+				ic_sitewide_icons_refresh();
+			}
+		);
+
 		if (window.ic_pre_cached_pending) {
 			var resume_cart_initialization = function () {
 				document.removeEventListener( 'ic_replaced_pre_cached', resume_cart_initialization );
@@ -170,6 +177,28 @@ jQuery( document ).ready(
 	}
 );
 
+function ic_cart_refresh_widget() {
+	var cart_button = jQuery( '.cart-widget-container.check-if-empty' );
+	if (cart_button.length) {
+		var label = cart_button.find( ".shopping-cart-widget" ).data( "label" );
+		var data  = {
+			'action': 'ic_get_cart_button',
+			'label': label
+		};
+
+		jQuery.post(
+			product_object.ajaxurl,
+			data,
+			function (response) {
+				if (response && ! (response.indexOf( "empty-cart" ) >= 0)) {
+					cart_button.find( "#shopping_cart_widget" ).replaceWith( response );
+					ic_cart_show();
+				}
+			}
+		);
+	}
+}
+
 function ic_cart_show() {
 	var cart_button = jQuery( '.cart-widget-container.check-if-empty' );
 	cart_button.removeClass( "ic_hidden" );
@@ -179,50 +208,182 @@ function ic_cart_show() {
 }
 
 function ic_sitewide_icons_refresh() {
-	var cart_icon = jQuery( '.ic-bar-icon .dashicons-cart' );
-	if (cart_icon.length) {
-		var icons_data = {
-			'action': 'ic_get_sitewide_icons',
-		};
+	return ic_cart_when_ready(
+		function () {
+			var cart_icon = jQuery( '.ic-bar-icon .dashicons-cart' );
+			if (cart_icon.length) {
+				var icons_data = {
+					'action': 'ic_get_sitewide_icons',
+				};
 
-		jQuery.post(
-			product_object.ajaxurl,
-			icons_data,
-			function (response) {
-				if (response) {
-					jQuery( '#ic-catalog-menu-bar' ).replaceWith( response );
-				}
+				jQuery.post(
+					product_object.ajaxurl,
+					icons_data,
+					function (response) {
+						if (response) {
+							jQuery( '#ic-catalog-menu-bar' ).replaceWith( response );
+						}
+					}
+				);
 			}
-		);
-	}
+		}
+	);
 }
 
-function ic_cart_update_products_table(data) {
-	var container = ic_cart_get_checkout_products_container();
+var ic_cart_products_refreshes = new WeakMap();
+
+function ic_cart_products_refresh_state(container) {
+	return ic_cart_products_refreshes.get( container[0] );
+}
+
+function ic_cart_request_products(container, url, data, options) {
+	var previous = ic_cart_products_refresh_state( container );
+	var refresh = {
+		locks: previous ? previous.locks : {},
+		data: data,
+		url: url,
+		quantities: previous ? previous.quantities : new Map(),
+		onUpdated: options.onUpdated,
+		settled: options.settled
+	};
 	var request;
 
-	if ( ! container.length) {
-		return;
+	function isCurrent() {
+		return ic_cart_products_refresh_state( container ) === refresh;
 	}
 
-	ic_disable_container( container );
-	request = jQuery.post(
-		product_object.ajaxurl,
-		data,
+	function releaseLocks() {
+		var locks = refresh.locks;
+		refresh.locks = {};
+		refresh.data = null;
+		refresh.request = null;
+		if (locks.body) {
+			ic_enable_body();
+		}
+		if (locks.table) {
+			ic_enable_container( container );
+		}
+		if (locks.buttons) {
+			locks.buttons.prop( 'disabled', false );
+		}
+	}
+
+	function finishQuantities(restore) {
+		refresh.quantities.forEach( function (value, input) {
+			if (jQuery.contains( container[0], input )) {
+				var quantity = jQuery( input );
+				if (restore) {
+					quantity.val( value );
+				}
+				quantity.removeData( 'icCartQuantityBeforeRemoval' );
+			}
+		} );
+		refresh.quantities.clear();
+	}
+
+	// Checkout startup hooks may request the same tax calculation while it is still pending.
+	if (container.is( '#shopping-cart-submit-container' ) && data.action === 'shopping_cart_products' && data.raw === 1 &&
+		previous && previous.request && previous.url === url && previous.data &&
+		Object.keys( data ).length === Object.keys( previous.data ).length &&
+		Object.keys( data ).every( function (key) {
+			return data[key] === previous.data[key];
+		} )) {
+		request = previous.request;
+		refresh.onUpdated = refresh.onUpdated || previous.onUpdated;
+		refresh.settled = refresh.settled || previous.settled;
+	}
+
+	// The latest request also owns locks and quantity recovery from earlier requests.
+	ic_cart_products_refreshes.set( container[0], refresh );
+	if (options.body && ! refresh.locks.body) {
+		ic_disable_body();
+		refresh.locks.body = true;
+	}
+	if (options.table && ! refresh.locks.table) {
+		ic_disable_container( container );
+		refresh.locks.table = true;
+	}
+	if (options.buttons && ! refresh.locks.buttons) {
+		refresh.locks.buttons = container.find( '.to_cart_submit:enabled' ).prop( 'disabled', true );
+	}
+	if (options.quantities) {
+		options.quantities.forEach( function (value, input) {
+			refresh.quantities.set( input, value );
+		} );
+	}
+
+	refresh.request = request || jQuery.post( url, data );
+	return refresh.request.always(
+		function () {
+			if (isCurrent()) {
+				releaseLocks();
+			}
+		}
+	).done(
 		function (response) {
-			jQuery.when( ic_cart_apply_updated_products_table( response ) ).then( ic_cart_after_updated_products_table( response ) );
+			if (isCurrent() && jQuery.contains( document, container[0] )) {
+				finishQuantities( false );
+				if (refresh.onUpdated) {
+					refresh.onUpdated();
+				}
+				options.done( response, isCurrent );
+			}
+		}
+	).fail(
+		function () {
+			if (isCurrent() && jQuery.contains( document, container[0] )) {
+				finishQuantities( true );
+			}
 		}
 	).always(
 		function () {
-			ic_enable_container( container );
+			if (isCurrent() && jQuery.contains( document, container[0] ) && refresh.settled) {
+				refresh.settled();
+			}
 		}
 	);
-
-	return request;
 }
 
-function ic_cart_apply_updated_products_table(response) {
-	var form               = ic_cart_get_checkout_form();
+function ic_cart_update_products_table(data, options) {
+	return ic_cart_when_ready(
+		function () {
+			var container = ic_cart_get_checkout_products_container();
+
+			if ( ! container.length) {
+				return;
+			}
+
+			function updateTable(response, isCurrent) {
+				ic_cart_apply_updated_products_table( response, container );
+				ic_cart_after_updated_products_table( response, isCurrent );
+			}
+
+			if (container.is( '#shopping-cart-submit-container, #shopping-cart-container' ) && (data.action === 'shopping_cart_products' || (typeof data === 'string' && /(?:^|&)action=shopping_cart_products(?:&|$)/.test( data )))) {
+				return ic_cart_request_products(
+					container,
+					product_object.ajaxurl,
+					data,
+					jQuery.extend( { table: true, done: updateTable }, options )
+				);
+			}
+
+			ic_disable_container( container );
+			return jQuery.post( product_object.ajaxurl, data, function (response) {
+				updateTable( response );
+			} ).always(
+				function () {
+					var refresh = ic_cart_products_refresh_state( container );
+					if ( ! refresh || ! refresh.locks.table) {
+						ic_enable_container( container );
+					}
+				}
+			);
+		}
+	);
+}
+
+function ic_cart_apply_updated_products_table(response, container) {
+	var form               = ic_cart_get_checkout_form( container );
 	var responseMarkup     = jQuery( '<div></div>' ).html( response );
 	var updatedShoppingCartActions = responseMarkup.filter( '#shopping-cart-actions' ).first();
 	var updatedTable       = responseMarkup.filter( '.ic-cart-products-table' ).first();
@@ -278,11 +439,11 @@ function ic_cart_apply_updated_products_table(response) {
 	ic_cart_sync_selected_shipping_summary_price( form );
 }
 
-function ic_cart_after_updated_products_table(response) {
+function ic_cart_after_updated_products_table(response, isCurrent) {
 	if (jQuery.ic && typeof jQuery.ic.doAction === 'function') {
 		jQuery.ic.doAction( "ic_checkout_table_updated", response );
 	}
-	if (typeof update_all_cart_price_effects === 'function' && typeof ic_cart_ajax_object !== 'undefined') {
+	if ((! isCurrent || isCurrent()) && typeof update_all_cart_price_effects === 'function' && typeof ic_cart_ajax_object !== 'undefined') {
 		update_all_cart_price_effects( ic_cart_ajax_object.dec_sep, ic_cart_ajax_object.th_sep );
 	}
 }
@@ -316,8 +477,8 @@ if (typeof ic_get_checkout_container !== 'function') {
 	}
 }
 
-function ic_cart_get_checkout_form() {
-	var container = ic_cart_get_checkout_products_container();
+function ic_cart_get_checkout_form(container) {
+	container = container || ic_cart_get_checkout_products_container();
 
 	if ( ! container.length) {
 		return jQuery();

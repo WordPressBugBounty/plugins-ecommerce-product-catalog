@@ -473,6 +473,8 @@ class IC_Shortcode_Catalog {
 			} elseif ( '_wp_page_template' === $meta_key ) {
 				$catalog_template = $this->get_template();
 				if ( ! empty( $catalog_template ) ) {
+					add_filter( 'get_post_metadata', array( $this, 'listing_metadata' ), 10, 4 );
+
 					return $catalog_template;
 				}
 			}
@@ -489,23 +491,49 @@ class IC_Shortcode_Catalog {
 		return $value;
 	}
 
-	// phpcs:ignore Squiz.Commenting.FunctionComment.Missing -- Legacy template method.
+	/**
+	 * Returns the catalog listing page template.
+	 *
+	 * The listing meta filter is detached while the template filter runs, so callbacks that read
+	 * post meta get raw values and cannot re-enter listing_metadata() (infinite recursion).
+	 *
+	 * @return string|int
+	 */
 	public function get_template() {
 		$current_template           = $this->get_true_listing_template();
 		$this->settings['template'] = $current_template;
+		$had_filter                 = has_filter( 'get_post_metadata', array( $this, 'listing_metadata' ) );
+		if ( false !== $had_filter ) {
+			remove_filter( 'get_post_metadata', array( $this, 'listing_metadata' ), 10, 4 );
+		}
+		$template = apply_filters( 'ic_catalog_shortcode_mode_template', $this->settings['template'] );
+		if ( false !== $had_filter ) {
+			add_filter( 'get_post_metadata', array( $this, 'listing_metadata' ), 10, 4 );
+		}
 
-		return apply_filters( 'ic_catalog_shortcode_mode_template', $this->settings['template'] );
+		return $template;
 	}
 
-	// phpcs:ignore Squiz.Commenting.FunctionComment.Missing -- Legacy template method.
+	/**
+	 * Returns the template stored on the catalog listing page.
+	 *
+	 * Keeps the listing meta filter attached or detached as the caller left it.
+	 *
+	 * @return string|int
+	 */
 	public function get_true_listing_template() {
 		if ( $this->no_page_id() ) {
 			return 0;
 		}
 		$listing_id = get_product_listing_id();
-		remove_filter( 'get_post_metadata', array( $this, 'listing_metadata' ), 10, 4 );
+		$had_filter = has_filter( 'get_post_metadata', array( $this, 'listing_metadata' ) );
+		if ( false !== $had_filter ) {
+			remove_filter( 'get_post_metadata', array( $this, 'listing_metadata' ), 10, 4 );
+		}
 		$current_template = get_post_meta( $listing_id, '_wp_page_template', true );
-		add_filter( 'get_post_metadata', array( $this, 'listing_metadata' ), 10, 4 );
+		if ( false !== $had_filter ) {
+			add_filter( 'get_post_metadata', array( $this, 'listing_metadata' ), 10, 4 );
+		}
 
 		return $current_template;
 	}

@@ -544,7 +544,7 @@ body .ic-existing-account-notification .ic-design.button {
 #customer_panel_tabs-customer-data .ic-current-password { display: grid; grid-template-columns: 170px minmax(0, 380px) minmax(0, 1fr); gap: 14px; align-items: center; margin: 0 0 12px; }
 #customer_panel_tabs-customer-data .ic-current-password[hidden] { display: none; }
 #customer_panel_tabs-customer-data .ic-contact-form > .ic-save-customer-data { margin-left: 184px; }
-#customer_panel_tabs-customer-data button { padding: 8px 16px; border-radius: 3px; font-size: 14px; background: #008a00; color: #fff; border: 0; cursor: pointer; }
+#customer_panel_tabs-customer-data button:not(.ic-secondary-button) { padding: 8px 16px; border-radius: 3px; font-size: 14px; background: #008a00; color: #fff; border: 0; cursor: pointer; }
 #customer_panel_tabs-customer-data button:disabled { opacity: .6; cursor: wait; }
 #customer_panel_tabs-customer-data .ic-billing-hint { font-size: 13px; color: #777; }
 #customer_panel_tabs-customer-data .ic-vies-badge { display: inline-block; font-size: 12px; background: #edf7ed; color: #1e4620; border: 1px solid #b7dcb9; border-radius: 10px; padding: 1px 8px; white-space: nowrap; }
@@ -555,6 +555,13 @@ body .ic-existing-account-notification .ic-design.button {
 #customer_panel_tabs-customer-data .al-box.warning { background: #fdf6e3; border-left-color: #dba617; }
 #customer_panel_tabs-customer-data .al-box.error { background: #fcf0f1; border-left-color: #b32d2e; }
 #customer_panel_tabs-customer-data .al-box a { color: #2a6f97; text-decoration: underline; }
+#customer_panel_tabs-customer-data .ic-contact-form > .ic-save-customer-data > button { vertical-align: middle; }
+#customer_panel_tabs-customer-data .ic-contact-form > .ic-save-customer-data > .spinner { display: inline-block; vertical-align: middle; margin-left: 8px; line-height: 0; }
+#customer_panel_tabs-customer-data .ic-contact-form > .ic-save-customer-data > .spinner img { display: block; width: 25px; height: 25px; }
+#customer_panel_tabs-customer-data .ic-contact-form .ic-question-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+#customer_panel_tabs-customer-data .ic-contact-form .ic-question-form { display: block; margin: 0; }
+#customer_panel_tabs-customer-data .ic-customer-email-prompt .ic-question-buttons button { box-sizing: border-box; padding: 8px 16px; font-size: 14px; line-height: 1; }
+#customer_panel_tabs-customer-data .ic-customer-email-prompt .ic-question-buttons button.ic-secondary-button { padding: 7px 15px; }
 @media (max-width: 600px) {
     #customer_panel_tabs-customer-data h3 { font-size: 18px; }
     #customer_panel_tabs-customer-data .ic-data-subtitle { font-size: 13.5px; margin-bottom: 12px; }
@@ -567,7 +574,11 @@ body .ic-existing-account-notification .ic-design.button {
     #customer_panel_tabs-customer-data .ic-billing-desktop { display: none; }
     #customer_panel_tabs-customer-data .ic-billing-mobile { display: inline; }
     #customer_panel_tabs-customer-data .ic-contact-form > .ic-save-customer-data { margin-left: 0; }
-    #customer_panel_tabs-customer-data button { display: block; width: 100%; padding: 11px; margin-top: 16px; font-size: 15px; }
+    #customer_panel_tabs-customer-data button:not(.ic-secondary-button) { display: block; width: 100%; padding: 11px; margin-top: 16px; font-size: 15px; }
+    #customer_panel_tabs-customer-data .ic-contact-form > .ic-save-customer-data > button { display: inline-block; width: calc(100% - 45px); box-sizing: border-box; }
+    #customer_panel_tabs-customer-data .ic-contact-form > .ic-save-customer-data > .spinner { margin-top: 16px; }
+    #customer_panel_tabs-customer-data .ic-contact-form .ic-question-form button { display: inline-block; width: auto; margin-top: 0; padding: 11px 16px; }
+    #customer_panel_tabs-customer-data .ic-customer-email-prompt .ic-question-buttons button { display: inline-block; width: auto; margin-top: 0; }
     #customer_panel_tabs-customer-data .al-box { font-size: 14px; padding: 12px 14px; line-height: 1.5; }
 }
 @media (min-width: 601px) {

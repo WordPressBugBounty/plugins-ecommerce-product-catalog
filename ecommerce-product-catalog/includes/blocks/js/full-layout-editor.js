@@ -464,13 +464,56 @@
   // One native entity edit owns the tree and staged flag in the same undo event.
   dispatch.editPost({content: raw, blocks: wp.blocks.parse(raw), meta: Object.assign({}, edited().getEditedPostAttribute('meta'), {[api.enabledKey]: enabled})});
  }
+ // Extension slots in the product panel (filled by add-ons such as named layouts).
+ const productSlots = window.icEpcLayoutSlots = window.icEpcLayoutSlots || {};
+ ['IcEpcProductLayoutSource', 'IcEpcProductLayoutActions'].forEach(name => { if (!productSlots[name]) { productSlots[name] = wp.components.createSlotFill(name); } });
+ function inheritedDescriptor() {
+  const baseline = api.getBaseline();
+  return api.inherited ? api.inherited() : {source: baseline.state.source, inherited_layout: baseline.editor.inherited_layout, source_generation: baseline.state.source_generation, copy: null};
+ }
+ function descriptorCopy(descriptor, baseline) {
+  return Object.assign({
+   badge: __('Default product layout', 'ecommerce-product-catalog'),
+   badge_class: '',
+   help: __('Changes to the layout here apply only to this product.', 'ecommerce-product-catalog'),
+   edit_url: baseline.state.can_edit_default && baseline.state.management_url ? baseline.state.management_url : '',
+   edit_label: __('Edit default layout', 'ecommerce-product-catalog'),
+   saved_help: __("Changes to the default layout don't affect this product.", 'ecommerce-product-catalog'),
+   unsaved_help: __("After Update this product keeps its own layout. Later changes to the default layout won't affect it.", 'ecommerce-product-catalog'),
+   reset_label: __('Reset to default layout', 'ecommerce-product-catalog'),
+   reset_open_label: __('Reset to default layout…', 'ecommerce-product-catalog'),
+   reset_title: __('Reset to default layout?', 'ecommerce-product-catalog'),
+   reset_body: __("This product's own layout is removed and it uses the default product layout again. The description and product data don't change.", 'ecommerce-product-catalog'),
+   enable_notice: __('This product will use the default product layout after you click Update.', 'ecommerce-product-catalog')
+  }, descriptor && descriptor.copy && typeof descriptor.copy === 'object' ? descriptor.copy : {});
+ }
  function enable() {
   const baseline = api.getBaseline(), description = api.getEditedDescription();
-  editCanvas(api.merge(baseline.editor.saved_override || baseline.editor.inherited_layout, description), true);
+  editCanvas(api.merge(baseline.editor.saved_override || inheritedDescriptor().inherited_layout, description), true);
  }
  function reset() {
-  editCanvas(api.merge(api.getBaseline().editor.inherited_layout, api.getRecoveryDescription()), true);
+  editCanvas(api.merge(inheritedDescriptor().inherited_layout, api.getRecoveryDescription()), true);
  }
+ // Stage an inherited-source change (e.g. a picked layout) as one undo level. The canvas
+ // follows the new inherited layout unless the product has its own layout, or adopt is set.
+ function stageInherited(metaPatch, options = {}) {
+  const editor = edited(), meta = Object.assign({}, editor.getEditedPostAttribute('meta'), metaPatch || {});
+  const raw = editor.getEditedPostContent(), baseline = api.getBaseline();
+  const enabledNow = Object.prototype.hasOwnProperty.call(meta, api.enabledKey) ? !!meta[api.enabledKey] : baseline.editor.enabled || config.autoDraft;
+  let custom = false;
+  try { if (/<!--\s*wp:ic-epc\/layout(?:\s|\/|-->)/.test(raw || '')) { custom = !api.compare(api.split(raw).layout).inherited_equal; } } catch (error) { custom = true; }
+  const dispatch = wp.data.dispatch('core/editor');
+  if (dispatch.__unstableCreateUndoLevel) { dispatch.__unstableCreateUndoLevel(); }
+  if (enabledNow && (options.adopt || !custom)) {
+   // Read the descriptor for the patched meta before the edit lands.
+   const descriptor = wp.hooks.applyFilters('ic.epc.productLayout.inherited', inheritedDescriptor(), {productId: config.id, meta, baseline});
+   const next = api.merge(descriptor && typeof descriptor.inherited_layout === 'string' ? descriptor.inherited_layout : baseline.editor.inherited_layout, api.getEditedDescription());
+   dispatch.editPost({content: next, blocks: wp.blocks.parse(next), meta});
+  } else {
+   dispatch.editPost({meta});
+  }
+ }
+ window.icEpcFullLayoutEditor = {stageInherited};
  function stop() {
   editCanvas(api.getRecoveryDescription(), false);
  }
@@ -486,7 +529,8 @@
   try { if (combined) { comparison = api.compare(api.split(state.raw).layout); } } catch (error) { /* Transport owns the actionable validation notice. */ }
   const custom = !comparison.inherited_equal, savedCustom = custom && baseline.editor.saved_override !== null && comparison.override_equal;
   const pendingEnable = enabled && !baseline.editor.enabled && !config.autoDraft, pendingStop = !enabled && (baseline.editor.enabled || config.autoDraft);
-  const missing = baseline.state.source_status !== 'available' && baseline.state.source_status !== 'uncreated';
+  const descriptor = inheritedDescriptor(), copy = descriptorCopy(descriptor, baseline);
+  const missing = descriptor.source !== 'assigned' && baseline.state.source_status !== 'available' && baseline.state.source_status !== 'uncreated';
   const open = (name, event) => { trigger.current = event.currentTarget; setDialog(name); };
   const close = () => { setDialog(null); setTimeout(() => { if (trigger.current && trigger.current.isConnected) { trigger.current.focus(); } }, 0); };
   useEffect(() => {
@@ -498,27 +542,30 @@
      {label: __('Not now', 'ecommerce-product-catalog'), variant: 'tertiary', noDefaultClasses: true, onClick: async () => { try { await wp.apiFetch({path: '/ic-epc/v1/product-layout-editor/dismiss', method: 'POST', headers: {'X-WP-Nonce': config.nonce}, data: {id: config.id}}); wp.data.dispatch(STORE).dismiss(); } catch (error) { notices.createErrorNotice(error.message); } }}
     ]});
    } else if (pendingEnable || pendingStop) {
-    notices.createSuccessNotice(pendingEnable ? __('This product will use the default product layout after you click Update.', 'ecommerce-product-catalog') : __('This product will show the standard product page after you click Update.', 'ecommerce-product-catalog'), {id: 'ic-epc-mode-pending', isDismissible: false, actions: [{label: __('Undo', 'ecommerce-product-catalog'), onClick: () => wp.data.dispatch('core/editor').undo()}]});
+    notices.createSuccessNotice(pendingEnable ? copy.enable_notice : __('This product will show the standard product page after you click Update.', 'ecommerce-product-catalog'), {id: 'ic-epc-mode-pending', isDismissible: false, actions: [{label: __('Undo', 'ecommerce-product-catalog'), onClick: () => wp.data.dispatch('core/editor').undo()}]});
    }
-  }, [enabled, pendingEnable, pendingStop, state.dismissed]);
+  }, [enabled, pendingEnable, pendingStop, state.dismissed, copy.enable_notice]);
   if (state.id !== config.id) { return null; }
-  const label = !enabled ? __('Standard product page', 'ecommerce-product-catalog') : custom ? savedCustom ? __('Customized for this product', 'ecommerce-product-catalog') : __('Customized (not saved yet)', 'ecommerce-product-catalog') : missing ? __('Built-in layout', 'ecommerce-product-catalog') : __('Default product layout', 'ecommerce-product-catalog');
+  const label = !enabled ? __('Standard product page', 'ecommerce-product-catalog') : custom ? savedCustom ? __('Customized for this product', 'ecommerce-product-catalog') : __('Customized (not saved yet)', 'ecommerce-product-catalog') : missing ? __('Built-in layout', 'ecommerce-product-catalog') : copy.badge;
   const recreate = () => { window.location.assign(baseline.state.management_url); };
   return el(Fragment, null,
    el(PANEL, {name: 'ic-epc-product-page-layout', title: __('Product page layout', 'ecommerce-product-catalog'), className: 'ic-epc-product-layout-panel', initialOpen: true},
-    el('div', {className: 'ic-epc-layout-source'}, el('span', null, enabled ? __('Layout', 'ecommerce-product-catalog') : __('Page', 'ecommerce-product-catalog')), el('span', {className: enabled ? 'ic-epc-source-badge' + (custom ? ' ic-epc-source-custom' : '') : 'ic-epc-source-standard'}, label)),
+    el('div', {className: 'ic-epc-layout-source'}, el('span', null, enabled ? __('Layout', 'ecommerce-product-catalog') : __('Page', 'ecommerce-product-catalog')), el('span', {className: enabled ? 'ic-epc-source-badge' + (custom ? ' ic-epc-source-custom' : !missing && copy.badge_class ? ' ' + copy.badge_class : '') : 'ic-epc-source-standard'}, label)),
+    el(productSlots.IcEpcProductLayoutSource.Slot, {fillProps: {productId: config.id, enabled, custom, savedCustom, missing, descriptor}}),
     !enabled && el(Fragment, null, el(Button, {variant: 'secondary', onClick: enable}, __('Use block layout', 'ecommerce-product-catalog')), el('p', {className: 'ic-epc-layout-help'}, __('The description and product data stay as they are. Takes effect when you click Update.', 'ecommerce-product-catalog'))),
     enabled && el(Fragment, null,
-     el('p', {className: 'ic-epc-layout-help'}, custom ? savedCustom ? __("Changes to the default layout don't affect this product.", 'ecommerce-product-catalog') : __("After Update this product keeps its own layout. Later changes to the default layout won't affect it.", 'ecommerce-product-catalog') : missing ? __("The default product layout is missing, so this product uses EPC's built-in layout.", 'ecommerce-product-catalog') : __('Changes to the layout here apply only to this product.', 'ecommerce-product-catalog'),
-      !custom && !missing && baseline.state.can_edit_default && baseline.state.management_url && el(Fragment, null, ' ', el(ExternalLink, {href: baseline.state.management_url}, __('Edit default layout', 'ecommerce-product-catalog')))),
+     el('p', {className: 'ic-epc-layout-help'}, custom ? savedCustom ? copy.saved_help : copy.unsaved_help : missing ? __("The default product layout is missing, so this product uses EPC's built-in layout.", 'ecommerce-product-catalog') : copy.help,
+      !custom && !missing && copy.edit_url && el(Fragment, null, ' ', el(ExternalLink, {href: copy.edit_url}, copy.edit_label))),
      el('div', {className: 'ic-epc-layout-actions'},
-      custom && el(Button, {variant: 'secondary', onClick: event => savedCustom ? open('reset', event) : reset()}, savedCustom ? __('Reset to default layout…', 'ecommerce-product-catalog') : __('Reset to default layout', 'ecommerce-product-catalog')),
+      el(productSlots.IcEpcProductLayoutActions.Slot, {fillProps: {productId: config.id, enabled, custom, savedCustom, missing, descriptor}}),
+      custom && el(Button, {variant: 'secondary', onClick: event => savedCustom ? open('reset', event) : reset()}, savedCustom ? copy.reset_open_label : copy.reset_label),
+      custom && savedCustom && !missing && config.promo?.visible && el('p', {className: 'ic-epc-layout-help ic-epc-layout-promo'}, __('Reuse this layout on other products or categories: save it as a named layout with Product Page Customizer.', 'ecommerce-product-catalog'), ' ', el(ExternalLink, {href: config.promo.url}, __('Learn more', 'ecommerce-product-catalog'))),
       !custom && missing && baseline.state.can_edit_default && el(Button, {variant: 'secondary', onClick: recreate}, __('Recreate default layout', 'ecommerce-product-catalog')),
       el(toolkit.NewParts, {inherited: !custom}),
       el(Button, {variant: 'secondary', isDestructive: true, className: 'ic-epc-stop-layout', onClick: event => open('stop', event)}, __('Stop using block layout…', 'ecommerce-product-catalog'))))),
    enabled && combined && el(toolkit.HistoryTracker, {enabled: true}),
-   dialog && el(Modal, {className: 'ic-epc-layout-dialog', title: dialog === 'stop' ? __('Stop using the block layout?', 'ecommerce-product-catalog') : __('Reset to default layout?', 'ecommerce-product-catalog'), onRequestClose: close},
-    el('p', null, dialog === 'stop' ? __("The product shows the standard product page again. Its description and product data don't change. If it has its own layout, that layout is kept, so you can switch back later.", 'ecommerce-product-catalog') : __("This product's own layout is removed and it uses the default product layout again. The description and product data don't change.", 'ecommerce-product-catalog')),
+   dialog && el(Modal, {className: 'ic-epc-layout-dialog', title: dialog === 'stop' ? __('Stop using the block layout?', 'ecommerce-product-catalog') : copy.reset_title, onRequestClose: close},
+    el('p', null, dialog === 'stop' ? __("The product shows the standard product page again. Its description and product data don't change. If it has its own layout, that layout is kept, so you can switch back later.", 'ecommerce-product-catalog') : copy.reset_body),
     el('p', null, __('Takes effect when you click Update.', 'ecommerce-product-catalog')),
     el('div', {className: 'ic-epc-layout-dialog-actions'}, el(Button, {variant: 'tertiary', onClick: close}, __('Cancel', 'ecommerce-product-catalog')), el(Button, {variant: 'primary', onClick: () => { if (dialog === 'stop') { stop(); } else { reset(); } close(); }}, dialog === 'stop' ? __('Stop using block layout', 'ecommerce-product-catalog') : __('Reset', 'ecommerce-product-catalog')))));
  }

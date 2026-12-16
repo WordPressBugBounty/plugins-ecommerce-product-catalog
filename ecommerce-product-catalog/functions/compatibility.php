@@ -225,10 +225,9 @@ add_action( 'ic_pre_get_products_search', 'ic_product_search_fix' );
  * @return void
  */
 function ic_product_search_fix( $query ) {
-	$post_type = filter_input( INPUT_GET, 'post_type', FILTER_DEFAULT, FILTER_REQUIRE_ARRAY );
-	if ( empty( $post_type ) ) {
-		$post_type = filter_input( INPUT_GET, 'post_type', FILTER_UNSAFE_RAW );
-	}
+	// Read $_GET rather than filter_input() so AJAX requests, which rebuild $_GET from the submitted catalog data, get the same post type as direct loads.
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Read-only public search routing parameter; sanitized below for both array and scalar values.
+	$post_type = isset( $_GET['post_type'] ) ? wp_unslash( $_GET['post_type'] ) : '';
 	if ( ! empty( $post_type ) ) {
 		$query->query_vars['post_type'] = is_array( $post_type ) ? array_map( 'sanitize_text_field', $post_type ) : sanitize_text_field( $post_type );
 	}
