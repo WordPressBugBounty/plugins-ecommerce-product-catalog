@@ -311,7 +311,8 @@ class IC_AI_Settings {
 		$auto_plan             = $this->requested_auto_plan();
 		$auto_billing_mode     = $this->requested_auto_billing_mode();
 		$auto_billing_public   = $this->requested_auto_billing_public();
-		if ( empty( $auto_billing_mode ) && ! $is_registered && ! $has_saved_license_key && ! $this->is_waiting_request() && empty( $auto_plan ) ) {
+		// The default public checkout loads only after the admin clicks "Show AI plans".
+		if ( empty( $auto_billing_mode ) && ! $is_registered && ! $has_saved_license_key && ! $this->is_waiting_request() && empty( $auto_plan ) && $this->show_plans_requested() && ! $this->manual_key_requested() ) {
 			$auto_billing_mode   = 'purchase';
 			$auto_billing_public = true;
 		} elseif ( 'purchase' === $auto_billing_mode ) {
@@ -1136,7 +1137,8 @@ class IC_AI_Settings {
 			$site_settings = $this->manager->client()->site_settings();
 		}
 
-		$definitions_missing = ! $this->manager->client()->has_registered_client( $site_settings ) && $this->cached_display_definitions_missing( $site_settings );
+		// Before the "Show AI plans" click nothing was fetched, so missing definitions are not an error yet.
+		$definitions_missing = $this->show_plans_requested() && ! $this->manager->client()->has_registered_client( $site_settings ) && $this->cached_display_definitions_missing( $site_settings );
 
 		if ( ! empty( $site_settings['last_error'] ) || $definitions_missing ) {
 			$this->render_remote_error_notice( $site_settings, $integration );
@@ -2223,6 +2225,10 @@ class IC_AI_Settings {
 
 		$site_settings = $client->site_settings();
 		if ( ! $client->has_registered_client( $site_settings ) && $client->public_catalog_is_stale( $site_settings ) ) {
+			// Unregistered sites contact impleCode only after the admin clicks "Show AI plans".
+			if ( ! $this->show_plans_requested() ) {
+				return $site_settings;
+			}
 			$catalog = $client->refresh_public_catalog_cache();
 			if ( ! is_wp_error( $catalog ) ) {
 				$site_settings = $client->site_settings();
@@ -2525,6 +2531,9 @@ class IC_AI_Settings {
 					<a class="button button-secondary ic-ai-billing-trigger" href="<?php echo esc_url( $site_settings['buy_enhancements_url'] ); ?>" data-billing-mode="enhancements" data-billing-public="1"><?php esc_html_e( 'Buy AI Credits', 'ecommerce-product-catalog' ); ?></a>
 				<?php endif; ?>
 			</p>
+			<?php if ( $this->manager->client()->has_billing_license_key() ) : ?>
+				<p class="description ic-ai-license-key-notice"><?php echo esc_html( $this->license_key_checkout_notice() ); ?></p>
+			<?php endif; ?>
 		<?php endif; ?>
 
 		<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="margin-top:20px;">
@@ -2546,8 +2555,11 @@ class IC_AI_Settings {
 	 * @return void
 	 */
 	private function render_unregistered_panel( $integration, $site_settings ) {
-		$manual_recovery_visible = $this->manual_settings_visible( $site_settings );
+		$manual_recovery_visible = $this->manual_settings_visible( $site_settings ) || ( $this->show_plans_requested() && $this->manual_key_requested() );
 		$manual_recovery_pending = $this->is_pending_manual_license_recovery( $site_settings );
+		$plans_requested         = $this->show_plans_requested() && ! $this->manual_key_requested();
+		$has_billing_key         = $this->manager->client()->has_billing_license_key();
+		$target                  = $this->current_target_for_integration( $integration );
 		?>
 		<?php if ( ! empty( $site_settings['license_key'] ) ) : ?>
 			<h2><?php esc_html_e( 'Connect Your AI License Key', 'ecommerce-product-catalog' ); ?></h2>
@@ -2567,10 +2579,33 @@ class IC_AI_Settings {
 				<?php /* translators: %s: remote AI service host. */ ?>
 				<div class="notice notice-info inline"><p><?php echo esc_html( sprintf( __( 'After payment, you will return here and this screen will wait for the AI license notification from %s.', 'ecommerce-product-catalog' ), wp_parse_url( $this->manager->client()->remote_url(), PHP_URL_HOST ) ) ); ?></p></div>
 			<?php echo wp_kses_post( $this->local_site_warning_html() ); ?>
-			<div class="notice notice-info inline ic-ai-remote-plan-loader"><p><?php esc_html_e( 'Loading available AI plans from impleCode...', 'ecommerce-product-catalog' ); ?></p></div>
-			<p>
-				<button type="button" class="button button-secondary ic-ai-manual-key-toggle"><?php esc_html_e( 'I already have AI License Key', 'ecommerce-product-catalog' ); ?></button>
-			</p>
+			<?php if ( $plans_requested ) : ?>
+				<div class="notice notice-info inline ic-ai-remote-plan-loader"><p><?php esc_html_e( 'Loading available AI plans from impleCode...', 'ecommerce-product-catalog' ); ?></p></div>
+				<?php if ( $has_billing_key ) : ?>
+					<p class="description ic-ai-license-key-notice"><?php echo esc_html( $this->license_key_checkout_notice() ); ?></p>
+				<?php endif; ?>
+				<p>
+					<button type="button" class="button button-secondary ic-ai-manual-key-toggle"><?php esc_html_e( 'I already have AI License Key', 'ecommerce-product-catalog' ); ?></button>
+				</p>
+			<?php else : ?>
+				<p>
+					<a class="button button-primary ic-ai-show-plans" href="<?php echo esc_url( $this->show_plans_url( $integration, $target ) ); ?>"><?php esc_html_e( 'Show AI plans', 'ecommerce-product-catalog' ); ?></a>
+					<?php if ( $this->cached_display_definitions_missing( $site_settings ) ) : ?>
+						<a class="button button-secondary" href="<?php echo esc_url( $this->show_plans_url( $integration, $target, true ) ); ?>"><?php esc_html_e( 'I already have AI License Key', 'ecommerce-product-catalog' ); ?></a>
+					<?php else : ?>
+						<button type="button" class="button button-secondary ic-ai-manual-key-toggle"><?php esc_html_e( 'I already have AI License Key', 'ecommerce-product-catalog' ); ?></button>
+					<?php endif; ?>
+				</p>
+				<p class="description ic-ai-show-plans-note">
+					<?php
+					/* translators: %s: remote AI service host. */
+					echo esc_html( sprintf( __( 'Loads the available plans and checkout from %s.', 'ecommerce-product-catalog' ), wp_parse_url( $this->manager->client()->remote_url(), PHP_URL_HOST ) ) );
+					if ( $has_billing_key ) {
+						echo ' ' . esc_html( $this->license_key_checkout_notice() );
+					}
+					?>
+				</p>
+			<?php endif; ?>
 			<div class="ic-ai-manual-key-note notice notice-warning inline" style="<?php echo esc_attr( $manual_recovery_visible ? 'display:block;max-width:900px;' : 'display:none;max-width:900px;' ); ?>">
 				<p><?php esc_html_e( 'Paste your AI License Key above, enable AI if needed, and save the settings to activate the feature.', 'ecommerce-product-catalog' ); ?></p>
 			</div>
@@ -3749,6 +3784,60 @@ class IC_AI_Settings {
 
 		wp_safe_redirect( $this->settings_url( $integration ) );
 		exit;
+	}
+
+	/**
+	 * Returns whether the admin explicitly asked to load AI plans with a valid nonce.
+	 *
+	 * The caller checks the settings capability.
+	 *
+	 * @return bool
+	 */
+	private function show_plans_requested() {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- The nonce is verified on the next line.
+		if ( empty( $_GET['ic_ai_show_plans'] ) ) {
+			return false;
+		}
+		$nonce = isset( $_GET['_ic_ai_nonce'] ) ? sanitize_text_field( wp_unslash( $_GET['_ic_ai_nonce'] ) ) : '';
+
+		return (bool) wp_verify_nonce( $nonce, 'ic_ai_show_plans' );
+	}
+
+	/**
+	 * Returns whether the verified show-plans request came from "I already have AI License Key".
+	 *
+	 * @return bool
+	 */
+	private function manual_key_requested() {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only used together with show_plans_requested(), which verifies the nonce.
+		return ! empty( $_GET['ic_ai_manual_key'] );
+	}
+
+	/**
+	 * Returns the nonce-protected URL that loads AI plans after an explicit click.
+	 *
+	 * @param IC_AI_Integration $integration Integration.
+	 * @param IC_AI_Target|null $target      Optional target.
+	 * @param bool              $manual_key  Whether to open the manual license key note instead of checkout.
+	 *
+	 * @return string
+	 */
+	private function show_plans_url( $integration, $target = null, $manual_key = false ) {
+		$args = array( 'ic_ai_show_plans' => 1 );
+		if ( $manual_key ) {
+			$args['ic_ai_manual_key'] = 1;
+		}
+
+		return wp_nonce_url( add_query_arg( $args, $this->settings_url( $integration, $target ) ), 'ic_ai_show_plans', '_ic_ai_nonce' );
+	}
+
+	/**
+	 * Returns the line that tells the admin the license key goes with the checkout.
+	 *
+	 * @return string
+	 */
+	private function license_key_checkout_notice() {
+		return __( 'Your impleCode license key is sent with the checkout so the purchase is added to your existing account.', 'ecommerce-product-catalog' );
 	}
 
 	/**

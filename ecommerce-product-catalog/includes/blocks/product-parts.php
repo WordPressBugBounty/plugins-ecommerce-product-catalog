@@ -42,7 +42,9 @@ function ic_blocks_product_parts( $block_content, $product_id, $block_name, $att
 	} elseif ( 'name' === $block_name ) {
 		$block_content = ic_epc_full_layout_part_scope() ? '<h1 class="entry-title product-name">' . esc_html( get_product_name( $product_id ) ) . '</h1>' : get_product_name( $product_id );
 	} elseif ( 'regular-price' === $block_name ) {
-		$block_content = price_format( product_price( $product_id, true ) );
+		if ( function_exists( 'price_format' ) && function_exists( 'product_price' ) ) {
+			$block_content = price_format( product_price( $product_id, true ) );
+		}
 	} elseif ( 'short-description' === $block_name ) {
 		ob_start();
 		show_short_desc( $product_id );

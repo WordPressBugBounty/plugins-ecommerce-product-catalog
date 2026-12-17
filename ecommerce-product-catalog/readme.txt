@@ -5,7 +5,7 @@ Tags: ecommerce, shopping cart, catalog, quote, request a quote
 Requires at least: 5.9
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 3.7.1
+Stable tag: 3.7.2
 License: GPLv3
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -294,6 +294,23 @@ The following list shows some of the examples of successful eCommerce Product Ca
 
 eCommerce Product Catalog doesn't use cookies or local storage in the default configuration. A PHPSESSID or _wp_session cookie is only used if you enable Quote Cart or Shopping Cart. This cookie will store the session id (a random string) to make the cart functionality work correctly.
 
+== External services ==
+
+This plugin connects to services run by impleCode (implecode.com). All of these connections happen in the WordPress admin; nothing is sent from your site's visitors.
+
+* Usage data: only after an administrator clicks Allow in the usage notice or enables it on the System Status screen. Once a week it sends your site address, active and inactive plugins, theme, WordPress, PHP, server and plugin versions, language, product count, product label and catalog mode.
+* Error reports: only while usage data is allowed, at most once a day, when an impleCode plugin causes a fatal error. Sends the same data as usage data plus the error message.
+* Deactivation feedback: only when you submit the deactivation survey. Sends your answer, site address and the plugin name and version; technical details only if you tick that box.
+* Extensions list: when you open the Extensions or Add-ons screen, to show the available extensions.
+* Premium feature details: on admin screens that show a locked premium feature, to show its name and description. Sends the feature name; results are cached for up to a week.
+* Documentation search: when you use the settings search. Sends your search words.
+* Premium extension installation: when you install a premium extension with your license key. Sends the extension name and license key, then downloads the extension.
+* impleCode AI: optional. Nothing is sent until you click Show AI plans or enable AI. Showing plans and the checkout sends your site address and site name, and your impleCode license key if one is saved. After you enable AI and accept the data sharing notice, the product or category content you choose to improve is sent. When the plugin is deleted, the site's AI key is revoked.
+
+Every request also sends your site address in the User-Agent header, as all WordPress requests do.
+
+[Terms & Conditions](https://implecode.com/terms-conditions/) · [Privacy & Cookies](https://implecode.com/privacy-policy/)
+
 == Installation ==
 
 = Minimum Requirements =
@@ -388,6 +405,12 @@ This can be a store but it is not limited to it. It's main purpose is to present
 == Changelog ==
 
 Use [EPC Translate Project](https://translate.wordpress.org/projects/wp-plugins/ecommerce-product-catalog "eCommerce Product Catalog Translation Project") to add new or fix the existing translations in eCommerce Product Catalog. Use [Premium EPC Translation Project](https://translate.implecode.com/projects/ "eCommerce Product Catalog Translation Project") for all the extensions.
+
+= 3.7.2 - 16/12/2026 =
+
+* Security: only administrators can turn usage data on or off, and catalog AJAX listings no longer show posts that aren't products.
+* Fixed: on sites without a default product layout, products using the block layout could not be saved again after their layout was customized.
+* Fixed: block layout editing and saving no longer fail when the price, attributes or shipping feature is not available.
 
 = 3.7.1 - 15/12/2026 =
 

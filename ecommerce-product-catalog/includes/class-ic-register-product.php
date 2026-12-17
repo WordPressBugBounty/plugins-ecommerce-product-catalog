@@ -163,6 +163,9 @@ class IC_Register_Product {
 		foreach ( $canonical as $key => $expected ) {
 			if ( ! array_key_exists( $key, $_POST ) ) {
 				continue; }
+			if ( in_array( $key, array( '_sku', '_mpn', '_price' ), true ) && ! IC_EPC_Full_Layout_Data::inline_writable( substr( $key, 1 ) ) ) {
+				// Without the canonical normalizer the field is not inline editable; leave it to its module's own saver.
+				continue; }
 			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Each supported key is normalized by its canonical writer immediately below.
 			$value = wp_unslash( $_POST[ $key ] );
 			if ( '_thumbnail_id' === $key ) {
@@ -564,6 +567,9 @@ class IC_Register_Product {
 			$product_meta = apply_filters( 'ic_product_meta_save_update_data', $product_meta, $post );
 			if ( ic_epc_full_layout_product_editor_available() && IC_EPC_Full_Layout::is_enabled( $post->ID ) ) {
 				foreach ( IC_EPC_Full_Layout_Data::owned_keys() as $key ) {
+					// A field without its inline normalizer is saved only by its module's own saver.
+					if ( in_array( $key, array( '_sku', '_mpn', '_price' ), true ) && ! IC_EPC_Full_Layout_Data::inline_writable( substr( $key, 1 ) ) ) {
+						continue; }
 					unset( $product_meta[ $key ] ); }
 			}
 

@@ -537,14 +537,14 @@ class IC_EPC_Full_Layout_Registry {
 	 */
 	public static function core_preview_schema( $id ) {
 		$properties = array();
-		if ( 'epc/shipping' === $id ) {
+		if ( 'epc/shipping' === $id && ic_epc_module_available( 'shipping' ) ) {
 			for ( $i = 1; $i <= get_shipping_options_number(); ++$i ) { // phpcs:ignore Generic.CodeAnalysis.ForLoopWithTestFunctionCall.NotAllowed -- Re-evaluate configured shipping slots as the native renderer does.
 				if ( ic_product_shipping_prices_per_product() ) {
 					$properties[ '_shipping' . $i ] = array( 'type' => 'string' ); }
 				if ( ic_product_shipping_labels_per_product() ) {
 					$properties[ '_shipping-label' . $i ] = array( 'type' => 'string' ); }
 			}
-		} elseif ( 'epc/attributes' === $id ) {
+		} elseif ( 'epc/attributes' === $id && ic_epc_module_available( 'attributes' ) ) {
 			for ( $i = 1; $i <= product_attributes_number(); ++$i ) { // phpcs:ignore Generic.CodeAnalysis.ForLoopWithTestFunctionCall.NotAllowed -- Re-evaluate configured attribute slots as the native renderer does.
 				if ( ic_product_attribute_values_per_product() ) {
 					$properties[ '_attribute' . $i ] = array( 'type' => 'string' ); }
@@ -600,15 +600,17 @@ class IC_EPC_Full_Layout_Registry {
 	 *
 	 * @param array $validated Validated layout structure.
 	 * @param int   $product_id Product identifier.
-	 * @param bool  $shared_factory Whether to project the shared factory.
+	 * @param bool  $shared_factory Whether to project the shared factory. Kept for compatibility; every source gets the same projection.
 	 * @return array|WP_Error Completed layout or validation error.
 	 */
-	public static function complete_defaults( $validated, $product_id = 0, $shared_factory = false ) {
+	public static function complete_defaults( $validated, $product_id = 0, $shared_factory = false ) { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- Kept for public signature compatibility; callers still pass it.
 		$blocks        = $validated['blocks'];
 		$parts         = self::get( $product_id );
 		$admin_actions = 'epc/extension-admin-actions';
-		if ( $shared_factory && isset( $parts[ $admin_actions ] ) && null === ( $parts[ $admin_actions ]['classic_position']['priority'] ?? null ) ) {
-			// The native frontend callback runs at priority 10 and may be absent in the editor request.
+		if ( isset( $parts[ $admin_actions ] ) && null === ( $parts[ $admin_actions ]['classic_position']['priority'] ?? null ) ) {
+			// The native frontend callback runs at priority 10 but is loaded only for logged-in
+			// frontend and REST requests. Project it for every inherited source so the editor
+			// page, REST, frontend and WP-CLI resolve the same layout and source generation.
 			$parts[ $admin_actions ]['classic_position'] = IC_EPC_Full_Layout_Extension_Output::position( 'ic_product_admin_actions', null, 10 );
 			$parts[ $admin_actions ]['auto_default']     = true;
 		}

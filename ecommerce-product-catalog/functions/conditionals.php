@@ -1664,6 +1664,31 @@ function is_ic_mpn_enabled() {
 	return false;
 }
 
+if ( ! function_exists( 'ic_epc_module_available' ) ) {
+
+	/**
+	 * Checks if a bundled catalog module is loaded.
+	 *
+	 * Post Type X ships without the bundled modules; they come from optional plugins.
+	 *
+	 * @param string $module Module key: price, attributes, shipping, sku or mpn.
+	 * @return boolean
+	 */
+	function ic_epc_module_available( $module ) {
+		$sentinels = array(
+			'price'      => 'is_ic_price_enabled',
+			'attributes' => 'is_ic_attributes_enabled',
+			'shipping'   => 'is_ic_shipping_enabled',
+			'sku'        => 'get_product_sku',
+			'mpn'        => 'get_product_mpn',
+		);
+		$available = is_string( $module ) && isset( $sentinels[ $module ] ) && function_exists( $sentinels[ $module ] );
+
+		// A filter may only switch a loaded module off (tests, integrations); it can never report a missing module as present.
+		return $available && (bool) apply_filters( 'ic_epc_module_available', true, $module );
+	}
+}
+
 /**
  * Checks if the provided query should be treated as the main catalog query.
  *

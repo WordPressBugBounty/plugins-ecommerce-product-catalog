@@ -316,6 +316,18 @@ class IC_EPC_Full_Layout_Data {
 			'fields'  => array( 'image', 'excerpt', 'sku', 'mpn', 'price', 'size_length', 'size_width', 'size_height', 'weight' ),
 		);
 	}
+	/**
+	 * Whether an inline field's canonical normalizer is loaded.
+	 *
+	 * The editor, the REST layout save and the classic save share this test, so a field is
+	 * never offered as editable when its save would be skipped (module or newer module missing).
+	 *
+	 * @param string $field Field name.
+	 * @return bool
+	 */
+	public static function inline_writable( $field ) {
+		return ! in_array( $field, array( 'price', 'sku', 'mpn' ), true ) || function_exists( 'ic_normalize_product_' . $field );
+	}
 	/** Measurement keys share the identifier atomic/history boundary. */
 	public static function measurement_fields() {
 		return array( 'size_length', 'size_width', 'size_height', 'weight' );
@@ -404,7 +416,7 @@ class IC_EPC_Full_Layout_Data {
 					'size_height' => 'size',
 				)[ $field ] ?? $field
 			);
-			$granted = $allowed && $visible && ( ! isset( $descriptor['authorize'] ) || call_user_func( $descriptor['authorize'], $id ) );
+			$granted = $allowed && $visible && self::inline_writable( $field ) && ( ! isset( $descriptor['authorize'] ) || call_user_func( $descriptor['authorize'], $id ) );
 			if ( $granted ) {
 				$fields[ $field ] = array_intersect_key( $descriptor, array_flip( array( 'property', 'schema', 'box_controls' ) ) );
 				if ( in_array( $field, self::measurement_fields(), true ) ) {
@@ -872,6 +884,8 @@ class IC_EPC_Full_Layout_Data {
 	 * @return string
 	 */
 	public static function price_locale( $value ) {
+		if ( ! function_exists( 'price_format' ) ) {
+			return (string) $value; }
 		return '' === (string) $value ? '' : ( ( is_numeric( $value ) && 0.0 === (float) $value ) ? '0' : (string) price_format( $value, 1, 0 ) ); }
 	/** Approved fallback when the feature service has no extension names. */
 	/** Supply the approved fallback extension name.
@@ -890,6 +904,29 @@ class IC_EPC_Full_Layout_Data {
 	 */
 	public static function price_context( $id ) {
 		self::instance();
+		$discount = array(
+			'available' => IC_Settings_Lock::is_unlocked( self::DISCOUNT_FEATURE ),
+			'url'       => IC_Settings_Lock::extensions_url( self::DISCOUNT_FEATURE ),
+			'note'      => str_replace( IC_Settings_Lock::lock_icon(), '', IC_Settings_Lock::note( self::DISCOUNT_FEATURE, 'ic-epc-price-discount-note', array(), false ) ),
+		);
+		if ( ! ic_epc_module_available( 'price' ) ) {
+			// Neutral read-only context when the price module is not loaded.
+			return apply_filters(
+				'ic_epc_inline_price_context',
+				array(
+					'currency'  => '',
+					'label'     => wp_strip_all_tags( get_single_names()['product_price'] ?? '' ),
+					'position'  => '',
+					'space'     => false,
+					'decimal'   => '.',
+					'thousands' => '',
+					'precision' => 2,
+					'discount'  => $discount,
+					'readonly'  => true,
+				),
+				$id
+			);
+		}
 		return apply_filters(
 			'ic_epc_inline_price_context',
 			array(
@@ -900,12 +937,8 @@ class IC_EPC_Full_Layout_Data {
 				'decimal'   => get_currency_settings()['dec_sep'],
 				'thousands' => get_currency_settings()['th_sep'],
 				'precision' => ic_price_display::decimals(),
-				'discount'  => array(
-					'available' => IC_Settings_Lock::is_unlocked( self::DISCOUNT_FEATURE ),
-					'url'       => IC_Settings_Lock::extensions_url( self::DISCOUNT_FEATURE ),
-					'note'      => str_replace( IC_Settings_Lock::lock_icon(), '', IC_Settings_Lock::note( self::DISCOUNT_FEATURE, 'ic-epc-price-discount-note', array(), false ) ),
-				),
-				'readonly'  => false,
+				'discount'  => $discount,
+				'readonly'  => ! self::inline_writable( 'price' ),
 			),
 			$id
 		);

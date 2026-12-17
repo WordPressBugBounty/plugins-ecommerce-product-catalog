@@ -1665,42 +1665,19 @@ add_action( 'ic_catalog_admin_priority_notices', 'ic_epc_newsletter_notice' );
  * @return void
  */
 function ic_epc_newsletter_notice( $ic_notices = null ) {
-	if ( ( ! empty( $ic_notices ) && $ic_notices->get_notice_status( 'notice-ic-catalog-newsletter', 'temp' ) ) || function_exists( 'start_implecode_updater' ) || is_ic_edit_product_screen() || is_ic_new_product_screen() ) {
+	if ( ( ! empty( $ic_notices ) && $ic_notices->get_notice_status( 'notice-ic-catalog-newsletter', 'user' ) ) || function_exists( 'start_implecode_updater' ) || is_ic_edit_product_screen() || is_ic_new_product_screen() ) {
 		return;
 	}
 	?>
 	<div id="notice-ic-catalog-newsletter"
 		class="updated notice notice-updated is-dismissible ic-notice notice-ic-catalog-newsletter"
-		data-ic_dismissible="notice-ic-catalog-newsletter" data-ic_dismissible_type="temp" style="display: none;">
-		<div class="squeezer"></div>
-		<script>
-			async function ic_epc_newsletter_notice() {
-				const notice = document.getElementById('notice-ic-catalog-newsletter');
-				if (!notice) {
-					return;
-				}
-				const container = notice.querySelector('.squeezer');
-				if (!container) {
-					return;
-				}
-				try {
-					const response = await fetch('https://implecode.com/wp-json/ic-mailer/v1/forms?custom=epc_newsletter');
-					if (!response.ok) {
-						return;
-					}
-					const data = await response.json();
-					if (typeof data !== 'string' || data.trim() === '') {
-						return;
-					}
-					jQuery(container).append(data);
-					jQuery(notice).show();
-				} catch (error) {
-					return;
-				}
-			}
-
-			ic_epc_newsletter_notice();
-		</script>
+		data-ic_dismissible="notice-ic-catalog-newsletter" data-ic_dismissible_type="user">
+		<div class="squeezer">
+			<h3><?php esc_html_e( 'Want more product inquiries and conversions?', 'ecommerce-product-catalog' ); ?></h3>
+			<p><?php echo wp_kses( __( 'Subscribe to the impleCode newsletter to grab our free guide: <strong>7 Ways to Get More from Your WordPress Product Catalog</strong>', 'ecommerce-product-catalog' ), array( 'strong' => array() ) ); ?></p>
+			<p><?php echo wp_kses( __( 'Inside the PDF you will find <strong>a 25% OFF coupon on any extension</strong>', 'ecommerce-product-catalog' ), array( 'strong' => array() ) ); ?></p>
+			<p><a class="button button-primary" href="<?php echo esc_url( 'https://implecode.com/newsletter/#cam=catalog-notice&key=newsletter' ); ?>" target="_blank" rel="noopener"><?php esc_html_e( 'Get the free guide ↗', 'ecommerce-product-catalog' ); ?></a></p>
+		</div>
 	</div>
 
 	<?php

@@ -143,10 +143,20 @@ class IC_Catalog_Ajax {
 						unset( $ic_ajax_query_vars[ $query_var_key ] );
 					}
 				}
-				$ic_ajax_query_vars = array_merge( $ic_ajax_query_vars, $params );
+				$ic_ajax_query_vars = array_merge( $ic_ajax_query_vars, self::query_params_from_self_submit( $params ) );
+				if ( empty( $ic_ajax_query_vars['post_type'] ) ) {
+					$default_query_vars              = self::default_query_vars();
+					$ic_ajax_query_vars['post_type'] = $default_query_vars['post_type'];
+				}
 			}
 			if ( isset( $params['page'] ) ) {
 				$ic_ajax_query_vars['paged'] = $params['page'];
+			}
+			if ( isset( $ic_ajax_query_vars['post_type'] ) && ! is_ic_valid_post_type( $ic_ajax_query_vars['post_type'] ) ) {
+				// The merged self-submit params may only list catalog post types.
+				wp_die();
+
+				return;
 			}
 			if ( ! empty( $ic_ajax_query_vars['post_type'] ) && ! ic_string_contains( $ic_ajax_query_vars['post_type'], 'al_product' ) ) {
 				$_GET['post_type'] = $ic_ajax_query_vars['post_type'];
@@ -628,6 +638,45 @@ class IC_Catalog_Ajax {
 		}
 
 		return array( 'post_type' => $post_type );
+	}
+
+	/**
+	 * Returns the self-submit params that may be merged into the listing query.
+	 *
+	 * Single-post keys are dropped, an empty post type is dropped, and a
+	 * taxonomy/term pair is kept only for product taxonomies.
+	 *
+	 * @param array $params Sanitized self-submit params.
+	 *
+	 * @return array
+	 */
+	private static function query_params_from_self_submit( $params ) {
+		if ( ! is_array( $params ) ) {
+			return array();
+		}
+		foreach ( self::merged_query_drop_keys() as $drop_key ) {
+			unset( $params[ $drop_key ] );
+		}
+		if ( array_key_exists( 'post_type', $params ) && ( '' === $params['post_type'] || array() === $params['post_type'] || null === $params['post_type'] ) ) {
+			unset( $params['post_type'] );
+		}
+		if ( array_key_exists( 'taxonomy', $params ) || array_key_exists( 'term', $params ) ) {
+			$taxonomy = isset( $params['taxonomy'] ) ? $params['taxonomy'] : '';
+			if ( ! is_string( $taxonomy ) || '' === $taxonomy || ! in_array( $taxonomy, product_taxonomy_array(), true ) ) {
+				unset( $params['taxonomy'], $params['term'] );
+			}
+		}
+
+		return $params;
+	}
+
+	/**
+	 * Returns the single-post query keys that never reach the merged listing query.
+	 *
+	 * @return array
+	 */
+	private static function merged_query_drop_keys() {
+		return array( 'p', 'page_id', 'pagename', 'name', 'attachment', 'attachment_id', 'subpost', 'subpost_id', 'preview' );
 	}
 
 	/**

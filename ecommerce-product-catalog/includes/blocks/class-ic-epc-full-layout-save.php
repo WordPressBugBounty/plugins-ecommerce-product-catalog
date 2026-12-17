@@ -735,6 +735,9 @@ class IC_EPC_Full_Layout_Save /* phpcs:ignore Generic.Files.OneObjectStructurePe
 				if ( $inline ) {
 					foreach ( $identifiers as $field => $value ) {
 						if ( array_key_exists( '_' . $field, $request['meta'] ?? array() ) ) {
+							if ( ! IC_EPC_Full_Layout_Data::inline_writable( $field ) ) {
+								// The editor never offers a field without its normalizer; keep the stored value.
+								continue; }
 							$candidate = $request['meta'][ '_' . $field ];
 							if ( ! is_string( $candidate ) ) {
 								return $this->error( 'field', 400 ); }
@@ -747,7 +750,7 @@ class IC_EPC_Full_Layout_Save /* phpcs:ignore Generic.Files.OneObjectStructurePe
 				$format = $request['ic_epc_inline_price_format'] ?? 'canonical';
 				if ( ! in_array( $format, array( 'canonical', 'locale' ), true ) ) {
 					return IC_EPC_Full_Layout_Data::provider_error(); }
-				if ( $inline && array_key_exists( '_price', $request['meta'] ?? array() ) ) {
+				if ( $inline && array_key_exists( '_price', $request['meta'] ?? array() ) && IC_EPC_Full_Layout_Data::inline_writable( 'price' ) ) {
 					$submitted_price = $request['meta']['_price'];
 					// An untouched rounded locale echo must preserve the exact stored price.
 					if ( 'locale' !== $format || $submitted_price !== IC_EPC_Full_Layout_Data::price_locale( $price ) ) { // phpcs:ignore WordPress.PHP.YodaConditions.NotYoda -- Preserve exact mixed legacy price comparison semantics.

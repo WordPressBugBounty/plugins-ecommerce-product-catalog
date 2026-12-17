@@ -2468,6 +2468,17 @@ class IC_AI_Client {
 	}
 
 	/**
+	 * Returns whether a license key would be sent with an AI billing session.
+	 *
+	 * The key itself is never returned.
+	 *
+	 * @return bool
+	 */
+	public function has_billing_license_key() {
+		return '' !== $this->billing_lookup_license_key();
+	}
+
+	/**
 	 * Returns the stored AI license key used for embedded billing customer lookup.
 	 *
 	 * @return string

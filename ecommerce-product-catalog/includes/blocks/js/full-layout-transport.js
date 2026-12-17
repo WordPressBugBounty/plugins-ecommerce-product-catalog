@@ -10,6 +10,10 @@
  let representationError = null, handledRecoveryNotice = null;
  const listeners = new Set();
  const clone = value => JSON.parse(JSON.stringify(value));
+ // Inline meta the REST pair cannot write (no module normalizer) is saved by the
+ // module's own box saver, so it is no evidence of the pair's outcome.
+ const INLINE_META = ['_sku','_mpn','_price','_size_length','_size_width','_size_height','_weight'];
+ const pairOwned = key => config.inlineWritable?.[key] !== false;
  const parse = raw => wp.blockSerializationDefaultParser.parse(raw);
  const walk = nodes => nodes.flatMap(node => [node].concat(walk(node.innerBlocks || [])));
  function rawSerialize(node) {
@@ -290,7 +294,7 @@
   const value = fresh instanceof Response ? await fresh.clone().json() : fresh;
   const transport = value && value.ic_epc_full_layout_editor;
   const intendedOverride = prepared.operation === 'set' ? prepared.pair.layout : prepared.operation === 'reset' ? null : baseline.editor.saved_override;
-  if (!transport || value.content.raw !== prepared.pair.description || transport.enabled !== prepared.enabled || Number(transport.featured_media || 0) !== prepared.image || transport.excerpt !== prepared.excerpt || ['_sku','_mpn','_price','_size_length','_size_width','_size_height','_weight'].some(key => transport.inline_meta?.[key] !== prepared.inlineMeta[key]) || (intendedOverride === null ? transport.saved_override !== null : transport.saved_override === null || !window.icEpcLayoutCanonicalizer.compare(transport.saved_override, intendedOverride, null).inherited_equal)) { throw error; }
+  if (!transport || value.content.raw !== prepared.pair.description || transport.enabled !== prepared.enabled || Number(transport.featured_media || 0) !== prepared.image || transport.excerpt !== prepared.excerpt || INLINE_META.some(key => pairOwned(key) && transport.inline_meta?.[key] !== prepared.inlineMeta[key]) || (intendedOverride === null ? transport.saved_override !== null : transport.saved_override === null || !window.icEpcLayoutCanonicalizer.compare(transport.saved_override, intendedOverride, null).inherited_equal)) { throw error; }
   return mapResponse(fresh, context, next, prepared.request);
  }
  function refusedAutosave(error, context, prepared) {
@@ -365,13 +369,16 @@
   const result = await wp.apiFetch({path: config.path + '?context=edit', headers: {'X-IC-EPC-Layout-Editor': String(config.id), 'X-WP-Nonce': config.nonce}, __icEpcCanonicalReadback: true});
   const editor = result && result.ic_epc_full_layout_editor, state = result && result.ic_epc_full_layout_state && result.ic_epc_full_layout_state.layered;
   if (!editor || !state || !result.content || typeof result.content.raw !== 'string') { const error = new Error('representation'); lock(error); throw error; }
-  if (editor.product_id !== config.id || editor.entity_id !== config.id || result.content.raw !== saved.description || editor.enabled !== saved.editor.enabled || editor.saved_override !== saved.editor.saved_override || Number(editor.featured_media || 0) !== Number(saved.editor.featured_media || 0) || editor.excerpt !== saved.editor.excerpt || ['_sku','_mpn','_price','_size_length','_size_width','_size_height','_weight'].some(key => editor.inline_meta?.[key] !== saved.editor.inline_meta?.[key])) {
+  if (editor.product_id !== config.id || editor.entity_id !== config.id || result.content.raw !== saved.description || editor.enabled !== saved.editor.enabled || editor.saved_override !== saved.editor.saved_override || Number(editor.featured_media || 0) !== Number(saved.editor.featured_media || 0) || editor.excerpt !== saved.editor.excerpt || INLINE_META.some(key => pairOwned(key) && editor.inline_meta?.[key] !== saved.editor.inline_meta?.[key])) {
    const error = {code: 'ic_epc_layout_conflict', status: 409}; lock(error); throw error;
   }
   // Native metabox saving follows the atomic REST pair and advances modified time.
   // Refresh only its CAS token after verifying the same pair. Keep the loaded source
   // generation/tree until a native mapped save/read can rebase them together.
-  baseline = Object.assign({}, baseline, {state: Object.assign({}, baseline.state, {state_token: state.state_token})});
+  // Adopt module-saved values of non-pair keys so later saves compare against them.
+  const inlineMeta = Object.assign({}, baseline.editor.inline_meta || {});
+  INLINE_META.forEach(key => { if (!pairOwned(key)) { inlineMeta[key] = editor.inline_meta?.[key] ?? ''; } });
+  baseline = Object.assign({}, baseline, {editor: Object.assign({}, baseline.editor, {inline_meta: inlineMeta}), state: Object.assign({}, baseline.state, {state_token: state.state_token})});
   setStatus({previewGeneration: status.previewGeneration + 1});
  }
 

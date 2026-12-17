@@ -593,7 +593,7 @@
   if (body && api.isVirtual()) {
    api.flushBoxAdapters(); const saved = api.getBaseline().editor;
    if (body.has('_thumbnail_id')) { body.set('_thumbnail_id', Number(saved.featured_media || 0) || -1); }
-   ['_sku','_mpn','_price','_size_length','_size_width','_size_height','_weight'].forEach(key => { if (body.has(key)) { body.set(key, saved.inline_meta?.[key] ?? ''); } });
+   ['_sku','_mpn','_price','_size_length','_size_width','_size_height','_weight'].forEach(key => { if (body.has(key) && config.inlineWritable?.[key] !== false) { body.set(key, saved.inline_meta?.[key] ?? ''); } });
    Object.entries(providerDescriptors).forEach(([name, descriptor]) => { const values = providerBase(name)?.values || {}; Object.entries(descriptor.controls).forEach(([field, control]) => { const formName = field + (control.array ? '[]' : ''); body.delete(formName); if (control.checkbox && !values[field]) { return; } (control.array ? values[field] || [] : [values[field] ?? '']).forEach(value => body.append(formName, value)); }); });
    ['excerpt','post_excerpt'].forEach(key => { if (suppressedExcerpt) { body.delete(key); } else if (body.has(key)) { body.set(key, saved.excerpt ?? ''); } });
   }

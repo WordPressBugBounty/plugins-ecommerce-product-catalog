@@ -27,7 +27,7 @@ class IC_EPC_Full_Layout_Parts {
 	 * @param mixed $block Block data.
 	 */
 	public function inquiry_price( $content, $block ) {
-		if ( null !== $content || 'ic-price-field/ic-price-table' !== $block['blockName'] || 'inquiry' !== ic_get_catalog_mode() || ! ic_epc_full_layout_part_scope() ) {
+		if ( null !== $content || 'ic-price-field/ic-price-table' !== $block['blockName'] || ! function_exists( 'ic_block_price_table_render' ) || 'inquiry' !== ic_get_catalog_mode() || ! ic_epc_full_layout_part_scope() ) {
 			return $content;
 		}
 		$id = ! empty( $block['attrs']['ic_context_id'] ) ? (int) $block['attrs']['ic_context_id'] : ic_get_product_id();
@@ -169,6 +169,19 @@ class IC_EPC_Full_Layout_Parts {
 		global $ic_catalog_button, $ic_attribute_comparison, $ic_simple_quote_cart;
 		if ( 'variations' === $part ) {
 			return ! self::has_native_variations() && ! apply_filters( 'ic_epc_full_layout_variations_present', false, $id );
+		}
+		// A part whose bundled module is not loaded (Post Type X without its module plugin) is never available.
+		$modules = array(
+			'price-table' => 'price',
+			'attributes'  => 'attributes',
+			'size'        => 'attributes',
+			'weight'      => 'attributes',
+			'shipping'    => 'shipping',
+			'sku'         => 'sku',
+			'mpn'         => 'mpn',
+		);
+		if ( isset( $modules[ $part ] ) && ! ic_epc_module_available( $modules[ $part ] ) ) {
+			return true;
 		}
 		if ( 'attributes' === $part && apply_filters( 'ic_epc_full_layout_attributes_present', false, $id ) ) {
 			return false;

@@ -751,21 +751,27 @@ class IC_EPC_Full_Layout_Editor {
 		wp_enqueue_script( 'ic-epc-full-layout-transport', AL_PLUGIN_BASE_PATH . 'includes/blocks/js/full-layout-transport.min.js' . ic_filemtime( AL_BASE_PATH . '/includes/blocks/js/full-layout-transport.min.js' ), $dependencies, IC_EPC_VERSION, true );
 		$tab_baseline = IC_EPC_Product_Tabs::baseline( $post->ID );
 		$config       = array(
-			'tabs'          => IC_EPC_Product_Tabs::config( $tab_baseline['layout'], $tab_baseline['scope'] ),
-			'id'            => (int) $post->ID,
-			'type'          => $post->post_type,
-			'path'          => rest_get_route_for_post( $post->ID ),
-			'nonce'         => wp_create_nonce( 'wp_rest' ),
-			'sourceNonce'   => wp_create_nonce( IC_EPC_Product_Layouts::NONCE_ACTION ),
-			'description'   => $this->initial_description[ $post->ID ] ?? $post->post_content,
-			'autoDraft'     => 'auto-draft' === $post->post_status,
-			'state'         => $this->state( $post->ID ),
-			'editor'        => $transport,
-			'dismissed'     => (bool) get_user_meta( get_current_user_id(), '_ic_epc_full_layout_notice_dismissed_' . $post->ID, true ),
-			'partRegistry'  => array_values( IC_EPC_Full_Layout_Registry::client( $post->ID ) ),
-			'canvasClasses' => self::canvas_classes( $post->ID ),
-			'legacyImage'   => $this->thumbnail_config( $post->ID ),
-			'promo'         => array(
+			'tabs'           => IC_EPC_Product_Tabs::config( $tab_baseline['layout'], $tab_baseline['scope'] ),
+			'id'             => (int) $post->ID,
+			'type'           => $post->post_type,
+			'path'           => rest_get_route_for_post( $post->ID ),
+			'nonce'          => wp_create_nonce( 'wp_rest' ),
+			'sourceNonce'    => wp_create_nonce( IC_EPC_Product_Layouts::NONCE_ACTION ),
+			'description'    => $this->initial_description[ $post->ID ] ?? $post->post_content,
+			'autoDraft'      => 'auto-draft' === $post->post_status,
+			'state'          => $this->state( $post->ID ),
+			'editor'         => $transport,
+			'dismissed'      => (bool) get_user_meta( get_current_user_id(), '_ic_epc_full_layout_notice_dismissed_' . $post->ID, true ),
+			'partRegistry'   => array_values( IC_EPC_Full_Layout_Registry::client( $post->ID ) ),
+			'canvasClasses'  => self::canvas_classes( $post->ID ),
+			'legacyImage'    => $this->thumbnail_config( $post->ID ),
+			// Same decision as the inline saves: metabox values of non-writable fields stay with their module saver.
+			'inlineWritable' => array(
+				'_sku'   => IC_EPC_Full_Layout_Data::inline_writable( 'sku' ),
+				'_mpn'   => IC_EPC_Full_Layout_Data::inline_writable( 'mpn' ),
+				'_price' => IC_EPC_Full_Layout_Data::inline_writable( 'price' ),
+			),
+			'promo'          => array(
 				'visible' => IC_EPC_Product_Layout_Admin::promo_visible( 'product-panel' ),
 				'url'     => IC_EPC_Product_Layout_Admin::promo_url( 'product-panel' ),
 			),

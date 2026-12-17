@@ -41,6 +41,7 @@ class IC_EPC_Tracking {
 		add_action( 'ic_epc_opt_out_of_tracking', array( $this, 'check_for_optout' ) );
 		add_action( 'ic_catalog_admin_priority_notices', array( $this, 'admin_notice' ), -2 );
 		add_action( 'ic_system_tools', array( $this, 'settings_optin' ) );
+		add_action( 'admin_post_ic_epc_tracking_setting', array( $this, 'handle_tracking_setting' ) );
 		add_filter( 'ic_epc_links', array( $this, 'confirm_deactivation' ) );
 		add_action( 'wp_ajax_ic_submit_deactivation_reason', array( $this, 'submit_deactivation_reason' ) );
 	}
@@ -195,7 +196,6 @@ class IC_EPC_Tracking {
 				'httpversion' => '1.1',
 				'blocking'    => true,
 				'body'        => $this->data,
-				'sslverify'   => false,
 				'user-agent'  => 'IC_EPC/' . IC_EPC_VERSION . '; ' . get_bloginfo( 'url' ),
 			)
 		);
@@ -230,8 +230,45 @@ class IC_EPC_Tracking {
 	 * @return void
 	 */
 	public function settings_optin() {
-		$checked = $this->tracking_allowed() ? 1 : 0;
-		implecode_settings_checkbox( __( 'Send anonymous statistics', 'ecommerce-product-catalog' ), 'epc_allow_tracking', $checked );
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+		echo '<tr><td colspan="2">';
+		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
+		echo '<input type="hidden" name="action" value="ic_epc_tracking_setting">';
+		wp_nonce_field( 'ic_epc_tracking_setting', '_ic_epc_nonce' );
+		echo '<label><input type="checkbox" name="ic_epc_allow_tracking" value="1"' . checked( $this->tracking_allowed(), true, false ) . '> ';
+		echo esc_html__( 'Send usage data and fatal error reports to impleCode', 'ecommerce-product-catalog' ) . '</label>';
+		echo '<p class="description">' . esc_html__( 'Weekly: site address, active and inactive plugins, theme, WordPress, PHP, server and plugin versions, language, product count, product label and catalog mode. Error reports are sent only for fatal errors in impleCode plugins.', 'ecommerce-product-catalog' ) . '</p>';
+		echo '<p>';
+		submit_button( __( 'Save', 'ecommerce-product-catalog' ), 'secondary small', 'submit', false );
+		echo '</p>';
+		echo '</form></td></tr>';
+	}
+
+	/**
+	 * Saves the System Status usage-data setting.
+	 *
+	 * @return void
+	 */
+	public function handle_tracking_setting() {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_die( '', '', 403 );
+		}
+		check_admin_referer( 'ic_epc_tracking_setting', '_ic_epc_nonce' );
+		if ( ! empty( $_POST['ic_epc_allow_tracking'] ) ) {
+			// The pre_update_option filter sends the first check-in when the value changes.
+			update_option( 'ic_epc_allow_tracking', 1, false );
+		} else {
+			delete_option( 'ic_epc_allow_tracking' );
+		}
+		update_option( 'ic_epc_tracking_notice', '1', false );
+		$redirect = wp_get_referer();
+		if ( empty( $redirect ) ) {
+			$redirect = admin_url( 'edit.php?post_type=al_product&page=system.php' );
+		}
+		wp_safe_redirect( $redirect );
+		exit;
 	}
 
 	/**
@@ -241,9 +278,15 @@ class IC_EPC_Tracking {
 	 * @return void
 	 */
 	public function check_for_optin( $data ) {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+
 		update_option( 'ic_epc_allow_tracking', 1, false );
 		$this->send_checkin( true );
 		update_option( 'ic_epc_tracking_notice', '1', false );
+		wp_safe_redirect( remove_query_arg( array( 'ic_epc_action', '_ic_epc_nonce' ) ) );
+		exit;
 	}
 
 	/**
@@ -253,9 +296,13 @@ class IC_EPC_Tracking {
 	 * @return void
 	 */
 	public function check_for_optout( $data ) {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+
 		delete_option( 'ic_epc_allow_tracking' );
 		update_option( 'ic_epc_tracking_notice', '1', false );
-		wp_safe_redirect( remove_query_arg( 'ic_epc_action' ) );
+		wp_safe_redirect( remove_query_arg( array( 'ic_epc_action', '_ic_epc_nonce' ) ) );
 		exit;
 	}
 
@@ -299,12 +346,12 @@ class IC_EPC_Tracking {
 			return;
 		}
 
-		$optin_url  = add_query_arg( 'ic_epc_action', 'opt_into_tracking' );
-		$optout_url = add_query_arg( 'ic_epc_action', 'opt_out_of_tracking' );
+		$optin_url  = wp_nonce_url( add_query_arg( 'ic_epc_action', 'opt_into_tracking' ), 'ic_epc_opt_into_tracking', '_ic_epc_nonce' );
+		$optout_url = wp_nonce_url( add_query_arg( 'ic_epc_action', 'opt_out_of_tracking' ), 'ic_epc_opt_out_of_tracking', '_ic_epc_nonce' );
 
 		echo '<div class="updated"><p>';
 		/* translators: %s: plugin name. */
-		printf( esc_html__( 'Allow %s to track plugin usage? Opt-in to tracking to help in plugin development. No sensitive data is tracked.', 'ecommerce-product-catalog' ), esc_html( IC_CATALOG_PLUGIN_NAME ) );
+		printf( esc_html__( 'Allow %s to send usage data to impleCode? Once a week it sends your site address, the list of active and inactive plugins, your theme, WordPress, PHP, server and plugin versions, language, product count, product label and catalog mode. If an impleCode plugin causes a fatal error, an error report is sent too. You can change this any time on the System Status screen.', 'ecommerce-product-catalog' ), esc_html( IC_CATALOG_PLUGIN_NAME ) );
 		echo '&nbsp;<a href="' . esc_url( $optin_url ) . '" class="button-primary">' . esc_html__( 'Allow', 'ecommerce-product-catalog' ) . '</a>';
 		echo '&nbsp;<a href="' . esc_url( $optout_url ) . '" class="button-secondary">' . esc_html__( 'Do not allow', 'ecommerce-product-catalog' ) . '</a>';
 		echo '</p></div>';
@@ -353,6 +400,7 @@ var reason_desc = selected_reason.parent("p").next("p").find("textarea").val();
             "action": "ic_submit_deactivation_reason",
 			"reason": reason,
 			"reason_desc": reason_desc,
+			"send_details": jQuery("div.ic_deactivate_confirm input[name=deactivation-send-details]").is(":checked") ? 1 : 0,
 			"nonce": "' . esc_js( wp_create_nonce( 'ic-ajax-nonce' ) ) . '"
         };
         jQuery.post( ajaxurl, data, function ( response ) {
@@ -389,6 +437,7 @@ jQuery(this).parent("p").next("p").find("textarea").show();
 			$box .= '<p><input type="radio" id="' . esc_attr( $key ) . '" name="deactivation-reason" value="' . esc_attr( $key ) . '"> <label for="' . esc_attr( $key ) . '">' . esc_html( $field['label'] ) . '</label></p>';
 			$box .= '<p><textarea name="deactivation-reason-desc" placeholder="' . esc_attr( $field['placeholder'] ) . '"></textarea></p>';
 		}
+		$box .= '<p class="ic_deactivate_send_details"><label><input type="checkbox" name="deactivation-send-details" value="1"> ' . esc_html__( 'Also send technical details: active and inactive plugins, theme, WordPress, PHP, server and plugin versions, product count, product label, language and catalog mode', 'ecommerce-product-catalog' ) . '</label></p>';
 		$box .= '</div>';
 		$box .= '<div class="ic_deactivate_buttons">';
 		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- HTML is generated by implecode_warning().
@@ -396,6 +445,7 @@ jQuery(this).parent("p").next("p").find("textarea").show();
 		$box .= '&nbsp;<a href="" class="submit_deactivate button-primary">' . esc_html__( 'Submit & Deactivate', 'ecommerce-product-catalog' ) . '</a>';
 		$box .= '&nbsp;&nbsp;&nbsp;<a href="" class="button-secondary">' . esc_html__( 'Cancel', 'ecommerce-product-catalog' ) . '</a>';
 		$box .= '&nbsp;&nbsp;&nbsp;<a href="" class="deactivate">' . esc_html__( 'Skip', 'ecommerce-product-catalog' ) . '</a>';
+		$box .= '<p class="ic_deactivate_disclosure description">' . esc_html__( 'Submit sends your answer, your site address and the plugin version to impleCode. Skip sends nothing.', 'ecommerce-product-catalog' ) . '</p>';
 		$box .= '</div>';
 		$box .= '</div>';
 		$box .= '</div>';
@@ -454,8 +504,17 @@ jQuery(this).parent("p").next("p").find("textarea").show();
 		// authorization control. Deactivating a plugin is an 'activate_plugins' action, so the
 		// deactivation survey must not be submittable by lower roles.
 		if ( ! empty( $nonce ) && wp_verify_nonce( $nonce, 'ic-ajax-nonce' ) && ! empty( $reason ) && current_user_can( 'activate_plugins' ) ) {
-			$this->setup_data();
-			$data                        = $this->data;
+			if ( ! empty( $_POST['send_details'] ) ) {
+				$this->setup_data();
+				$data = $this->data;
+			} else {
+				// Without the technical-details checkbox only the answer, site address, plugin name and version are sent.
+				$data = array(
+					'url'            => home_url(),
+					'plugin_name'    => defined( 'IC_CATALOG_PLUGIN_NAME' ) ? IC_CATALOG_PLUGIN_NAME : 'not set',
+					'plugin_version' => defined( 'IC_EPC_VERSION' ) ? IC_EPC_VERSION : 'not set',
+				);
+			}
 			$data['deactivation_reason'] = $reason;
 
 			if ( ! empty( $_POST['reason_desc'] ) ) {
@@ -471,7 +530,6 @@ jQuery(this).parent("p").next("p").find("textarea").show();
 					'httpversion' => '1.1',
 					'blocking'    => true,
 					'body'        => $data,
-					'sslverify'   => false,
 					'user-agent'  => 'IC_EPC/' . IC_EPC_VERSION . '; ' . get_bloginfo( 'url' ),
 				)
 			);
@@ -501,8 +559,11 @@ jQuery(this).parent("p").next("p").find("textarea").show();
 	 * @return void
 	 */
 	public function fatal() {
-		$error = error_get_last();
-		if ( ! empty( $error ) && ! empty( $error['file'] ) ) {
+		if ( ! $this->tracking_allowed() ) {
+			return;
+		}
+		$error = $this->last_error();
+		if ( ! empty( $error ) && ! empty( $error['file'] ) && isset( $error['type'] ) && in_array( (int) $error['type'], $this->fatal_error_types(), true ) ) {
 			if ( $this->supported_slug( $error['file'] ) ) {
 				$message = '';
 				if ( ! empty( $error['type'] ) ) {
@@ -520,10 +581,27 @@ jQuery(this).parent("p").next("p").find("textarea").show();
 					$message .= '[' . IC_CATALOG_VERSION . ']';
 				}
 
-				/** Fully anonymized error report. */
-				$this->send_paused_checkin( array( $message ), true );
+				$this->send_paused_checkin( array( $message ) );
 			}
 		}
+	}
+
+	/**
+	 * Returns the last PHP error.
+	 *
+	 * @return array|null
+	 */
+	protected function last_error() {
+		return error_get_last();
+	}
+
+	/**
+	 * Returns the PHP error types that are reported.
+	 *
+	 * @return array
+	 */
+	protected function fatal_error_types() {
+		return array( E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR, E_RECOVERABLE_ERROR );
 	}
 
 	/**
@@ -583,7 +661,7 @@ jQuery(this).parent("p").next("p").find("textarea").show();
 	 * Sends the fatal-error check-in.
 	 *
 	 * @param array $errors              Error messages.
-	 * @param bool  $override            Whether to bypass the tracking opt-in check.
+	 * @param bool  $override            Ignored; kept for signature compatibility. Reports always need the opt-in.
 	 * @param bool  $ignore_last_checkin Whether to bypass the last-send throttling check.
 	 * @return bool|WP_Error
 	 */
@@ -595,7 +673,8 @@ jQuery(this).parent("p").next("p").find("textarea").show();
 			return false;
 		}
 
-		if ( ! $this->tracking_allowed() && ! $override ) {
+		unset( $override );
+		if ( ! $this->tracking_allowed() ) {
 			return false;
 		}
 
@@ -609,11 +688,6 @@ jQuery(this).parent("p").next("p").find("textarea").show();
 		$anonymize            = array( WP_PLUGIN_DIR, untrailingslashit( plugin_dir_path( AL_BASE_PATH ) ) );
 		$data_errors          = wp_json_encode( $errors );
 		$this->data['errors'] = str_replace( $anonymize, '', $data_errors );
-		if ( ! $this->tracking_allowed() ) {
-			/** Anonymize if forced check-in. */
-			$this->data['url'] = 'not_provided';
-		}
-
 		$action_name = 'error';
 		if ( empty( $last_send ) ) {
 			$action_name .= '-first';
@@ -628,7 +702,6 @@ jQuery(this).parent("p").next("p").find("textarea").show();
 				'httpversion' => '1.1',
 				'blocking'    => true,
 				'body'        => $this->data,
-				'sslverify'   => false,
 				'user-agent'  => 'IC_EPC/' . IC_EPC_VERSION . '; ',
 			)
 		);
