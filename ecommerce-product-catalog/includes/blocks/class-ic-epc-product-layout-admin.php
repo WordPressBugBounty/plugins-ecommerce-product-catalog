@@ -143,7 +143,16 @@ class IC_EPC_Product_Layout_Admin {
 	public function screen() {
 		if ( ! ic_epc_full_layout_editor_available() || ! current_user_can( 'manage_product_settings' ) ) {
 			wp_die( esc_html__( 'You cannot access product layouts.', 'ecommerce-product-catalog' ) ); }
-		echo '<div class="wrap"><h1>' . esc_html__( 'Product Layout', 'ecommerce-product-catalog' ) . '</h1><p>' . esc_html__( "There's no default product layout yet, so products use EPC's built-in layout, which looks like the standard product page.", 'ecommerce-product-catalog' ) . '</p><form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '"><input type="hidden" name="action" value="ic_epc_create_default_layout">';
+		if ( 'ecommerce-product-catalog' === IC_CATALOG_PLUGIN_SLUG ) {
+			$description = __( "There's no default product layout yet, so products use EPC's built-in layout, which looks like the standard product page.", 'ecommerce-product-catalog' );
+		} else {
+			$description = sprintf(
+				/* translators: %s: catalog plugin name. */
+				__( "There's no default product layout yet, so products use %s's built-in layout, which looks like the standard product page.", 'ecommerce-product-catalog' ),
+				IC_CATALOG_PLUGIN_NAME
+			);
+		}
+		echo '<div class="wrap"><h1>' . esc_html__( 'Product Layout', 'ecommerce-product-catalog' ) . '</h1><p>' . esc_html( $description ) . '</p><form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '"><input type="hidden" name="action" value="ic_epc_create_default_layout">';
 		wp_nonce_field( IC_EPC_Product_Layouts::NONCE_ACTION );
 		submit_button( __( 'Create default layout', 'ecommerce-product-catalog' ), 'primary', 'submit', false );
 		echo '</form></div>';
@@ -266,10 +275,10 @@ class IC_EPC_Product_Layout_Admin {
 		wp_enqueue_script( 'ic-epc-description' );
 		// Native serialization must retain the required schema marker, even at version one.
 		wp_add_inline_script( 'ic-epc-layout', "wp.hooks.addFilter('blocks.registerBlockType','ic-epc/source-schema',function(settings,name){if(name==='ic-epc/layout'){settings=Object.assign({},settings,{attributes:Object.assign({},settings.attributes,{schemaVersion:{type:'number'}})});}return settings;});", 'before' );
-		$source    = IC_EPC_Product_Layouts::read_source( $post->ID );
-		$available = 'available' === $source['status'] && isset( $source['validated']['layout'] );
-		$effective = $available ? IC_EPC_Product_Layouts::effective_layout( $source['validated']['layout'] ) : $post->post_content;
-		$factory   = $available ? $source : IC_EPC_Product_Layouts::source_factory();
+		$source     = IC_EPC_Product_Layouts::read_source( $post->ID );
+		$available  = 'available' === $source['status'] && isset( $source['validated']['layout'] );
+		$effective  = $available ? IC_EPC_Product_Layouts::effective_layout( $source['validated']['layout'] ) : $post->post_content;
+		$factory    = $available ? $source : IC_EPC_Product_Layouts::source_factory();
 		$is_default = (int) get_option( IC_EPC_Product_Layouts::OPTION, 0 ) === (int) $post->ID;
 		$config     = array(
 			'tabs'            => IC_EPC_Product_Tabs::config( $effective, 'layout:' . $post->ID ),
@@ -290,15 +299,18 @@ class IC_EPC_Product_Layout_Admin {
 				'own'       => 0,
 			),
 			'partRegistry'    => array_values( IC_EPC_Full_Layout_Registry::client( 0 ) ),
-			'canvasClasses'   => IC_EPC_Full_Layout_Editor::canvas_classes( 0 ),
 			'productTypes'    => array(),
 		);
+		$config     = array_merge( $config, IC_EPC_Full_Layout_Editor::canvas_config( 0 ) );
 		foreach ( get_post_types( array( 'show_in_rest' => true ), 'objects' ) as $type ) {
 			if ( 'al_product' === get_quasi_post_type( $type->name ) ) {
 				$config['productTypes'][] = array(
 					'name'  => $type->name,
 					'route' => '/wp/v2/' . ( ! empty( $type->rest_base ) ? $type->rest_base : $type->name ),
 				); }
+		}
+		if ( 'ecommerce-product-catalog' !== IC_CATALOG_PLUGIN_SLUG ) {
+			$config['catalogName'] = IC_CATALOG_PLUGIN_NAME;
 		}
 		wp_add_inline_script( 'ic-epc-product-tabs', 'window.icEpcTabsConfig=' . wp_json_encode( $config['tabs'] ) . ';', 'before' );
 		wp_add_inline_script( 'ic-epc-description', 'window.icEpcProductLayoutConfig=' . wp_json_encode( $config ) . ';window.icEpcFullDescription=true;', 'before' );

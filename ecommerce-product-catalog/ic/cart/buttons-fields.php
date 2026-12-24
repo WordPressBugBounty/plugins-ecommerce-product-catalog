@@ -134,6 +134,7 @@ function ic_cart_add_button(
 		}
 	}
 	$return .= '<input hidden type="hidden" name="cart_content" value="' . esc_attr( $cart_content ) . '">';
+	$return .= '<input type="hidden" name="ic_storefront_cart_add" value="1">';
 
 	$product_variation_values = function_exists( 'get_product_variations_values' ) ? get_product_variations_values( $product_id ) : array();
 	foreach ( $product_variation_values as $i => $variation_values ) {
@@ -168,6 +169,7 @@ function ic_cart_add_button(
 		$disc = get_discount_field( $product_id );
 		if ( ! empty( $disc['qty'] ) ) {
 			$return .= '<form style="display: none;" id="qty_add_' . esc_attr( $product_id ) . '" class="add-to-shopping-cart qty_add" action="' . esc_url( $action ) . '" method="post"><input hidden type="hidden" name="current_product" value="' . esc_attr( $product_id ) . '"><input hidden type="hidden" name="current_quantity" value="' . esc_attr( $disc['qty'] ) . '"><input hidden type="hidden" name="cart_content" value="' . esc_attr( $cart_content ) . '">';
+			$return .= '<input type="hidden" name="ic_storefront_cart_add" value="1">';
 			foreach ( $product_variation_values as $i => $variation_values ) {
 				$variation_values = function_exists( 'ic_filter_empty_array_values' ) ? ic_filter_empty_array_values( $variation_values ) : array_filter( $variation_values );
 				if ( ! empty( $variation_values ) ) {

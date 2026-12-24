@@ -243,6 +243,7 @@ if ( ! class_exists( 'IC_Activation_Wizard', false ) ) {
 				'style' => true,
 			);
 			$allowed_html['select'] = array(
+				'aria-label'         => true,
 				'class'              => true,
 				'id'                 => true,
 				'multiple'           => true,

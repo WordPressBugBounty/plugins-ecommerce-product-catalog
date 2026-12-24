@@ -43,6 +43,11 @@ if ( ! function_exists( 'is_ic_front_query' ) ) {
 	 * @return bool
 	 */
 	function is_ic_front_query() {
+		global $wp_query;
+		if ( $wp_query instanceof WP_Query && $wp_query->is_feed() ) {
+			return false;
+		}
+
 		$is = ic_get_global( 'is_front_query' );
 		if ( false !== $is ) {
 			if ( ! empty( $is ) ) {
@@ -51,7 +56,7 @@ if ( ! function_exists( 'is_ic_front_query' ) ) {
 				return false;
 			}
 		}
-		if ( is_feed() || is_ic_admin() ) {
+		if ( is_ic_admin() ) {
 			ic_save_global( 'is_front_query', 0 );
 
 			return false;

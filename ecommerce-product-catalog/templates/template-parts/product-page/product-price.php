@@ -53,7 +53,18 @@ if ( ! empty( $price ) || '' !== $raw_price ) {
 					?>
 				</td>
 			</tr>
-			<?php do_action( 'price_table', $product_id ); ?>
+			<?php
+			if ( function_exists( 'ic_epc_clean_summary_tiles_pending' ) && ic_epc_clean_summary_tiles_pending( $product_id ) ) {
+				ob_start();
+				ic_epc_clean_attribute_tiles( $product_id );
+				$tiles = ob_get_clean();
+				if ( '' !== $tiles ) {
+					// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Tiles are escaped during assembly.
+					echo '<tr class="ic-clean-price-tiles"><td colspan="2">' . $tiles . '</td></tr>';
+				}
+			}
+			do_action( 'price_table', $product_id );
+			?>
 		</table>
 		<?php
 		do_action( 'after_price_table', $product_id )

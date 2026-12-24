@@ -126,6 +126,357 @@ function ic_customer_data_shortcode( $atts ) {
 	return $user_data_html;
 }
 
+if ( ! function_exists( 'ic_customers_created_in_request' ) ) {
+	/**
+	 * Tells whether the account was created earlier in this request.
+	 *
+	 * @param int $customer_id Account ID.
+	 *
+	 * @return bool
+	 */
+	function ic_customers_created_in_request( $customer_id ) {
+		$created = ic_get_global( 'ic_new_customer_data' );
+		if ( empty( $customer_id ) || ! is_array( $created ) || empty( $created['user_login'] ) ) {
+			return false;
+		}
+
+		return (int) username_exists( $created['user_login'] ) === (int) $customer_id;
+	}
+}
+
+if ( ! function_exists( 'ic_customers_order_account_source' ) ) {
+	/**
+	 * Returns who submitted an order and which account the order created.
+	 *
+	 * @param int $order_id Order ID.
+	 *
+	 * @return array Keys version, user, created and data; empty for an order without the marker.
+	 */
+	function ic_customers_order_account_source( $order_id ) {
+		$marker = empty( $order_id ) ? '' : get_post_meta( $order_id, '_ic_customer_account_source', true );
+		if ( ! is_array( $marker ) || ! isset( $marker['version'], $marker['user'], $marker['created'] ) ) {
+			return array();
+		}
+
+		return array(
+			'version' => (int) $marker['version'],
+			'user'    => absint( $marker['user'] ),
+			'created' => absint( $marker['created'] ),
+			'data'    => isset( $marker['data'] ) && is_string( $marker['data'] ) ? $marker['data'] : '',
+		);
+	}
+}
+
+if ( ! function_exists( 'ic_customers_mark_order_account_source' ) ) {
+	/**
+	 * Stores who submitted an order and which account the order created.
+	 *
+	 * @param int   $order_id Order ID.
+	 * @param array $changes  Marker values to change.
+	 *
+	 * @return void
+	 */
+	function ic_customers_mark_order_account_source( $order_id, $changes ) {
+		if ( empty( $order_id ) || is_wp_error( $order_id ) ) {
+			return;
+		}
+		$marker = array_merge(
+			array(
+				'version' => 1,
+				'user'    => 0,
+				'created' => 0,
+				'data'    => '',
+			),
+			ic_customers_order_account_source( $order_id ),
+			$changes
+		);
+		update_post_meta( $order_id, '_ic_customer_account_source', $marker );
+	}
+}
+
+if ( ! function_exists( 'ic_customers_order_owns_account' ) ) {
+	/**
+	 * Tells whether the order created the account and is still its only order.
+	 *
+	 * @param int $customer_id Account ID.
+	 * @param int $order_id    Order ID.
+	 *
+	 * @return bool
+	 */
+	function ic_customers_order_owns_account( $customer_id, $order_id ) {
+		$customer_id     = absint( $customer_id );
+		$order_id        = absint( $order_id );
+		$user            = get_userdata( $customer_id );
+		$order           = get_post( $order_id );
+		$transaction_ids = (string) get_user_meta( $customer_id, 'transaction_ids', true );
+		if ( empty( $user ) || empty( $order ) ) {
+			return false;
+		}
+		$marker = ic_customers_order_account_source( $order_id );
+		if ( ! empty( $marker ) ) {
+			if ( $marker['created'] !== $customer_id ) {
+				return false;
+			}
+		} else {
+			// An account that existed before its first order gets a leading comma here.
+			if ( (string) $order_id !== $transaction_ids || absint( get_post_meta( $order_id, '_customer_id', true ) ) !== $customer_id ) {
+				return false;
+			}
+			$ordered    = strtotime( $order->post_date_gmt . ' UTC' );
+			$registered = strtotime( $user->user_registered . ' UTC' );
+			if ( empty( $ordered ) || empty( $registered ) || $registered < $ordered || $registered - $ordered > MINUTE_IN_SECONDS ) {
+				return false;
+			}
+		}
+		if ( array_diff( array_filter( array_map( 'absint', explode( ',', $transaction_ids ) ) ), array( $order_id ) ) ) {
+			return false;
+		}
+		$orders = get_posts(
+			array(
+				'post_type'      => 'al_digital_orders',
+				'post_status'    => array_values( get_post_stati() ),
+				'fields'         => 'ids',
+				'posts_per_page' => 2,
+				'meta_key'       => '_customer_id', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Bounded to two IDs of one account.
+				'meta_value'     => (string) $customer_id, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value -- Bounded to two IDs of one account.
+			)
+		);
+
+		return ! array_diff( array_map( 'absint', $orders ), array( $order_id ) );
+	}
+}
+
+if ( ! function_exists( 'ic_customers_account_field_untouched' ) ) {
+	/**
+	 * Tells whether nobody changed an account field since the order that created the account filled it.
+	 *
+	 * @param int    $customer_id Account ID.
+	 * @param string $field       Field: data, name or phone.
+	 * @param array  $marker      Marker of the order, empty when it has none.
+	 *
+	 * @return bool
+	 */
+	function ic_customers_account_field_untouched( $customer_id, $field, $marker ) {
+		if ( 'data' === $field ) {
+			$data = get_user_meta( $customer_id, '_customer_data', true );
+			if ( ! empty( $marker['data'] ) ) {
+				return hash_equals( $marker['data'], wp_hash( maybe_serialize( $data ) ) );
+			}
+
+			return empty( $data );
+		}
+		if ( 'phone' === $field ) {
+			return '' === (string) get_user_meta( $customer_id, '_phone', true );
+		}
+		$user = get_userdata( $customer_id );
+
+		return 'name' === $field && ! empty( $user ) && in_array( $user->display_name, array( '', $user->user_login, $user->user_email ), true );
+	}
+}
+
+if ( ! function_exists( 'ic_customers_order_from_this_session' ) ) {
+	/**
+	 * Tells whether the visitor's own session submitted the order.
+	 *
+	 * Both values are stored by the server. The reference alone proves nothing: another visitor can use it first.
+	 *
+	 * @param int $order_id Order ID.
+	 *
+	 * @return bool
+	 */
+	function ic_customers_order_from_this_session( $order_id ) {
+		$session   = function_exists( 'get_product_catalog_session' ) ? get_product_catalog_session() : array();
+		$reference = (string) get_post_meta( $order_id, '_order_id', true );
+		if ( '' === $reference || ! isset( $session['trans_id'], $session['latest_order_id'] ) || ! is_scalar( $session['trans_id'] ) || ! is_scalar( $session['latest_order_id'] ) ) {
+			return false;
+		}
+
+		return hash_equals( $reference, (string) $session['trans_id'] ) && absint( $session['latest_order_id'] ) === absint( $order_id );
+	}
+}
+
+if ( ! function_exists( 'ic_customers_is_manual_order_save' ) ) {
+	/**
+	 * Tells whether staff is saving an order that was entered in the admin.
+	 *
+	 * @param int $order_id Order ID.
+	 *
+	 * @return bool
+	 */
+	function ic_customers_is_manual_order_save( $order_id ) {
+		return ! empty( $order_id ) && is_admin()
+			&& (string) get_post_meta( $order_id, '_order_id', true ) === (string) $order_id
+			&& current_user_can( 'edit_digital_order', $order_id ); // phpcs:ignore WordPress.WP.Capabilities.Unknown -- Capability of the orders post type.
+	}
+}
+
+if ( ! function_exists( 'ic_customers_may_update_account' ) ) {
+	/**
+	 * Decides whether checkout data may be written to a customer account.
+	 *
+	 * An account that existed before the checkout changes only when its owner was signed in.
+	 *
+	 * @param int    $customer_id Account ID.
+	 * @param int    $order_id    Order the data comes from, 0 when there is none.
+	 * @param string $field       Field: data, name or phone.
+	 *
+	 * @return bool
+	 */
+	function ic_customers_may_update_account( $customer_id, $order_id = 0, $field = 'data' ) {
+		$customer_id = is_scalar( $customer_id ) ? absint( $customer_id ) : 0;
+		$order_id    = is_scalar( $order_id ) ? absint( $order_id ) : 0;
+		if ( empty( $customer_id ) || ! get_userdata( $customer_id ) ) {
+			return false;
+		}
+		$marker = ic_customers_order_account_source( $order_id );
+		if ( ic_customers_created_in_request( $customer_id ) ) {
+			$allowed = true;
+		} elseif ( empty( $order_id ) ) {
+			$allowed = get_current_user_id() === $customer_id;
+		} elseif ( ! empty( $marker ) && $marker['user'] === $customer_id ) {
+			$allowed = true;
+		} elseif ( ic_customers_account_field_untouched( $customer_id, $field, $marker ) && ic_customers_order_owns_account( $customer_id, $order_id ) ) {
+			$allowed = true;
+		} else {
+			// Never for a marked order: a visitor can choose a reference equal to the order ID.
+			$allowed = empty( $marker ) && ic_customers_is_manual_order_save( $order_id );
+		}
+
+		/**
+		 * Filters whether checkout data may be written to a customer account.
+		 *
+		 * @param bool   $allowed     Whether the write is allowed.
+		 * @param int    $customer_id Account ID.
+		 * @param int    $order_id    Order ID, 0 when there is none.
+		 * @param array  $marker      Marker of the order, empty when it has none.
+		 * @param string $field       Field: data, name or phone.
+		 */
+		return (bool) apply_filters( 'ic_customers_may_update_account', $allowed, $customer_id, $order_id, $marker, $field );
+	}
+}
+
+if ( ! function_exists( 'ic_customers_may_show_account_value' ) ) {
+	/**
+	 * Decides whether a value of the account may be shown for an order that has no typed value.
+	 *
+	 * @param int    $customer_id Account ID.
+	 * @param int    $order_id    Order ID, 0 when there is none.
+	 * @param string $field       Field: name, email or phone.
+	 *
+	 * @return bool
+	 */
+	function ic_customers_may_show_account_value( $customer_id, $order_id, $field ) {
+		$customer_id = absint( $customer_id );
+		$order_id    = absint( $order_id );
+		$marker      = ic_customers_order_account_source( $order_id );
+		$show        = empty( $marker )
+			|| get_current_user_id() === $customer_id
+			|| ( is_admin() && ! wp_doing_ajax() && current_user_can( 'edit_digital_orders' ) ) // phpcs:ignore WordPress.WP.Capabilities.Unknown -- Capability of the orders post type.
+			|| ic_customers_may_update_account( $customer_id, $order_id, $field );
+
+		/**
+		 * Filters whether a value of the account may be shown for an order.
+		 *
+		 * @param bool   $show        Whether the account value is shown.
+		 * @param int    $customer_id Account ID.
+		 * @param int    $order_id    Order ID, 0 when there is none.
+		 * @param string $field       Field: name, email or phone.
+		 * @param array  $marker      Marker of the order, empty when it has none.
+		 */
+		return (bool) apply_filters( 'ic_customers_show_account_value', $show, $customer_id, $order_id, $field, $marker );
+	}
+}
+
+if ( ! function_exists( 'ic_customers_payment_order_id' ) ) {
+	/**
+	 * Remembers the payment being confirmed and returns its order.
+	 *
+	 * @param string|null $trans_id Payment reference to remember, an empty string to forget it.
+	 *
+	 * @return int Order ID, 0 when there is none.
+	 */
+	function ic_customers_payment_order_id( $trans_id = null ) {
+		static $reference = '';
+		if ( null !== $trans_id ) {
+			$reference = is_scalar( $trans_id ) ? (string) $trans_id : '';
+		}
+
+		return '' !== $reference && function_exists( 'ic_order_exists' ) ? absint( ic_order_exists( $reference ) ) : 0;
+	}
+}
+
+if ( ! function_exists( 'ic_customers_order_typed_value' ) ) {
+	/**
+	 * Returns the name, email or phone typed for an order.
+	 *
+	 * @param string $field    Field: name, email or phone.
+	 * @param int    $order_id Order ID.
+	 *
+	 * @return string
+	 */
+	function ic_customers_order_typed_value( $field, $order_id ) {
+		if ( empty( $order_id ) || ! function_exists( 'ic_get_order_payment_details' ) ) {
+			return '';
+		}
+		$details = ic_get_order_payment_details( $order_id );
+		if ( 'email' === $field ) {
+			$keys = array( 'customer_email', 'shipping_email', 'email' );
+		} else {
+			$pre_name = get_post_meta( $order_id, '_pre_name', true );
+			$prefixes = is_string( $pre_name ) && '' !== $pre_name ? array( $pre_name ) : array( 'cart_', 'quote_cart_', 'order_form_' );
+			$keys     = array( 'customer_' . $field );
+			foreach ( $prefixes as $prefix ) {
+				$keys[] = $prefix . $field;
+			}
+			$keys[] = $field;
+			if ( 'name' === $field ) {
+				$keys[] = 'billing_name';
+			}
+		}
+		foreach ( $keys as $key ) {
+			if ( ! empty( $details[ $key ] ) && is_scalar( $details[ $key ] ) ) {
+				$value = 'email' === $field ? sanitize_email( $details[ $key ] ) : sanitize_text_field( $details[ $key ] );
+				if ( '' !== $value ) {
+					return $value;
+				}
+			}
+		}
+
+		return '';
+	}
+}
+
+if ( ! function_exists( 'ic_customers_rendered_account' ) ) {
+	/**
+	 * Resolves the account and the order that a customer value is rendered for.
+	 *
+	 * A signed-out visitor without an order gets the account of the payment being confirmed;
+	 * then the order of that payment decides what may be shown.
+	 *
+	 * @param int|null $customer_id Account ID passed by the caller.
+	 * @param int|null $order_id    Order ID passed by the caller.
+	 *
+	 * @return array Account ID, order ID and whether the account may be shown without an order.
+	 */
+	function ic_customers_rendered_account( $customer_id, $order_id ) {
+		$known       = true;
+		$order_id    = absint( $order_id );
+		$customer_id = empty( $customer_id ) ? ic_get_logged_customer_id() : $customer_id;
+		if ( empty( $customer_id ) ) {
+			$payment_order = empty( $order_id ) ? ic_customers_payment_order_id() : $order_id;
+			$customer_id   = function_exists( 'ic_get_active_order_customer_id' ) ? ic_get_active_order_customer_id() : 0;
+			$payment_email = isset( $GLOBALS['verify_payment']['payment_details']['shipping_email'] ) ? $GLOBALS['verify_payment']['payment_details']['shipping_email'] : '';
+			$from_payment  = is_email( $payment_email ) && (int) ic_get_customer_id_from_email( $payment_email ) === (int) $customer_id;
+			if ( empty( $customer_id ) || $from_payment ) {
+				$order_id = $payment_order;
+				$known    = ! empty( $order_id );
+			}
+		}
+
+		return array( absint( $customer_id ), $order_id, $known );
+	}
+}
+
 function ic_get_customer_data( $labels = false, $order_id = null, $customer_id = '' ) {
 	$fields    = ic_get_customer_fields();
 	$user_data = array();
@@ -161,16 +512,14 @@ function ic_get_digital_customer_email( $customer_id = null, $order_id = null ) 
 		}
 	}
 
-	if ( empty( $customer_id ) ) {
-		$customer_id = ic_get_logged_customer_id();
-	}
-	if ( empty( $customer_id ) && function_exists( 'ic_get_active_order_customer_id' ) ) {
-		$customer_id = ic_get_active_order_customer_id();
-	}
+	list( $customer_id, $shown_order_id, $known ) = ic_customers_rendered_account( $customer_id, $order_id );
 	if ( ! empty( $customer_id ) ) {
 		$customer_data = get_userdata( $customer_id );
+		if ( ! empty( $customer_data ) && $known && ic_customers_may_show_account_value( $customer_id, $shown_order_id, 'email' ) ) {
+			return $customer_data->user_email;
+		}
 
-		return $customer_data->user_email;
+		return ic_customers_order_typed_value( 'email', $shown_order_id );
 	}
 
 	return do_shortcode( '[form_field name="customer_email" order_id="' . $order_id . '"]' );
@@ -185,52 +534,58 @@ function ic_digital_customer_name( $customer_id = null, $order_id = null ) {
 	}
 	$active_name = do_shortcode( '[form_field name="customer_name" order_id="' . $order_id . '"]' );
 
-	if ( empty( $customer_id ) ) {
-		$customer_id = ic_get_logged_customer_id();
-	}
-	if ( empty( $customer_id ) && function_exists( 'ic_get_active_order_customer_id' ) ) {
-		$customer_id = ic_get_active_order_customer_id();
-	}
-	if ( ! empty( $customer_id ) ) {
-		$customer_data = get_userdata( $customer_id );
+	list( $customer_id, $shown_order_id, $known ) = ic_customers_rendered_account( $customer_id, $order_id );
 
-		if ( ! empty( $active_name ) && $customer_data->display_name !== $active_name ) {
-			$updated = wp_update_user(
+	$customer_data = empty( $customer_id ) ? false : get_userdata( $customer_id );
+	if ( ! empty( $active_name ) ) {
+		if ( ! empty( $customer_data ) && $customer_data->display_name !== $active_name && ic_customers_may_update_account( $customer_id, $order_id, 'name' ) ) {
+			wp_update_user(
 				array(
 					'ID'           => $customer_id,
 					'display_name' => $active_name,
 				)
 			);
-			if ( ! is_wp_error( $updated ) ) {
-				return $active_name;
-			}
 		}
 
+		return sanitize_text_field( $active_name );
+	}
+	$typed_name = ic_customers_order_typed_value( 'name', $shown_order_id );
+	if ( '' !== $typed_name ) {
+		return $typed_name;
+	}
+	if ( ! empty( $customer_data ) && $known && ic_customers_may_show_account_value( $customer_id, $shown_order_id, 'name' ) ) {
 		return $customer_data->display_name;
 	}
 
-	return $active_name;
+	return '';
 }
 
 function ic_digital_customer_phone( $customer_id = null, $order_id = null ) {
-	$active_phone = do_shortcode( '[form_field name="customer_phone" order_id="' . $order_id . '"]' );
+	$active_phone   = do_shortcode( '[form_field name="customer_phone" order_id="' . $order_id . '"]' );
+	$shown_order_id = absint( $order_id );
 	if ( is_user_logged_in() || ! empty( $customer_id ) ) {
 		if ( empty( $customer_id ) ) {
 			$customer_id = get_current_user_id();
 		}
-		$phone = get_user_meta( $customer_id, '_phone', true );
-		if ( ! empty( $active_phone ) && $phone !== $active_phone ) {
+		if ( ! empty( $active_phone ) && get_user_meta( $customer_id, '_phone', true ) !== $active_phone && ic_customers_may_update_account( $customer_id, $order_id, 'phone' ) ) {
 			update_user_meta( $customer_id, '_phone', $active_phone );
-			$phone = $active_phone;
 		}
 	} else {
 		$phone = apply_filters( 'ic_not_logged_in_user_phone', false );
+		if ( ! empty( $phone ) ) {
+			return $phone;
+		}
+		$shown_order_id = empty( $shown_order_id ) ? ic_customers_payment_order_id() : $shown_order_id;
 	}
-	if ( ! empty( $phone ) ) {
-		return $phone;
+	if ( ! empty( $active_phone ) ) {
+		return sanitize_text_field( $active_phone );
+	}
+	$typed_phone = ic_customers_order_typed_value( 'phone', $shown_order_id );
+	if ( '' !== $typed_phone || empty( $customer_id ) ) {
+		return $typed_phone;
 	}
 
-	return $active_phone;
+	return ic_customers_may_show_account_value( $customer_id, $shown_order_id, 'phone' ) ? get_user_meta( $customer_id, '_phone', true ) : '';
 }
 
 function ic_get_digital_customer_login( $customer_id = null ) {

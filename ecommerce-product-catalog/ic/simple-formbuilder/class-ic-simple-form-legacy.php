@@ -710,14 +710,22 @@ class IC_Simple_Form_Legacy {
 		if ( ! empty( $field->field_options->include_blank_option ) ) {
 			$this->form_html .= '<option value=""></option>';
 		}
+		$posted = $this->posted_isset( $field->cid );
 		foreach ( $field->field_options->options as $radio_option ) {
-			if ( ! $this->posted_isset( $field->cid ) && $radio_option->checked ) {
-				$checked = 'selected';
+			$checked = '';
+			if ( $posted ) {
+				$option_value = apply_filters( 'ic_formbuilder_dorpdown_option_value', $radio_option->label, $field->cid );
+				// Match the sanitized value submitted by the browser after decoding HTML entities.
+				if ( is_scalar( $field_form_value ) && (string) $field_form_value === sanitize_text_field( html_entity_decode( (string) $option_value, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) ) {
+					$checked = 'selected';
+				}
+				$checked = apply_filters( 'ic_formbuilder_option_attributes', $checked, $radio_option, $field );
 			} else {
-				$checked = '';
+				$checked      = $radio_option->checked ? 'selected' : '';
+				$checked      = apply_filters( 'ic_formbuilder_option_attributes', $checked, $radio_option, $field );
+				$option_value = apply_filters( 'ic_formbuilder_dorpdown_option_value', $radio_option->label, $field->cid );
 			}
-			$checked          = apply_filters( 'ic_formbuilder_option_attributes', $checked, $radio_option, $field );
-			$this->form_html .= '<option value="' . apply_filters( 'ic_formbuilder_dorpdown_option_value', $radio_option->label, $field->cid ) . '" ' . $checked . '>' . apply_filters( 'ic_formbuilder_option_label', $radio_option->label, $radio_option ) . '</option>';
+			$this->form_html .= '<option value="' . $option_value . '" ' . $checked . '>' . apply_filters( 'ic_formbuilder_option_label', $radio_option->label, $radio_option ) . '</option>';
 		}
 		$this->form_html .= '</select>';
 		$this->form_html .= '</div>';

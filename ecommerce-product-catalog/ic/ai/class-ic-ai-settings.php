@@ -66,6 +66,13 @@ class IC_AI_Settings {
 	private $rendered_notices = array();
 
 	/**
+	 * Site address action result consumed during this request, or null before reading it.
+	 *
+	 * @var array|null
+	 */
+	private $site_address_result = null;
+
+	/**
 	 * Constructor.
 	 *
 	 * @param IC_AI_Manager $manager Manager.
@@ -77,6 +84,8 @@ class IC_AI_Settings {
 		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_assets' ) );
 		add_action( 'admin_post_ic_ai_save_settings', array( $this, 'handle_save' ) );
 		add_action( 'admin_post_ic_ai_remove_key', array( $this, 'handle_remove_key' ) );
+		add_action( 'admin_post_ic_ai_move_connection', array( $this, 'handle_move_connection' ) );
+		add_action( 'admin_post_ic_ai_disconnect_copy', array( $this, 'handle_disconnect_copy' ) );
 		add_action( 'wp_ajax_ic_ai_fetch_billing_fragment', array( $this, 'ajax_fetch_billing_fragment' ) );
 		add_action( 'wp_ajax_ic_ai_start_billing_session', array( $this, 'ajax_start_billing_session' ) );
 		add_action( 'wp_ajax_ic_ai_pending_status', array( $this, 'ajax_pending_status' ) );
@@ -86,6 +95,7 @@ class IC_AI_Settings {
 		add_action( 'rest_api_init', array( $this, 'register_rest_routes' ) );
 		add_filter( 'rest_pre_serve_request', array( $this, 'serve_raw_checkout_ajax_response' ), 10, 4 );
 		add_action( 'ic_settings_page_after_form', array( $this, 'render_page_after_form' ), 10, 3 );
+		add_action( 'ic_settings_page_before_form', array( $this, 'render_page_before_form' ), 10, 3 );
 	}
 
 	/**
@@ -97,7 +107,10 @@ class IC_AI_Settings {
 		if ( ! class_exists( 'IC_Settings_Screen' ) || ! class_exists( 'IC_Settings_Page' ) ) {
 			return;
 		}
-		$redirect_url = $this->checkout_failure_request_redirect_url();
+		$redirect_url = $this->stale_pending_activation_request_redirect_url();
+		if ( empty( $redirect_url ) ) {
+			$redirect_url = $this->checkout_failure_request_redirect_url();
+		}
 		if ( empty( $redirect_url ) ) {
 			$redirect_url = $this->waiting_ready_request_redirect_url();
 		}
@@ -268,6 +281,107 @@ class IC_AI_Settings {
 		$this->reset_post_type_unregister_state( $post_type, $integration );
 
 		$this->redirect_with_notice( $post_type, 'success', __( 'The site AI key was removed and revoked remotely.', 'ecommerce-product-catalog' ) );
+	}
+
+	/**
+	 * Handles "Move the connection here" on a site whose address changed.
+	 *
+	 * @return void
+	 */
+	public function handle_move_connection() {
+		$target      = $this->site_address_request_target();
+		$integration = $target->integration();
+		$post_type   = $integration->post_type();
+		$moved       = $this->manager->client()->move_connection( $integration );
+		if ( is_wp_error( $moved ) ) {
+			$message = $moved->get_error_message();
+			if ( '' === $message ) {
+				$message = __( 'The connection could not be moved. Reload the AI settings and try again.', 'ecommerce-product-catalog' );
+			}
+			if ( $this->manager->client()->site_address_paused() ) {
+				$this->site_address_result_redirect(
+					$target,
+					array(
+						'kind'    => 'error',
+						'message' => $message,
+					)
+				);
+			}
+			$this->redirect_with_notice( $post_type, 'error', $message );
+		}
+		$this->site_address_result_redirect(
+			$target,
+			array(
+				'kind' => 'moved',
+				'old'  => $moved['old'],
+				'new'  => $moved['new'],
+			)
+		);
+	}
+
+	/**
+	 * Handles "Disconnect AI on this copy". Local only: no request is sent.
+	 *
+	 * @return void
+	 */
+	public function handle_disconnect_copy() {
+		$target      = $this->site_address_request_target();
+		$integration = $target->integration();
+		$post_type   = $integration->post_type();
+		$old         = $this->manager->client()->disconnect_copy();
+		if ( is_wp_error( $old ) ) {
+			$this->redirect_with_notice( $post_type, 'error', __( 'AI is not paused on this site, so nothing was disconnected.', 'ecommerce-product-catalog' ) );
+		}
+		$this->reset_post_type_unregister_state( $post_type, $integration );
+		$this->site_address_result_redirect(
+			$target,
+			array(
+				'kind' => 'copy',
+				'old'  => $old,
+			)
+		);
+	}
+
+	/**
+	 * Verifies a site address action request and returns its target.
+	 *
+	 * Dies without the integration's settings capability or a valid nonce.
+	 *
+	 * @return IC_AI_Target
+	 */
+	private function site_address_request_target() {
+		$target_key  = isset( $_POST['target_key'] ) ? sanitize_text_field( wp_unslash( $_POST['target_key'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- The nonce is verified below, once the target is known.
+		$target      = $target_key ? $this->manager->target( $target_key ) : false;
+		$integration = $target instanceof IC_AI_Target ? $target->integration() : false;
+		if ( ! $integration || ! current_user_can( $integration->settings_capability() ) ) {
+			wp_die( esc_html__( 'You are not allowed to change the AI connection for this post type.', 'ecommerce-product-catalog' ) );
+		}
+		check_admin_referer( 'ic_ai_site_address_' . $target->key() );
+
+		return $target;
+	}
+
+	/**
+	 * Stores the site address action result for the current user and redirects to the AI settings.
+	 *
+	 * @param IC_AI_Target $target AI target the action was posted for.
+	 * @param array        $result Result {kind: moved|copy|error, old, new, message}.
+	 *
+	 * @return void
+	 */
+	private function site_address_result_redirect( $target, $result ) {
+		set_transient( $this->site_address_result_key(), $result, 5 * MINUTE_IN_SECONDS );
+		wp_safe_redirect( $this->settings_url( $target->integration(), $target ) );
+		exit;
+	}
+
+	/**
+	 * Returns the per-user site address result transient name.
+	 *
+	 * @return string
+	 */
+	private function site_address_result_key() {
+		return 'ic_ai_site_address_result_' . get_current_user_id();
 	}
 
 	/**
@@ -838,7 +952,13 @@ class IC_AI_Settings {
 
 		$result = $this->manager->client()->cancel_subscription();
 		if ( is_wp_error( $result ) ) {
-			wp_send_json_error( array( 'message' => $result->get_error_message() ), 400 );
+			wp_send_json_error(
+				array(
+					'message' => $result->get_error_message(),
+					'code'    => $result->get_error_code(),
+				),
+				400
+			);
 		}
 
 		$site_settings = $this->manager->client()->site_settings();
@@ -874,7 +994,13 @@ class IC_AI_Settings {
 		}
 
 		if ( is_wp_error( $result ) ) {
-			wp_send_json_error( array( 'message' => $result->get_error_message() ), 400 );
+			wp_send_json_error(
+				array(
+					'message' => $result->get_error_message(),
+					'code'    => $result->get_error_code(),
+				),
+				400
+			);
 		}
 
 		$client->site_settings();
@@ -1061,6 +1187,29 @@ class IC_AI_Settings {
 	}
 
 	/**
+	 * Clears a stale confirmed-pending activation on an authorized settings page load.
+	 *
+	 * Runs before any page object, remote refresh or billing restore, so the tab renders
+	 * the fresh-site state. Only a waiting URL needs a redirect to the clean settings URL.
+	 *
+	 * @return string
+	 */
+	private function stale_pending_activation_request_redirect_url() {
+		if ( ! is_admin() || wp_doing_ajax() || wp_doing_cron() ) {
+			return '';
+		}
+		$integration = $this->current_integration();
+		if ( ! $integration || ! current_user_can( $integration->settings_capability() ) ) {
+			return '';
+		}
+		if ( ! $this->manager->client()->expire_stale_pending_activation() ) {
+			return '';
+		}
+
+		return $this->is_waiting_request() ? $this->settings_url( $integration ) : '';
+	}
+
+	/**
 	 * Consume an allowlisted checkout failure on the authorized settings target.
 	 *
 	 * @return string
@@ -1103,12 +1252,154 @@ class IC_AI_Settings {
 	 * @return string
 	 */
 	private function waiting_ready_request_redirect_url() {
+		if ( ! is_admin() || wp_doing_ajax() || wp_doing_cron() ) {
+			return '';
+		}
 		$integration = $this->current_integration();
-		if ( ! $integration ) {
+		if ( ! $integration || ! current_user_can( $integration->settings_capability() ) ) {
 			return '';
 		}
 
 		return $this->waiting_ready_redirect_url( $integration );
+	}
+
+	/**
+	 * Renders the site address notice (B) before the AI settings form while AI is paused.
+	 *
+	 * @param string           $option_group Option group.
+	 * @param array            $settings     Page settings.
+	 * @param IC_Settings_Page $page         Settings page.
+	 *
+	 * @return void
+	 */
+	public function render_page_before_form( $option_group, $settings, $page ) {
+		if ( ! is_object( $page ) ) {
+			return;
+		}
+		$integration = $this->integration_from_page( $page );
+		if ( ! $integration || ! current_user_can( $integration->settings_capability() ) ) {
+			return;
+		}
+		$result = $this->consume_site_address_result();
+		if ( in_array( $result['kind'], array( 'moved', 'copy' ), true ) ) {
+			$this->render_site_address_result( $result );
+			return;
+		}
+		$client        = $this->manager->client();
+		$site_settings = $this->refresh_remote_state_for_display();
+		if ( ! $client->site_address_paused( $site_settings ) ) {
+			return;
+		}
+		$target = $this->current_target_for_integration( $integration );
+		$target = $target instanceof IC_AI_Target ? $target : $integration->target( 'post' );
+		if ( ! $target instanceof IC_AI_Target ) {
+			return;
+		}
+		$refusal    = $client->site_address_refusal( $site_settings );
+		$registered = '<code class="ic-ai-site-address-url">' . esc_html( $refusal['registered_url'] ) . '</code>';
+		$current    = '<code class="ic-ai-site-address-url">' . esc_html( home_url() ) . '</code>';
+		$choices    = array(
+			array(
+				'action' => 'ic_ai_move_connection',
+				'title'  => __( 'The site moved to this address', 'ecommerce-product-catalog' ),
+				'button' => __( 'Move the connection here', 'ecommerce-product-catalog' ),
+				/* translators: %s: previous site address. */
+				'note'   => sprintf( esc_html__( 'AI stops working at %s. Your plan and AI Credits move with it.', 'ecommerce-product-catalog' ), $registered ),
+			),
+			array(
+				'action' => 'ic_ai_disconnect_copy',
+				'title'  => __( 'This is a copy (staging or test)', 'ecommerce-product-catalog' ),
+				'button' => __( 'Disconnect AI on this copy', 'ecommerce-product-catalog' ),
+				/* translators: %s: previous site address. */
+				'note'   => sprintf( esc_html__( '%s keeps working. You can connect this copy as a separate site afterwards.', 'ecommerce-product-catalog' ), $registered ),
+			),
+		);
+		?>
+		<div class="notice notice-error inline ic-ai-site-address-notice">
+			<h4><?php esc_html_e( "impleCode AI is paused: this site's address changed", 'ecommerce-product-catalog' ); ?></h4>
+			<?php if ( 'error' === $result['kind'] && '' !== $result['message'] ) : ?>
+				<p class="ic-ai-site-address-error"><strong><?php echo esc_html( $result['message'] ); ?></strong></p>
+			<?php endif; ?>
+			<p>
+			<?php
+			/* translators: 1: address impleCode AI is connected to, 2: this site's address. */
+			printf( esc_html__( 'impleCode AI is connected to %1$s, but this site is %2$s. To protect your AI Credits, AI requests from this address are refused.', 'ecommerce-product-catalog' ), $registered, $current ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Translation escaped; addresses escaped above.
+			?>
+			</p>
+			<p><?php esc_html_e( 'Which describes this site?', 'ecommerce-product-catalog' ); ?></p>
+			<div class="ic-ai-site-address-choices">
+				<?php foreach ( $choices as $choice ) : ?>
+					<div class="ic-ai-site-address-choice">
+						<b class="ic-ai-site-address-choice-title"><?php echo esc_html( $choice['title'] ); ?></b>
+						<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+							<input type="hidden" name="action" value="<?php echo esc_attr( $choice['action'] ); ?>" />
+							<input type="hidden" name="target_key" value="<?php echo esc_attr( $target->key() ); ?>" />
+							<?php wp_nonce_field( 'ic_ai_site_address_' . $target->key() ); ?>
+							<button type="submit" class="button"><?php echo esc_html( $choice['button'] ); ?></button>
+						</form>
+						<p class="ic-ai-site-address-choice-note"><?php echo $choice['note']; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Translation escaped; address escaped above. ?></p>
+					</div>
+				<?php endforeach; ?>
+			</div>
+		</div>
+		<?php
+	}
+
+	/**
+	 * Reads and deletes the current user's site address action result once per request.
+	 *
+	 * @return array {kind: moved|copy|error|'', old, new, message}
+	 */
+	private function consume_site_address_result() {
+		if ( null === $this->site_address_result ) {
+			$stored = get_transient( $this->site_address_result_key() );
+			if ( false !== $stored ) {
+				delete_transient( $this->site_address_result_key() );
+			}
+			$stored                    = is_array( $stored ) ? $stored : array();
+			$kind                      = isset( $stored['kind'] ) && in_array( $stored['kind'], array( 'moved', 'copy', 'error' ), true ) ? $stored['kind'] : '';
+			$this->site_address_result = array(
+				'kind'    => $kind,
+				'old'     => isset( $stored['old'] ) && is_string( $stored['old'] ) ? esc_url_raw( $stored['old'] ) : '',
+				'new'     => isset( $stored['new'] ) && is_string( $stored['new'] ) ? esc_url_raw( $stored['new'] ) : '',
+				'message' => isset( $stored['message'] ) && is_string( $stored['message'] ) ? sanitize_text_field( $stored['message'] ) : '',
+			);
+		}
+
+		return $this->site_address_result;
+	}
+
+	/**
+	 * Renders the result of "Move the connection here" (C) or "Disconnect AI on this copy" (D).
+	 *
+	 * @param array $result Consumed result.
+	 *
+	 * @return void
+	 */
+	private function render_site_address_result( $result ) {
+		$old = '<code class="ic-ai-site-address-url">' . esc_html( $result['old'] ) . '</code>';
+		$new = '<code class="ic-ai-site-address-url">' . esc_html( $result['new'] ) . '</code>';
+		?>
+		<div class="notice notice-success inline ic-ai-site-address-notice">
+			<?php if ( 'moved' === $result['kind'] ) : ?>
+				<h4><?php esc_html_e( 'Connection moved', 'ecommerce-product-catalog' ); ?></h4>
+				<p>
+				<?php
+				/* translators: 1: this site's address, now connected, 2: previous address. */
+				printf( esc_html__( 'impleCode AI is now connected to %1$s. AI no longer works at %2$s.', 'ecommerce-product-catalog' ), $new, $old ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Translation escaped; addresses escaped above.
+				?>
+				</p>
+			<?php else : ?>
+				<h4><?php esc_html_e( 'AI disconnected on this copy', 'ecommerce-product-catalog' ); ?></h4>
+				<p>
+				<?php
+				/* translators: %s: address of the site that keeps the connection. */
+				printf( esc_html__( '%s keeps its connection, plan and AI Credits. To use AI on this copy, connect it as a separate site below.', 'ecommerce-product-catalog' ), $old ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Translation escaped; address escaped above.
+				?>
+				</p>
+			<?php endif; ?>
+		</div>
+		<?php
 	}
 
 	/**
@@ -2224,7 +2515,11 @@ class IC_AI_Settings {
 		$this->remote_refresh_attempted = true;
 
 		$site_settings = $client->site_settings();
-		if ( ! $client->has_registered_client( $site_settings ) && $client->public_catalog_is_stale( $site_settings ) ) {
+		if ( $client->has_registered_client( $site_settings ) && $client->site_address_paused( $site_settings ) ) {
+			// Paused for a changed address: re-check once, so a service that no longer refuses un-pauses it.
+			$client->refresh_plan_state();
+			$site_settings = $client->site_settings();
+		} elseif ( ! $client->has_registered_client( $site_settings ) && $client->public_catalog_is_stale( $site_settings ) ) {
 			// Unregistered sites contact impleCode only after the admin clicks "Show AI plans".
 			if ( ! $this->show_plans_requested() ) {
 				return $site_settings;
@@ -2455,7 +2750,7 @@ class IC_AI_Settings {
 	 */
 	private function settings_form_class( $site_settings, $target_settings ) {
 		$classes = array( 'ic-ai-settings-form' );
-		if ( ! $this->manual_settings_visible( $site_settings ) ) {
+		if ( ! $this->manual_settings_visible( $site_settings ) && ! $this->manual_key_reveal_requested() ) {
 			$classes[] = 'ic-ai-manual-settings-hidden';
 		}
 		if ( $this->activation_required( $site_settings, $target_settings ) ) {
@@ -2555,7 +2850,7 @@ class IC_AI_Settings {
 	 * @return void
 	 */
 	private function render_unregistered_panel( $integration, $site_settings ) {
-		$manual_recovery_visible = $this->manual_settings_visible( $site_settings ) || ( $this->show_plans_requested() && $this->manual_key_requested() );
+		$manual_recovery_visible = $this->manual_settings_visible( $site_settings ) || $this->manual_key_reveal_requested();
 		$manual_recovery_pending = $this->is_pending_manual_license_recovery( $site_settings );
 		$plans_requested         = $this->show_plans_requested() && ! $this->manual_key_requested();
 		$has_billing_key         = $this->manager->client()->has_billing_license_key();
@@ -2653,6 +2948,16 @@ class IC_AI_Settings {
 	 * @return array
 	 */
 	private function pending_status_payload() {
+		if ( $this->manager->client()->expire_stale_pending_activation() ) {
+			$integration = $this->current_integration();
+
+			return array(
+				'status'        => 'expired',
+				'message'       => '',
+				'recovery_type' => '',
+				'settings_url'  => $integration ? $this->settings_url( $integration ) : '',
+			);
+		}
 		$pending       = $this->manager->client()->pending_purchase();
 		$integration   = $this->current_integration();
 		$target        = ! empty( $pending['pending_target_key'] ) ? $this->manager->target( $pending['pending_target_key'] ) : ( $integration ? $integration->target( 'post' ) : false );
@@ -3811,6 +4116,17 @@ class IC_AI_Settings {
 	private function manual_key_requested() {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only used together with show_plans_requested(), which verifies the nonce.
 		return ! empty( $_GET['ic_ai_manual_key'] );
+	}
+
+	/**
+	 * Returns whether a nonce-verified "I already have AI License Key" link asked to reveal the settings.
+	 *
+	 * The nonce is verified through {@see show_plans_requested()}; the caller checks the settings capability.
+	 *
+	 * @return bool
+	 */
+	private function manual_key_reveal_requested() {
+		return $this->show_plans_requested() && $this->manual_key_requested();
 	}
 
 	/**

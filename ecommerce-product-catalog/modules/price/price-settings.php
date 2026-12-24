@@ -52,7 +52,7 @@ function ic_price_design_schemes( $rows, $design_schemes ) {
 				'content' => ic_price_design_schemes_color_select_html( $design_schemes ),
 			),
 			array(
-				'content' => esc_html__( 'single product', 'ecommerce-product-catalog' ) . ', ' . esc_html__( 'product archive', 'ecommerce-product-catalog' ),
+				'content' => esc_html__( 'product price on listings and the product page', 'ecommerce-product-catalog' ),
 			),
 		),
 	);
@@ -103,6 +103,7 @@ function ic_price_design_schemes_color_select_html( $design_schemes ) {
 			'green-price'  => __( 'Green', 'ecommerce-product-catalog' ),
 			'blue-price'   => __( 'Blue', 'ecommerce-product-catalog' ),
 			'grey-price'   => __( 'Grey', 'ecommerce-product-catalog' ),
+			'black-price'  => __( 'Black', 'ecommerce-product-catalog' ),
 		),
 		0,
 		'id="single_price_color"'
@@ -375,7 +376,7 @@ function ic_cat_get_currency_switcher( $name = 'product_currency', $product_curr
 	$currency_names = ic_cat_get_currencies();
 	ob_start();
 	?>
-	<select class="ic_chosen" id="product_currency" name="<?php echo esc_attr( $name ); ?>" style="width:200px">
+	<select class="ic_chosen" id="product_currency" name="<?php echo esc_attr( $name ); ?>" style="width:200px" aria-label="<?php echo esc_attr__( 'Your currency', 'ecommerce-product-catalog' ); ?>">
 		<?php
 		$currencies = available_currencies();
 		asort( $currencies );

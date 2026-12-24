@@ -28,6 +28,10 @@ if ( empty( $product ) ) {
 $current_taxonomy = get_current_screen_tax();
 $single_names     = get_single_names();
 $single_options   = get_product_page_settings();
+if ( 'clean-formatted' === $single_options['template'] ) {
+	require __DIR__ . '/clean-formatted.php';
+	return;
+}
 ?>
 
 	<div id="product_details_container">

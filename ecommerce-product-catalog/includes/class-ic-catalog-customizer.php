@@ -55,6 +55,10 @@ class IC_Catalog_Customizer {
 				),
 			),
 		);
+		if ( function_exists( 'ic_epc_clean_design_available' ) && ic_epc_clean_design_available() ) {
+			$settings[0]['control']['args']['choices'] = ic_epc_clean_single_template_choices();
+		}
+
 		if ( ! is_ic_shortcode_integration() ) {
 			$settings[] = array(
 				'name'    => 'archive_multiple_settings[disable_name]',
@@ -144,6 +148,23 @@ class IC_Catalog_Customizer {
 			),
 		);
 		$settings[] = array(
+			'name'    => 'design_schemes[box-color]',
+			'args'    => array(
+				'type'    => 'option',
+				'default' => 'green-box',
+			),
+			'control' => array(
+				'name' => 'ic_pc_integration_box_color',
+				'args' => array(
+					'label'    => __( 'Boxes Color', 'ecommerce-product-catalog' ),
+					'section'  => 'ic_product_catalog_integration',
+					'settings' => 'design_schemes[box-color]',
+					'type'     => 'select',
+					'choices'  => ic_epc_design_schemes_box_color_choices(),
+				),
+			),
+		);
+		$settings[] = array(
 			'name'    => 'design_schemes[price-color]',
 			'args'    => array(
 				'type'    => 'option',
@@ -162,6 +183,7 @@ class IC_Catalog_Customizer {
 						'green-price'  => __( 'Green', 'ecommerce-product-catalog' ),
 						'blue-price'   => __( 'Blue', 'ecommerce-product-catalog' ),
 						'grey-price'   => __( 'Grey', 'ecommerce-product-catalog' ),
+						'black-price'  => __( 'Black', 'ecommerce-product-catalog' ),
 					),
 				),
 			),

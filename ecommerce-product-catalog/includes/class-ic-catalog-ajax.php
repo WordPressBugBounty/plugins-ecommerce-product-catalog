@@ -210,7 +210,7 @@ class IC_Catalog_Ajax {
 			global $paged;
 			$previous_paged = $paged;
 			$paged          = max( 1, absint( $GLOBALS['wp_query']->get( 'paged' ) ) ); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restored right after the pagination render.
-			add_filter( 'get_pagenum_link', array( $this, 'pagenum_link' ) );
+			add_filter( 'get_pagenum_link', array( $this, 'pagenum_link' ), 10, 2 );
 			product_archive_pagination();
 			remove_filter( 'get_pagenum_link', array( $this, 'pagenum_link' ) );
 			$paged = $previous_paged; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restores the original value.
@@ -484,10 +484,11 @@ class IC_Catalog_Ajax {
 	/**
 	 * Rebuilds pagination links for Ajax responses.
 	 *
-	 * @param string $link Original pagination link.
+	 * @param string   $link Original pagination link.
+	 * @param int|null $page_number Requested page number when called by WordPress.
 	 * @return string
 	 */
-	public function pagenum_link( $link ) {
+	public function pagenum_link( $link, $page_number = null ) {
 		if ( is_ic_ajax() ) {
 			global $wp_rewrite;
 			$query_string = str_replace( '?', '', strstr( $link, '?' ) );
@@ -498,6 +499,7 @@ class IC_Catalog_Ajax {
 			$request        = add_query_arg( $active_filters, $request );
 			// Carry every submitted key a direct page load would keep, except paging and keys already added as active filters.
 			// This applies to every refresh, including sort-only refreshes that send no Ajax elements.
+			$submit_params = array();
 			if ( is_string( $this->self_submit_data ) && '' !== $this->self_submit_data ) {
 				parse_str( $this->self_submit_data, $submit_params );
 				$submit_params = self::allowed_self_submit_params( $submit_params );
@@ -507,6 +509,38 @@ class IC_Catalog_Ajax {
 					$request = add_query_arg( ic_urlencode( array_map( 'ic_sanitize', $submit_params ) ), $request );
 				}
 			}
+			$search_query = (string) wp_parse_url( $request, PHP_URL_QUERY );
+			parse_str( $search_query, $search_params );
+			if ( isset( $search_params['s'] ) && is_scalar( $search_params['s'] ) ) {
+				global $ic_ajax_query_vars;
+				$post_type = $search_params['post_type'] ?? '';
+				if ( ! is_ic_valid_post_type( $post_type ) ) {
+					$post_type = $ic_ajax_query_vars['post_type'] ?? '';
+				}
+				if ( ! is_ic_valid_post_type( $post_type ) ) {
+					$post_type = self::default_query_vars()['post_type'];
+				}
+				$search_page              = $page_number ?? $pagenum;
+				$search_args              = array_fill_keys( self::merged_query_drop_keys(), false );
+				$search_args['post_type'] = $post_type;
+				$search_args['page']      = false;
+				$search_args['paged']     = $search_page > 1 ? $search_page : false;
+
+				// An archive origin can carry a category in its query string instead of its path.
+				// Carry categories selected through the search form or active filters only.
+				$explicit_params = $submit_params + $active_filters;
+				foreach ( array_diff_key( $search_params, $explicit_params ) as $key => $value ) {
+					if ( ic_string_contains( $key, 'al_product-cat' ) ) {
+						$search_args[ $key ] = false;
+					} elseif ( 'taxonomy' === $key && is_string( $value ) && ic_string_contains( $value, 'al_product-cat' ) ) {
+						$search_args['taxonomy'] = false;
+						$search_args['term']     = false;
+					}
+				}
+
+				return add_query_arg( $search_args, home_url( '/' ) . '?' . $search_query );
+			}
+
 			$home_root = wp_parse_url( home_url() );
 			$home_root = isset( $home_root['path'] ) ? $home_root['path'] : '';
 			$home_root = preg_quote( $home_root, '|' );

@@ -60,11 +60,7 @@ class ic_cart_shipping {
 							'label'   => __( 'Shipping Cost Mode', 'ecommerce-product-catalog' ),
 							'name'    => 'general_shipping_settings[cart_shipping][mode]',
 							'value'   => $this->settings()['mode'],
-							'options' => array(
-								'highest'    => __( 'Highest cost of all products in cart', 'ecommerce-product-catalog' ),
-								'individual' => __( 'Sum of each product shipping cost', 'ecommerce-product-catalog' ),
-								'none'       => __( 'Shipping cost calculation disabled', 'ecommerce-product-catalog' ),
-							),
+							'options' => $this->options(),
 						),
 					),
 				),

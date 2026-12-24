@@ -67,6 +67,13 @@ class IC_Shortcode_Catalog {
 	private $the_content_filters = array();
 
 	/**
+	 * Whether the shortcode scope detached the listing metadata filter.
+	 *
+	 * @var bool
+	 */
+	private $listing_metadata_removed = false;
+
+	/**
 	 * Tracks whether the shortcode listing was generated.
 	 *
 	 * @var int
@@ -713,7 +720,9 @@ class IC_Shortcode_Catalog {
 		remove_filter( 'post_class', array( $this, 'overwrite_query' ), 999 );
 		remove_filter( 'post_class', array( $this, 'catalog_query' ), 999 );
 
-		remove_filter( 'get_post_metadata', array( $this, 'listing_metadata' ), 10, 4 );
+		if ( remove_filter( 'get_post_metadata', array( $this, 'listing_metadata' ), 10 ) ) {
+			$this->listing_metadata_removed = true;
+		}
 
 		$this->catalog_query( '', true );
 
@@ -927,9 +936,9 @@ class IC_Shortcode_Catalog {
 			}
 			$full_layout = 'product_page' === $id && $renderer->uses_blocks();
 			if ( false === $class_exists ) {
-			?>
-			<div id="<?php echo esc_attr( $id ); ?>" <?php post_class(); ?>>
-			<?php
+				?>
+				<div id="<?php echo esc_attr( $id ); ?>" <?php post_class(); ?>>
+				<?php
 			}
 			echo $full_layout ? '<div class="ic-catalog-container ic-epc-full-layout">' : '<div class="ic-catalog-container">';
 			if ( 'product_listing' === $id ) {
@@ -941,8 +950,8 @@ class IC_Shortcode_Catalog {
 
 			if ( false === $class_exists ) {
 				?>
-			</div>
-			<?php
+				</div>
+				<?php
 			}
 		} finally {
 			if ( $page_path ) {
@@ -1208,7 +1217,10 @@ class IC_Shortcode_Catalog {
 		remove_filter( 'the_content', array( $this, 'catalog_query' ), - 999 );
 		remove_filter( 'the_content', array( $this, 'overwrite_query' ), 999 );
 		remove_filter( 'the_content', array( $this, 'the_content_filter' ), - 999 );
-		add_filter( 'get_post_metadata', array( $this, 'listing_metadata' ), 10, 4 );
+		if ( $this->listing_metadata_removed ) {
+			add_filter( 'get_post_metadata', array( $this, 'listing_metadata' ), 10, 4 );
+			$this->listing_metadata_removed = false;
+		}
 		$ic_catalog_shortcode_query_ended = 1;
 	}
 
@@ -1625,9 +1637,14 @@ class IC_Shortcode_Catalog {
 	// phpcs:ignore Squiz.Commenting.FunctionComment.Missing -- Legacy template method.
 	public function body_class( $classes, $css_class = '' ) {
 		$this->catalog_query();
-		remove_filter( 'body_class', array( $this, 'body_class' ), 1, 2 );
-		$classes = get_body_class( $css_class );
-		add_filter( 'body_class', array( $this, 'body_class' ), 1, 2 );
+		$removed = remove_filter( 'body_class', array( $this, 'body_class' ), 1 );
+		try {
+			$classes = get_body_class( $css_class );
+		} finally {
+			if ( $removed ) {
+				add_filter( 'body_class', array( $this, 'body_class' ), 1, 2 );
+			}
+		}
 		$this->overwrite_query();
 
 		return $classes;

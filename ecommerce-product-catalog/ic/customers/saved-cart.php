@@ -25,6 +25,9 @@ if ( ! function_exists( 'ic_customers_save_cart_products' ) ) {
 
 		if ( ! is_int( $customer_id ) || ! get_userdata( $customer_id ) ) {
 			$customer_id = get_current_user_id();
+		} elseif ( get_current_user_id() !== $customer_id && ( ! function_exists( 'ic_customers_may_update_account' ) || ! ic_customers_may_update_account( $customer_id ) ) ) {
+			// A visitor who only typed the email of an account must not replace its cart.
+			return 0;
 		}
 		if ( empty( $customer_id ) ) {
 			return 0;

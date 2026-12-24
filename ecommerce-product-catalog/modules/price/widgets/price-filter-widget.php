@@ -53,6 +53,16 @@ class product_price_filter extends WP_Widget {
 				$currency  = product_currency();
 				$action    = get_filter_widget_action( $instance );
 				$class     = '';
+
+				$clean_filter_bar = is_filter_bar() && function_exists( 'ic_epc_clean_filter_context' ) && ic_epc_clean_filter_context();
+				$min_placeholder  = $currency;
+				$max_placeholder  = $currency;
+				if ( $clean_filter_bar ) {
+					/* translators: %s: Product currency. */
+					$min_placeholder = sprintf( __( '%s min', 'ecommerce-product-catalog' ), $currency );
+					/* translators: %s: Product currency. */
+					$max_placeholder = sprintf( __( '%s max', 'ecommerce-product-catalog' ), $currency );
+				}
 				if ( is_product_filter_active( 'min-price' ) || is_product_filter_active( 'max-price' ) ) {
 					$class .= 'filter-active';
 				}
@@ -77,11 +87,31 @@ class product_price_filter extends WP_Widget {
 						<?php
 						// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped,WordPress.Security.NonceVerification.Recommended -- ic_get_to_hidden_field() escapes every key and value with esc_attr( ic_sanitize() ); the $_GET read only preserves the current public catalog filter.
 						echo ic_get_to_hidden_field( $_GET, array( 'min-price', 'max-price', 'price-range' ) );
+
+						// Keep the original markup whitespace for sidebar and non-Clean output.
+						printf(
+							"\t\t\t\t\t\t<input class=\"number-box\" placeholder=\"%s\" type=\"number\" min=\"0\"\n" .
+							"\t\t\t\t\t\t\t\tstep=\"0.01\" name=\"min-price\" value=\"%s\"",
+							esc_attr( $min_placeholder ),
+							esc_attr( $min_price )
+						);
+						if ( $clean_filter_bar ) {
+							printf( ' aria-label="%s"><span class="price-filter-separator" aria-hidden="true">-</span>', esc_attr__( 'Minimum price', 'ecommerce-product-catalog' ) );
+						} else {
+							echo '> - ';
+						}
+						printf(
+							"<input\n" .
+							"\t\t\t\t\t\t\t\tplaceholder=\"%s\" min=\"0\" step=\"0.01\" type=\"number\"\n" .
+							"\t\t\t\t\t\t\t\tclass=\"number-box\" name=\"max-price\" value=\"%s\"",
+							esc_attr( $max_placeholder ),
+							esc_attr( $max_price )
+						);
+						if ( $clean_filter_bar ) {
+							printf( ' aria-label="%s"', esc_attr__( 'Maximum price', 'ecommerce-product-catalog' ) );
+						}
+						echo ">\n";
 						?>
-						<input class="number-box" placeholder="<?php echo esc_attr( $currency ); ?>" type="number" min="0"
-								step="0.01" name="min-price" value="<?php echo esc_attr( $min_price ); ?>"> - <input
-								placeholder="<?php echo esc_attr( $currency ); ?>" min="0" step="0.01" type="number"
-								class="number-box" name="max-price" value="<?php echo esc_attr( $max_price ); ?>">
 						<input class="price-filter-submit" type="submit" value="OK">
 						<?php
 						ic_catalog_price_filter_reset();

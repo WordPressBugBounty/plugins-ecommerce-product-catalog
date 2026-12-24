@@ -34,14 +34,18 @@ function ic_mpn_ai_product_field( $fields, $post_type, $taxonomy ) {
 	}
 
 	$fields['mpn'] = array(
-		'type'             => 'meta',
-		'label'            => __( 'MPN', 'ecommerce-product-catalog' ),
+		'type'              => 'meta',
+		'label'             => __( 'MPN', 'ecommerce-product-catalog' ),
 		// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- This declaration binds MPN to its established product meta key.
-		'meta_key'         => '_mpn',
-		'form_field'       => '_mpn',
-		'input_selector'   => '[name="_mpn"]',
-		'enhancement_mode' => 'preserve',
-		'default_enabled'  => true,
+		'meta_key'          => '_mpn',
+		'form_field'        => '_mpn',
+		'input_selector'    => '[name="_mpn"]',
+		'enhancement_mode'  => 'preserve',
+		'default_enabled'   => true,
+		'source_fillable'   => true,
+		'source_value_kind' => 'text',
+		'source_identifier' => 'mpn',
+		'source_label'      => 'MPN',
 	);
 
 	return $fields;

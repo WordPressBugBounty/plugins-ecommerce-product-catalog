@@ -277,7 +277,7 @@ if ( ! function_exists( 'formbuilder_raw_fields' ) ) {
 			$field_value = apply_filters( 'ic_formbuilder_raw_field_value', $field_value, $field, $pre_name, $field_values );
 
 			$required         = $set_required && ! empty( $field->required ) ? 'required' : '';
-			$field_attributes = apply_filters( 'ic_forumbuilder_raw_field_attributes', '', $field, $pre_name, $field_value );
+			$field_attributes = apply_filters( 'ic_forumbuilder_raw_field_attributes', '', $field, $pre_name, $field_value, $fields->fields );
 			$added            = false;
 			$content          = '';
 

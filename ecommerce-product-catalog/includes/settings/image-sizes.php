@@ -80,6 +80,11 @@ function ic_catalog_image_sizes_settings() {
 				</fieldset>
 			</td>
 		</tr>
+		<?php
+		if ( function_exists( 'ic_epc_clean_design_available' ) && ic_epc_clean_design_available() ) {
+			ic_image_sizes_settings_tr( __( 'Clean Modern Grid Image', 'ecommerce-product-catalog' ), 'clean_grid_image' );
+		}
+		?>
 		<tr>
 			<th scope="row"><?php esc_html_e( 'Classic Grid Image', 'ecommerce-product-catalog' ); ?></th>
 			<td>
@@ -88,11 +93,11 @@ function ic_catalog_image_sizes_settings() {
 						<span><?php esc_html_e( 'Classic Grid Image', 'ecommerce-product-catalog' ); ?></span></legend>
 					<label for="classic_grid_image_w"><?php esc_html_e( 'Max Width', 'ecommerce-product-catalog' ); ?></label>
 					<input name="catalog_image_sizes[classic_grid_image_w]" type="number" step="1" min="0"
-							id="product_page_image_w" value="<?php echo esc_attr( $images['classic_grid_image_w'] ); ?>"
+							id="classic_grid_image_w" value="<?php echo esc_attr( $images['classic_grid_image_w'] ); ?>"
 							class="small-text">
 					<label for="classic_grid_image_h"><?php esc_html_e( 'Max Height', 'ecommerce-product-catalog' ); ?></label>
 					<input name="catalog_image_sizes[classic_grid_image_h]" type="number" step="1" min="0"
-							id="product_page_image_h" value="<?php echo esc_attr( $images['classic_grid_image_h'] ); ?>"
+							id="classic_grid_image_h" value="<?php echo esc_attr( $images['classic_grid_image_h'] ); ?>"
 							class="small-text">
 				</fieldset>
 			</td>
@@ -105,11 +110,11 @@ function ic_catalog_image_sizes_settings() {
 						<span><?php esc_html_e( 'Classic List Image', 'ecommerce-product-catalog' ); ?></span></legend>
 					<label for="classic_list_image_w"><?php esc_html_e( 'Max Width', 'ecommerce-product-catalog' ); ?></label>
 					<input name="catalog_image_sizes[classic_list_image_w]" type="number" step="1" min="0"
-							id="product_page_image_w" value="<?php echo esc_attr( $images['classic_list_image_w'] ); ?>"
+							id="classic_list_image_w" value="<?php echo esc_attr( $images['classic_list_image_w'] ); ?>"
 							class="small-text">
 					<label for="classic_list_image_h"><?php esc_html_e( 'Max Height', 'ecommerce-product-catalog' ); ?></label>
 					<input name="catalog_image_sizes[classic_list_image_h]" type="number" step="1" min="0"
-							id="product_page_image_h" value="<?php echo esc_attr( $images['classic_list_image_h'] ); ?>"
+							id="classic_list_image_h" value="<?php echo esc_attr( $images['classic_list_image_h'] ); ?>"
 							class="small-text">
 				</fieldset>
 			</td>
@@ -136,6 +141,11 @@ function ic_get_default_catalog_image_sizes() {
 	$image_sizes['classic_list_image_h']          = 160;
 	$image_sizes['modern_grid_image_w']           = 600;
 	$image_sizes['modern_grid_image_h']           = 384;
+
+	if ( function_exists( 'ic_epc_clean_design_available' ) && ic_epc_clean_design_available() ) {
+		$image_sizes['clean_grid_image_w'] = 800;
+		$image_sizes['clean_grid_image_h'] = 800;
+	}
 
 	return apply_filters( 'default_catalog_image_sizes', $image_sizes );
 }
@@ -197,6 +207,9 @@ function ic_add_catalog_image_sizes() {
 	add_image_size( 'modern-grid-listing', $image_sizes['modern_grid_image_w'], $image_sizes['modern_grid_image_h'], apply_filters( 'ic_modern_grid_crop', true ) );
 	add_image_size( 'product-page-image', $image_sizes['product_page_image_w'], $image_sizes['product_page_image_h'] );
 	add_image_size( 'product-category-page-image', $image_sizes['product_category_page_image_w'], $image_sizes['product_category_page_image_h'] );
+	if ( function_exists( 'ic_epc_clean_design_available' ) && ic_epc_clean_design_available() ) {
+		add_image_size( 'clean-grid-listing', $image_sizes['clean_grid_image_w'], $image_sizes['clean_grid_image_h'], apply_filters( 'ic_clean_grid_crop', false ) );
+	}
 	do_action( 'add_catalog_image_sizes', $image_sizes );
 }
 

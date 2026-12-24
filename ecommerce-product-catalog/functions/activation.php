@@ -56,7 +56,9 @@ function epc_activation_function() {
 		permalink_options_update();
 		// phpcs:ignore WordPress.NamingConventions.ValidHookName.NotLowercase -- Legacy hook name kept for backward compatibility.
 		do_action( 'ic_EPC_activation' );
-		delete_option( 'IC_EPC_install' );
+		if ( delete_option( 'IC_EPC_install' ) && wp_using_ext_object_cache() && get_option( 'IC_EPC_install' ) ) {
+			wp_cache_delete( 'alloptions', 'options' );
+		}
 	}
 }
 

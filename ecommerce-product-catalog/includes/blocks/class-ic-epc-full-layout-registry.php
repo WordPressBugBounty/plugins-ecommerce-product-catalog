@@ -351,7 +351,7 @@ class IC_EPC_Full_Layout_Registry {
 				'default_anchor' => $anchor,
 				'slot'           => 'before-price' === $anchor ? 'price-area' : 'after-price',
 			);
-			$parts[ 'epc/' . $name ]['extension_name'] = __( 'eCommerce Product Catalog', 'ecommerce-product-catalog' );
+			$parts[ 'epc/' . $name ]['extension_name'] = 'ecommerce-product-catalog' === IC_CATALOG_PLUGIN_SLUG ? __( 'eCommerce Product Catalog', 'ecommerce-product-catalog' ) : IC_CATALOG_PLUGIN_NAME;
 		}
 		$parts['epc/shipping']['editor_box']        = array(
 			'id'      => 'al_product_shipping',

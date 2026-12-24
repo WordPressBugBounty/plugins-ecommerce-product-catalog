@@ -19,7 +19,8 @@ class IC_EPC_Full_Layout_Editor {
 	/** Whether a registered unsaved preview currently owns part rendering. */
 	public static function is_previewing() {
 		return self::$preview_depth > 0; }
-	const HEADER = 'X-IC-EPC-Layout-Editor';
+	const HEADER                = 'X-IC-EPC-Layout-Editor';
+	const NATIVE_PREVIEW_HEADER = 'X-IC-EPC-Native-Preview';
 	/** Initial descriptions keyed by product ID.
 	 *
 	 * @var array<int,string>
@@ -428,7 +429,7 @@ class IC_EPC_Full_Layout_Editor {
 		$response->set_data( $data );
 		return $response;
 	}
-	/** Reject virtual post_content before the atomic service/native callback.
+	/** Scope native part previews and reject virtual content before a write callback.
 	 *
 	 * @param mixed           $result Current result.
 	 * @param WP_REST_Request $request Native request.
@@ -436,8 +437,17 @@ class IC_EPC_Full_Layout_Editor {
 	 * @param mixed           $handler Native handler.
 	 */
 	public function guard( $result, $request, $route, $handler ) {
+		if ( null !== $result ) {
+			return $result;
+		}
+		if ( 'GET' === $request->get_method() && '1' === $request->get_header( self::NATIVE_PREVIEW_HEADER ) ) {
+			$preview = $this->clean_block_preview( $request, $handler );
+			if ( null !== $preview ) {
+				return $preview;
+			}
+		}
 		$identity = $this->identity( $request );
-		if ( null !== $result || ! $identity ) {
+		if ( ! $identity ) {
 			return $result;
 		}
 		if ( 'revisions' === $identity['child'] && in_array( $request->get_method(), array( 'GET', 'HEAD' ), true ) && ic_epc_full_layout_product_editor_available() && current_user_can( 'edit_post', $identity['id'] ) ) {
@@ -473,6 +483,59 @@ class IC_EPC_Full_Layout_Editor {
 			return IC_EPC_Full_Layout::instance()->layout_error( 'envelope' );
 		}
 		return $result;
+	}
+
+	/**
+	 * Run the permission-checked core callback inside the native Clean preview.
+	 *
+	 * @param WP_REST_Request $request Native request.
+	 * @param array           $handler Matched REST handler.
+	 * @return WP_REST_Response|WP_Error|null Null leaves ordinary dispatch in place.
+	 */
+	private function clean_block_preview( $request, $handler ) {
+		$name     = $request->get_param( 'name' );
+		$callback = $handler['callback'] ?? null;
+		if ( ! in_array( $name, array( 'ic-epc/size', 'ic-epc/weight', 'ic-epc/sku', 'ic-epc/mpn' ), true ) || '/wp/v2/block-renderer/' . $name !== $request->get_route() || 'edit' !== $request->get_param( 'context' ) ) {
+			return null;
+		}
+		if ( ! is_array( $callback ) || ! is_object( $callback[0] ?? null ) || WP_REST_Block_Renderer_Controller::class !== get_class( $callback[0] ) || 'get_item' !== ( $callback[1] ?? null ) ) {
+			return null;
+		}
+		$id         = (int) $request->get_param( 'post_id' );
+		$attributes = $request->get_param( 'attributes' );
+		// Core sanitizes this block attribute using its REST "number" schema.
+		if ( $id < 1 || ( $attributes['ic_context_id'] ?? null ) !== (float) $id || ! ic_epc_full_layout_product_editor_available() || 'al_product' !== get_quasi_post_type( get_post_type( $id ) ) || ! current_user_can( 'edit_post', $id ) || post_password_required( $id ) || wp_is_post_revision( $id ) ) {
+			return null;
+		}
+		if ( null !== $request->get_header( 'X-IC-EPC-Layout-Source' ) && IC_EPC_Product_Layout_Admin::preview_product() !== $id ) {
+			return null;
+		}
+		if ( ! self::clean_canvas_enabled() || ! function_exists( 'ic_epc_clean_body_context' ) ) {
+			return null;
+		}
+		return self::with_clean_preview(
+			$id,
+			static function () use ( $callback, $request ) {
+				return call_user_func( $callback, $request );
+			}
+		);
+	}
+
+	/**
+	 * Render one populated measurement or identifier with Clean markup.
+	 *
+	 * @param int      $id Product ID.
+	 * @param callable $callback Preview renderer.
+	 * @return mixed Rendered part.
+	 */
+	private static function with_clean_preview( $id, $callback ) {
+		$scope            = ic_epc_clean_body_context( $id, 'push' );
+		$scope->measuring = true;
+		try {
+			return $callback();
+		} finally {
+			ic_epc_clean_body_context( $id, 'pop' );
+		}
 	}
 	/** Register editor action routes. */
 	public function routes() {
@@ -537,19 +600,20 @@ class IC_EPC_Full_Layout_Editor {
 		$selection = $request['selection'];
 		if ( null !== $selection && ! isset( $values['epc/variations'] ) ) {
 			return IC_EPC_Full_Layout_Data::provider_error(); }
+		$clean_preview = self::clean_canvas_enabled() && function_exists( 'ic_epc_clean_body_context' );
 		return self::with_preview(
 			$id,
 			$meta,
 			$fields,
-			static function () use ( $id, $generation, $values, $parts, $selection ) {
-				$render = static function () use ( $id, $generation, $values, $parts ) {
+			static function () use ( $id, $generation, $values, $parts, $selection, $clean_preview ) {
+				$render = static function () use ( $id, $generation, $values, $parts, $clean_preview ) {
 					$html = array();
 					foreach ( $values as $key => $value ) {
 						$callback = static function () use ( $parts, $key, $id, $value ) {
 							return call_user_func( $parts[ $key ]['preview_callback'], $id, $value );
 						};
 						// The editor always displays the editable product price, even after a variation choice.
-						$result = $callback();
+						$result = $clean_preview && in_array( $key, array( 'epc/size', 'epc/weight', 'epc/sku', 'epc/mpn' ), true ) ? self::with_clean_preview( $id, $callback ) : $callback();
 						if ( is_wp_error( $result ) ) {
 							return $result; }
 						$html[ $key ] = (string) $result;
@@ -696,9 +760,32 @@ class IC_EPC_Full_Layout_Editor {
 	public static function canvas_classes( $id ) {
 		$settings = get_product_page_settings();
 		$template = 'sections' === $settings['template'] ? 'boxed' : $settings['template'];
-		$classes  = 'al_product responsive type-page product-' . (int) $id . ' ' . $template . ' ' . apply_filters( 'product-class', '', $id );
+		// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores -- Preserve the established product-class hook for extensions.
+		$classes = 'al_product responsive type-page product-' . (int) $id . ' ' . $template . ' ' . apply_filters( 'product-class', '', $id );
 		return implode( ' ', array_unique( array_merge( get_post_class( $classes, $id ), array( 'ic-epc-full-layout' ) ) ) );
 	}
+
+	/** Whether the current product design can use the native Clean canvas. */
+	private static function clean_canvas_enabled() {
+		return function_exists( 'ic_epc_clean_design_available' ) && ic_epc_clean_design_available() && 'clean-formatted' === get_product_page_settings()['template'];
+	}
+
+	/**
+	 * Shared native preview canvas presentation.
+	 *
+	 * @param int $id Saved preview product ID, or zero before sample selection.
+	 * @return array Editor canvas configuration.
+	 */
+	public static function canvas_config( $id ) {
+		$config = array( 'canvasClasses' => self::canvas_classes( $id ) );
+		if ( self::clean_canvas_enabled() ) {
+			$config['cleanCanvas']        = true;
+			$config['cleanCanvasClasses'] = 'ic-epc-clean-native-canvas ic-clean-full ic-clean-mode-' . ic_get_catalog_mode() . ' ' . design_schemes( 'box', 0 );
+			$config['canvasClasses']     .= ' ' . $config['cleanCanvasClasses'];
+		}
+		return $config;
+	}
+
 	/** Load styles through core's iframe-aware block-assets entrypoint. */
 	public function enqueue_canvas() {
 		global $post;
@@ -727,6 +814,22 @@ class IC_EPC_Full_Layout_Editor {
 		$lock_css = IC_Settings_Lock::css();
 		if ( ! in_array( $lock_css, (array) wp_styles()->get_data( 'ic-epc-full-layout-editor', 'after' ), true ) ) {
 			wp_add_inline_style( 'ic-epc-full-layout-editor', $lock_css );
+		}
+		$screen = get_current_screen();
+		if ( ! $screen || ! $screen->is_block_editor() || wp_should_load_block_editor_scripts_and_styles() || ! self::clean_canvas_enabled() ) {
+			return;
+		}
+		$asset        = 'templates/assets/clean-design.min.css';
+		$dependencies = wp_style_is( 'al_product_styles', 'registered' ) ? array( 'al_product_styles' ) : array();
+		wp_enqueue_style( 'ic-epc-clean-design', AL_PLUGIN_BASE_PATH . $asset, $dependencies, ic_filemtime( AL_BASE_PATH . '/' . $asset, true ) );
+		// Native source SSR wraps the image; let the image itself own the
+		// same natural-aspect border as the product editor's inline image.
+		if ( IC_EPC_Product_Layouts::POST_TYPE === $screen->post_type ) {
+			$source_image_css = '.editor-styles-wrapper #product_page.ic-epc-clean-native-canvas .ic-epc-source-part.wp-block-ic-epc-image-gallery .entry-thumbnail.product-image { border: 0; border-radius: 0; }'
+				. '.editor-styles-wrapper #product_page.ic-epc-clean-native-canvas .ic-epc-source-part.wp-block-ic-epc-image-gallery .entry-thumbnail.product-image :is(img) { display: block; width: 100%; height: auto; aspect-ratio: auto; object-fit: fill; border-radius: 8px; background: transparent; }';
+			if ( ! in_array( $source_image_css, (array) wp_styles()->get_data( 'ic-epc-clean-design', 'after' ), true ) ) {
+				wp_add_inline_style( 'ic-epc-clean-design', $source_image_css );
+			}
 		}
 	}
 
@@ -763,7 +866,6 @@ class IC_EPC_Full_Layout_Editor {
 			'editor'         => $transport,
 			'dismissed'      => (bool) get_user_meta( get_current_user_id(), '_ic_epc_full_layout_notice_dismissed_' . $post->ID, true ),
 			'partRegistry'   => array_values( IC_EPC_Full_Layout_Registry::client( $post->ID ) ),
-			'canvasClasses'  => self::canvas_classes( $post->ID ),
 			'legacyImage'    => $this->thumbnail_config( $post->ID ),
 			// Same decision as the inline saves: metabox values of non-writable fields stay with their module saver.
 			'inlineWritable' => array(
@@ -776,6 +878,10 @@ class IC_EPC_Full_Layout_Editor {
 				'url'     => IC_EPC_Product_Layout_Admin::promo_url( 'product-panel' ),
 			),
 		);
+		if ( 'ecommerce-product-catalog' !== IC_CATALOG_PLUGIN_SLUG ) {
+			$config['catalogName'] = IC_CATALOG_PLUGIN_NAME;
+		}
+		$config = array_merge( $config, self::canvas_config( $post->ID ) );
 		wp_add_inline_script( 'ic-epc-product-tabs', 'window.icEpcTabsConfig=' . wp_json_encode( $config['tabs'] ) . ';', 'before' );
 		wp_add_inline_script( 'ic-epc-full-layout-transport', 'window.icEpcFullLayoutConfig=' . wp_json_encode( $config ) . ';', 'before' );
 		wp_enqueue_script( 'ic-epc-full-layout-editor', AL_PLUGIN_BASE_PATH . 'includes/blocks/js/full-layout-editor.min.js' . ic_filemtime( AL_BASE_PATH . '/includes/blocks/js/full-layout-editor.min.js' ), array( 'media-editor', 'wp-compose', 'ic-epc-product-tabs', 'ic-epc-full-layout-transport', 'wp-plugins', 'wp-edit-post', 'wp-components', 'wp-element', 'wp-hooks', 'wp-server-side-render' ), IC_EPC_VERSION, true );

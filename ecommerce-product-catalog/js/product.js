@@ -129,22 +129,22 @@ jQuery( document ).ready(
 		$.ic.addAction(
 			'ic_self_submit_before',
 			function () {
-				jQuery( '.responsive-filters' ).hide();
+				ic_set_legacy_filters_open( jQuery( '.product-sort-bar:not(.ic-clean-filters) > .responsive-filters' ), false );
 			}
 		);
 		jQuery( 'body' ).on(
 			'click',
-			'.responsive-filters-button',
+			'.product-sort-bar:not(.ic-clean-filters) > .responsive-filters-button',
 			function () {
-				if (jQuery( '.responsive-filters' ).is( ':visible' )) {
-					jQuery( '.responsive-filters' ).hide();
-				} else {
-					jQuery( '.responsive-filters' ).show();
-					if (jQuery( '.responsive-filters-section' ).length === 1) {
-						jQuery( '.responsive-filters-section-content' ).show();
-						jQuery( '.responsive-filters-section-title' ).addClass( 'open' );
+				var panel = jQuery( this ).siblings( '.responsive-filters' );
+				var open = ! panel.is( ':visible' );
+				ic_set_legacy_filters_open( panel, open );
+				if (open) {
+					if (panel.find( '.responsive-filters-section' ).length === 1) {
+						panel.find( '.responsive-filters-section-content' ).show();
+						panel.find( '.responsive-filters-section-title' ).addClass( 'open' );
 					}
-					jQuery( '.responsive-filters .responsive-filters-section-content' ).find( '.filter-active' ).each(
+					panel.find( '.responsive-filters-section-content .filter-active' ).each(
 						function () {
 							jQuery( this ).closest( '.responsive-filters-section-content' ).show();
 							jQuery( this ).closest( '.responsive-filters-section-title' ).addClass( 'open' );
@@ -160,7 +160,7 @@ jQuery( document ).ready(
 			function (e) {
 				var container = jQuery( '.responsive-filters-button, .responsive-filters' );
 				if ( ! container.is( e.target ) && container.has( e.target ).length === 0) {
-					jQuery( '.responsive-filters' ).hide();
+					ic_set_legacy_filters_open( jQuery( '.product-sort-bar:not(.ic-clean-filters) > .responsive-filters' ), false );
 				}
 			}
 		);
@@ -707,12 +707,12 @@ function modern_grid_font_size() {
 	);
 	var fontSize = max_width * 0.08;
 	if (fontSize < 16 && fontSize !== 0) {
-		jQuery( '.modern-grid-element h3' ).css( 'font-size', fontSize );
+		jQuery( '.modern-grid-element h3, .modern-grid-element h2.product-name' ).css( 'font-size', fontSize );
 		jQuery( '.modern-grid-element .product-price' ).css( 'font-size', fontSize );
 		fontSize = fontSize * 0.8;
 		jQuery( '.modern-grid-element .product-attributes table' ).css( 'font-size', fontSize );
 	} else {
-		jQuery( '.modern-grid-element h3' ).css( 'font-size', '' );
+		jQuery( '.modern-grid-element h3, .modern-grid-element h2.product-name' ).css( 'font-size', '' );
 		jQuery( '.modern-grid-element .product-price' ).css( 'font-size', '' );
 		jQuery( '.modern-grid-element .product-attributes table' ).css( 'font-size', '' );
 	}
@@ -722,16 +722,25 @@ function ic_defaultFor(arg, val) {
 	return typeof arg !== 'undefined' ? arg : val;
 }
 
+function ic_set_legacy_filters_open(panel, open) {
+	panel.toggle( open );
+	panel.parent().toggleClass( 'ic-legacy-filters-open', open );
+}
+
 function ic_responsive_filters_bar(open) {
 	/* globals product_object */
+	var legacy_bars = jQuery( '#product_filters_bar:not(.ic-clean-filters)' );
+	if (document.querySelector( '.ic-clean-filters' )) {
+		document.dispatchEvent( new Event( 'ic-clean-filters-change' ) );
+	}
 	open = typeof open !== 'undefined' ? open : "1";
-	if (open === '0' || jQuery( '.product-list' ).hasClass( 'responsive' ) || jQuery( '.product-list' ).hasClass( 'grouped-filters' )) {
+	if (open === '0' || jQuery( '.product-list:not(.ic-clean-grid)' ).hasClass( 'responsive' ) || jQuery( '.product-list:not(.ic-clean-grid)' ).hasClass( 'grouped-filters' )) {
 		if (jQuery( '.responsive-filters' ).length === 0) {
 			var responsive_filters = jQuery( '.responsive-filters' ).html();
-			if (responsive_filters === undefined && jQuery( '#product_filters_bar .filter-widget' ).length > 0) {
-				if (jQuery( '#product_filters_bar .filter-widget:not(.ic-empty-filter):not(.widget_product_categories):not(.product_search)' ).length > 0) {
+			if (responsive_filters === undefined && legacy_bars.find( '.filter-widget' ).length > 0) {
+				if (legacy_bars.find( '.filter-widget:not(.ic-empty-filter):not(.widget_product_categories):not(.product_search)' ).length > 0) {
 					responsive_filters = '<div class="responsive-filters" style="display: none">';
-					jQuery( '#product_filters_bar .filter-widget:not(.ic-empty-filter)' ).each(
+					legacy_bars.find( '.filter-widget:not(.ic-empty-filter)' ).each(
 						function () {
 							if ( ! jQuery( this ).hasClass( 'product_search' ) && ! jQuery( this ).hasClass( 'widget_product_categories' )) {
 								var label = jQuery( this ).find( '[data-ic_responsive_label]' ).data( 'ic_responsive_label' );
@@ -757,15 +766,15 @@ function ic_responsive_filters_bar(open) {
 					);
 					responsive_filters           += '</div>';
 					var responsive_filters_button = '<div class="responsive-filters-button button ' + product_object.design_schemes + '">' + product_object.filter_button_label + '</div>';
-					jQuery( '#product_filters_bar .clear-both' ).before( responsive_filters_button );
-					jQuery( '#product_filters_bar .clear-both' ).before( responsive_filters );
+					legacy_bars.find( '.clear-both' ).before( responsive_filters_button );
+					legacy_bars.find( '.clear-both' ).before( responsive_filters );
 				}
 			}
 		}
 	} else {
-		jQuery( '.responsive-filters' ).hide();
+		ic_set_legacy_filters_open( legacy_bars.children( '.responsive-filters' ), false );
 			// jQuery( ".responsive-filters-button" ).hide().
-		jQuery( '#product_filters_bar .filter-widget:not(.ic-empty-filter)' ).show();
+		legacy_bars.find( '.filter-widget:not(.ic-empty-filter)' ).show();
 	}
 }
 

@@ -76,17 +76,18 @@ function ic_epc_shared_archive_design_settings_page() {
 	if ( null === $page ) {
 		$page_settings = ic_epc_listing_design_page_settings();
 
+		$options = array( 'archive_template', 'modern_grid_settings', 'classic_grid_settings', 'classic_list_settings' );
+		if ( function_exists( 'ic_epc_clean_design_available' ) && ic_epc_clean_design_available() ) {
+			$options['ic_epc_clean_show_category'] = 'ic_epc_clean_sanitize_category_option';
+			$options['ic_epc_clean_grid_settings'] = 'ic_epc_clean_sanitize_grid_settings';
+		}
+
 		$page = new IC_Settings_Page(
 			array(
 				'title'                            => __( 'Design Settings', 'ecommerce-product-catalog' ),
 				'option_group'                     => 'product_design',
 				'option_name'                      => 'archive_template',
-				'registered_options'               => array(
-					'archive_template',
-					'modern_grid_settings',
-					'classic_grid_settings',
-					'classic_list_settings',
-				),
+				'registered_options'               => $options,
 				'submenu'                          => 'archive-design',
 				'screen'                           => 'product-settings.php',
 				'screen_tab'                       => 'design-settings',
@@ -225,11 +226,11 @@ function ic_epc_shared_design_schemes_settings_page() {
  * @return array
  */
 function ic_epc_listing_design_table_settings( $page_settings ) {
-	return array(
+	$table = array(
 		'input_name'            => 'archive_template',
 		'selected'              => $page_settings['archive_template'],
 		'setting_label'         => __( 'Listing Design', 'ecommerce-product-catalog' ),
-		'table_class'           => 'design-table',
+		'table_class'           => 'design-table ic-epc-listing-design-table',
 		'designs'               => array(
 			array(
 				'row_id'            => 'default-theme',
@@ -262,6 +263,26 @@ function ic_epc_listing_design_table_settings( $page_settings ) {
 		'classic_list_settings' => $page_settings['classic_list_settings'],
 		'item_name'             => $page_settings['item_name'],
 	);
+
+	if ( function_exists( 'ic_epc_clean_design_available' ) && ic_epc_clean_design_available() ) {
+		array_splice(
+			$table['designs'],
+			1,
+			0,
+			array(
+				array(
+					'row_id'            => 'clean-modern-grid-theme',
+					'label'             => __( 'Clean Modern Grid', 'ecommerce-product-catalog' ),
+					'value'             => 'clean-modern-grid',
+					'preview_callback'  => 'ic_epc_clean_listing_preview',
+					'settings'          => ic_epc_grid_design_setting_rows( 'ic_epc_clean_grid_settings', ic_epc_get_clean_grid_settings(), $page_settings['item_name'] ),
+					'settings_callback' => 'ic_epc_clean_listing_settings',
+				),
+			)
+		);
+	}
+
+	return $table;
 }
 
 /**
@@ -288,15 +309,24 @@ function ic_epc_render_listing_design_table( $page_settings ) {
  * @return array
  */
 function ic_epc_modern_grid_design_setting_rows( $page_settings ) {
-	$modern_grid_settings = $page_settings['modern_grid_settings'];
-	$item_name            = $page_settings['item_name'];
+	return ic_epc_grid_design_setting_rows( 'modern_grid_settings', $page_settings['modern_grid_settings'], $page_settings['item_name'] );
+}
 
+/**
+ * Returns generated product and category count fields for a grid setting.
+ *
+ * @param string $option_name Settings option.
+ * @param array  $grid_settings Effective grid column counts.
+ * @param string $item_name Product name.
+ * @return array
+ */
+function ic_epc_grid_design_setting_rows( $option_name, $grid_settings, $item_name ) {
 	return array(
 		array(
 			'type'  => 'number',
 			'label' => __( 'Per row', 'ecommerce-product-catalog' ),
-			'name'  => 'modern_grid_settings[per-row]',
-			'value' => $modern_grid_settings['per-row'],
+			'name'  => $option_name . '[per-row]',
+			'value' => $grid_settings['per-row'],
 			'unit'  => $item_name,
 			'step'  => 1,
 			'min'   => 1,
@@ -305,8 +335,8 @@ function ic_epc_modern_grid_design_setting_rows( $page_settings ) {
 		array(
 			'type'  => 'number',
 			'label' => __( 'Per row', 'ecommerce-product-catalog' ),
-			'name'  => 'modern_grid_settings[per-row-categories]',
-			'value' => $modern_grid_settings['per-row-categories'],
+			'name'  => $option_name . '[per-row-categories]',
+			'value' => $grid_settings['per-row-categories'],
 			'unit'  => __( 'categories', 'ecommerce-product-catalog' ),
 			'step'  => 1,
 			'min'   => 1,
@@ -695,6 +725,10 @@ function ic_epc_single_page_template_table_settings( $page_settings ) {
 		)
 	);
 
+	if ( function_exists( 'ic_epc_clean_design_available' ) && ic_epc_clean_design_available() ) {
+		$template_options['clean-formatted'] = __( 'Clean Formatted', 'ecommerce-product-catalog' ) . '<span class="description" style="display:block">' . esc_html__( 'Image and gallery left, price, key attributes and button right; Description and Specifications as tabs.', 'ecommerce-product-catalog' ) . '</span>';
+	}
+
 	if ( ic_epc_full_layout_editor_available() && isset( $template_options['boxed'] ) ) {
 		$template_options['boxed'] .= '<span class="description" style="display:block">' . esc_html__( 'Products that use the block layout show tabs where their layout has a Product Tabs block.', 'ecommerce-product-catalog' ) . '</span>';
 	}
@@ -773,7 +807,7 @@ function ic_epc_box_color_scheme_table_row( $design_schemes ) {
 				'content' => ic_epc_design_schemes_box_example_html(),
 			),
 			array(
-				'content' => esc_html__( 'product archive title', 'ecommerce-product-catalog' ) . ', ' . esc_html__( 'archive pagination', 'ecommerce-product-catalog' ),
+				'content' => esc_html__( 'product archive title, archive pagination, search button, selected category filter', 'ecommerce-product-catalog' ),
 			),
 		),
 	);
@@ -791,15 +825,25 @@ function ic_epc_design_schemes_box_color_select_html( $box_color ) {
 		'',
 		'design_schemes[box-color]',
 		$box_color,
-		array(
-			'red-box'    => __( 'Red', 'ecommerce-product-catalog' ),
-			'orange-box' => __( 'Orange', 'ecommerce-product-catalog' ),
-			'green-box'  => __( 'Green', 'ecommerce-product-catalog' ),
-			'blue-box'   => __( 'Blue', 'ecommerce-product-catalog' ),
-			'grey-box'   => __( 'Grey', 'ecommerce-product-catalog' ),
-		),
+		ic_epc_design_schemes_box_color_choices(),
 		0,
 		'id="box_schemes"'
+	);
+}
+
+/**
+ * Returns the Boxes Color choices for the settings page and Customizer.
+ *
+ * @return array
+ */
+function ic_epc_design_schemes_box_color_choices() {
+	return array(
+		'red-box'    => __( 'Red', 'ecommerce-product-catalog' ),
+		'orange-box' => __( 'Orange', 'ecommerce-product-catalog' ),
+		'green-box'  => __( 'Green', 'ecommerce-product-catalog' ),
+		'blue-box'   => __( 'Blue', 'ecommerce-product-catalog' ),
+		'grey-box'   => __( 'Grey', 'ecommerce-product-catalog' ),
+		'black-box'  => __( 'Black', 'ecommerce-product-catalog' ),
 	);
 }
 
@@ -910,7 +954,12 @@ function get_product_page_settings() {
 	$single_options['enable_product_gallery_only_when_exist'] = isset( $single_options['enable_product_gallery_only_when_exist'] ) ? $single_options['enable_product_gallery_only_when_exist'] : '';
 	$single_options['template']                               = isset( $single_options['template'] ) ? $single_options['template'] : $default_template;
 
-	return apply_filters( 'ic_product_page_settings', $single_options );
+	$single_options = apply_filters( 'ic_product_page_settings', $single_options );
+	if ( 'clean-formatted' === ( $single_options['template'] ?? '' ) && ( ! function_exists( 'ic_epc_clean_design_available' ) || ! ic_epc_clean_design_available() ) ) {
+		$single_options['template'] = $default_template;
+	}
+
+	return $single_options;
 }
 
 /**
@@ -921,7 +970,9 @@ function get_product_page_settings() {
 function get_current_product_listing_settings() {
 	$archive_template = get_product_listing_template();
 	$settings         = '';
-	if ( 'default' === $archive_template ) {
+	if ( 'clean-modern-grid' === $archive_template && function_exists( 'ic_epc_get_clean_grid_settings' ) ) {
+		$settings = ic_epc_get_clean_grid_settings();
+	} elseif ( in_array( $archive_template, array( 'default', 'clean-modern-grid' ), true ) ) {
 		$settings = get_modern_grid_settings();
 	} elseif ( 'grid' === $archive_template ) {
 		$settings = get_classic_grid_settings();
@@ -944,4 +995,20 @@ function get_current_category_per_row() {
 	}
 
 	return '';
+}
+
+add_filter( 'product_listing_template', 'ic_epc_supported_listing_design', 12 );
+
+/**
+ * Resolves the EPC-only design to the default on installations without Clean.
+ *
+ * @param string $template Effective archive template.
+ * @return string
+ */
+function ic_epc_supported_listing_design( $template ) {
+	if ( 'clean-modern-grid' === $template && ( ! function_exists( 'ic_epc_clean_design_available' ) || ! ic_epc_clean_design_available() ) ) {
+		return 'default';
+	}
+
+	return $template;
 }

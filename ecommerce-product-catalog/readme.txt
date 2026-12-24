@@ -5,7 +5,7 @@ Tags: ecommerce, shopping cart, catalog, quote, request a quote
 Requires at least: 5.9
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 3.7.2
+Stable tag: 3.7.3
 License: GPLv3
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -405,6 +405,27 @@ This can be a store but it is not limited to it. It's main purpose is to present
 == Changelog ==
 
 Use [EPC Translate Project](https://translate.wordpress.org/projects/wp-plugins/ecommerce-product-catalog "eCommerce Product Catalog Translation Project") to add new or fix the existing translations in eCommerce Product Catalog. Use [Premium EPC Translation Project](https://translate.implecode.com/projects/ "eCommerce Product Catalog Translation Project") for all the extensions.
+
+= 3.7.3 - 24/12/2026 =
+
+* Fixed: with editable orders (Shopping Cart PRO or Quote Cart), the Products box on the order screen shows the product dropdown again instead of a list of all product names. Update Shopping Cart PRO or Quote Cart as well.
+* Fixed: on stores with an older saved checkout form, the order screen shows and hides fields using the order's own form.
+* Security: product and variation names on the order screen are shown as text only.
+* Fixed: variation choices load again, a slow response can no longer overwrite a newer selection, and an incomplete selection restores the product's own SKU, size, weight and image.
+* Fixed: AJAX search page links open directly, catalog filters stay off when they were turned off, size and weight can be cleared, and the catalog search page is paginated in Astra and Blocksy.
+* Fixed: adding a product to the cart from another open tab no longer drops products added in other tabs.
+* Fixed: new categories and other terms keep the slug WordPress gives them instead of getting a -2 suffix.
+* Admin: product drafts with only a price are kept in the Classic editor, the Full editor save conflict shows only the reload instruction, and the deactivation survey fits small screens.
+* Accessibility: dropdowns with search have names for screen readers.
+* impleCode AI: AI Enhance can read a PDF datasheet attached to a product and fill in missing specifications from it, on AI plans that include PDF documents.
+* impleCode AI: new "Check against PDF" compares the product's current values with its datasheet. It's free once the PDF has been read.
+* impleCode AI: if a site's address changes (for example a copy or a move), AI pauses there and lets you move the connection or disconnect the copy.
+* impleCode AI: AI writes in the site's language when a product has too little text to tell its language.
+* impleCode AI: empty AI suggestions are no longer shown or applied.
+* impleCode AI: "I already have AI License Key" shows the key field after the reload, and a purchase stuck in activation for over 7 days resets the tab.
+* Security: an order made without logging in no longer changes or shows the saved details of an existing customer with the same email.
+* New Clean Modern Grid listing design and Clean Formatted product page template, with a matching filter bar.
+* Fixed: later emails no longer use another plugin's mail account.
 
 = 3.7.2 - 16/12/2026 =
 

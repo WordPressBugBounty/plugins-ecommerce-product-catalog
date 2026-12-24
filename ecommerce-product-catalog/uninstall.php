@@ -24,6 +24,9 @@ if ( function_exists( 'ic_ai_manager' ) ) {
 }
 
 if ( ! defined( 'AL_BASE_PATH' ) ) {
+	if ( class_exists( 'IC_AI_Source_Document', false ) ) {
+		IC_AI_Source_Document::delete_all_local_data();
+	}
 	if ( ! taxonomy_exists( 'al_product-cat' ) ) {
 		register_taxonomy( 'al_product-cat', 'al_product', array( 'public' => false ) );
 	}

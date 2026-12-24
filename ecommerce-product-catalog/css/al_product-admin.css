@@ -875,6 +875,42 @@ td.dragger, th.dragger {
 	padding: 20px;
 }
 
+@media (width < 600px) {
+	.ic-epc-listing-design-table {
+		table-layout: fixed;
+		width: 100%;
+	}
+
+	div.setting-content form table.ic-epc-listing-design-table td {
+		min-width: 0;
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+
+	div.setting-content table.ic-epc-listing-design-table > tbody > tr > td {
+		padding: 6px;
+	}
+
+	.ic-epc-listing-design-table td.theme-example {
+		width: 46%;
+	}
+
+	#implecode_settings .ic-epc-listing-design-table .al_archive,
+	#implecode_settings .ic-epc-listing-design-table .archive-listing.example,
+	#implecode_settings .ic-epc-listing-design-table .ic-clean-settings-preview {
+		box-sizing: border-box;
+		max-width: 100%;
+		margin-left: 0;
+		margin-right: 0;
+	}
+
+	.ic-epc-listing-design-table .additional-styling :is(table, input, select, textarea) {
+		box-sizing: border-box;
+		min-width: 0;
+		max-width: 100%;
+	}
+}
+
 td.additional-styling {
 	vertical-align: top;
 	padding: 10px;
@@ -1340,6 +1376,10 @@ span.ic_tip, input.ic_tip {
 	position: fixed;
 	top: 10%;
 	left: 35%;
+	box-sizing: border-box;
+	max-height: 80vh;
+	overflow-y: auto;
+	overscroll-behavior: contain;
 	background-color: #fff;
 }
 
@@ -1357,8 +1397,24 @@ span.ic_tip, input.ic_tip {
 	left: 0;
 }
 
+.ic_deactivate_box .ic_deactivate_question p,
+.ic_deactivate_box .ic_deactivate_send_details label {
+	display: flex;
+	align-items: flex-start;
+	column-gap: 8px;
+}
+
 .ic_deactivate_box .ic_deactivate_question p label {
+	flex: 1 1 auto;
+	min-width: 0;
 	font-size: 1.1em;
+	line-height: 24px;
+}
+
+.ic_deactivate_box .ic_deactivate_question input[type="radio"],
+.ic_deactivate_box .ic_deactivate_question input[type="checkbox"] {
+	flex: none;
+	margin: calc((24px - 1rem) / 2) 0 0;
 }
 
 .ic_deactivate_box textarea {
@@ -1686,4 +1742,24 @@ a.ic_cat-activation-choice:focus {
         float: none;
         width: 100%;
     }
+
+	.ic_deactivate_box {
+		left: 12px;
+		right: 12px;
+	}
+
+	.ic_deactivate_box .ic_deactivate_question h3 {
+		font-size: 16px;
+		line-height: 1.4;
+		color: #1d2327;
+	}
+
+	.ic_deactivate_box .ic_deactivate_question p label {
+		line-height: 26px;
+	}
+
+	.ic_deactivate_box .ic_deactivate_question input[type="radio"],
+	.ic_deactivate_box .ic_deactivate_question input[type="checkbox"] {
+		margin-top: calc((26px - 1.5625rem) / 2);
+	}
 }

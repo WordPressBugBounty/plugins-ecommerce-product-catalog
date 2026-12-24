@@ -18,6 +18,8 @@ if ( ! defined( 'ABSPATH' ) ) {
  * @package        ecommerce-product-catalog/
  * @author        impleCode
  */
+require_once __DIR__ . '/themes/theme-clean-design.php';
+
 add_shortcode( 'content_product_adder', 'content_product_adder' );
 
 /**
@@ -118,8 +120,16 @@ function content_product_adder_single_content() {
 	} else {
 		$body = IC_EPC_Full_Layout_Renderer::instance()->render_body( ic_get_product_id() );
 		if ( null !== $body ) {
+			$clean = '' !== $body && 'clean-formatted' === get_product_page_settings()['template'];
+			if ( $clean ) {
+				ic_epc_clean_enqueue_assets();
+				echo '<div class="ic-clean-full ic-clean-mode-' . esc_attr( ic_get_catalog_mode() . ' ' . design_schemes( 'box', 0 ) ) . '">';
+			}
 			// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Renderer returns prepared block markup.
 			echo $body;
+			if ( $clean ) {
+				echo '</div>';
+			}
 			return;
 		}
 		include AL_BASE_TEMPLATES_PATH . '/templates/full/product-page-inside.php';
@@ -307,7 +317,7 @@ function show_products_outside_loop( $atts, $content = '' ) {
 	$pagination = '';
 	if ( ! empty( $args['pagination'] ) ) {
 		ob_start();
-		product_archive_pagination( $shortcode_query );
+		product_archive_pagination( $shortcode_query, $archive_template );
 		$pagination = ob_get_clean();
 	}
 	if ( ! empty( $args['empty'] ) && ! $products_listed ) {
@@ -385,10 +395,11 @@ add_action( 'product_listing_end', 'product_archive_pagination' );
  * Adds pagination to the product listings.
  *
  * @param WP_Query|null $wp_query Query object.
+ * @param string|null   $archive_template Explicit shortcode archive template.
  *
  * @return void
  */
-function product_archive_pagination( $wp_query = null ) {
+function product_archive_pagination( $wp_query = null, $archive_template = null ) {
 	if ( ! isset( $wp_query ) || ! is_object( $wp_query ) ) {
 		global $wp_query;
 	}
@@ -419,47 +430,114 @@ function product_archive_pagination( $wp_query = null ) {
 		$links[] = $current_page + 2;
 		$links[] = $current_page + 1;
 	}
+	$clean = function_exists( 'ic_epc_clean_filter_context' ) && ic_epc_clean_filter_context( $archive_template );
 	$names = get_archive_names();
-	echo '<div id="product_archive_nav" class="product-archive-nav ' . esc_attr( design_schemes( 'box', 0 ) ) . '"><ul>' . "\n";
-	if ( get_previous_posts_link( $names['previous_products'] ) ) {
-		$previous      = $current_page - 1;
-		$previous_link = get_previous_posts_link( '<span>' . esc_html( $names['previous_products'] ) . '</span>' );
-		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Prepared markup, not text: the return value of the 'ic_product_archive_nav_buttons' filter, which extensions and themes legitimately use to inject their own HTML.
+	echo '<div id="product_archive_nav" class="product-archive-nav ' . esc_attr( design_schemes( 'box', 0 ) ) . ( $clean ? ' ic-clean-pagination' : '' ) . '" role="navigation" aria-label="' . esc_attr__( 'Product pagination', 'ecommerce-product-catalog' ) . '"><ul>' . "\n";
+	$previous_link = ic_epc_archive_direction_link( 'previous', $names['previous_products'], $max, $clean ? $current_page : null );
+	if ( $previous_link ) {
+		$previous = $current_page - 1;
+		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Native WordPress pagination link markup.
 		printf( '<li class="previous-page" data-page="%1$s">%2$s</li> ' . "\n", esc_attr( (string) $previous ), $previous_link );
 	}
 	$pre_page_buttons = apply_filters( 'ic_product_archive_nav_buttons', '', $links, $max, $current_page );
-	if ( empty( $pre_page_buttons ) ) {
+	if ( empty( $pre_page_buttons ) && $clean ) {
+		ic_epc_clean_pagination_tiles( $current_page, $max );
+	} elseif ( empty( $pre_page_buttons ) ) {
 		if ( ! in_array( 1, $links, true ) ) {
 			$class_name = 1 === $current_page ? 'active first-num' : 'first-num';
-			printf( '<li class="%1$s" data-page="1"><a href="%2$s">1</a></li> ' . "\n", esc_attr( $class_name ), esc_url( get_pagenum_link( 1 ) ) );
+			ic_epc_archive_page_tile( 1, $current_page, $class_name );
 			if ( ! in_array( 2, $links, true ) ) {
-				echo '<li class="nav-dots">...</li>';
+				echo '<li class="nav-dots" aria-hidden="true">...</li>';
 			}
 		}
 		sort( $links );
 		foreach ( (array) $links as $link ) {
 			$class_name = $current_page === $link ? 'active' : '';
-			printf( '<li class="%1$s" data-page="%2$s"><a href="%3$s">%4$s</a></li> ' . "\n", esc_attr( $class_name ), esc_attr( (string) $link ), esc_url( get_pagenum_link( $link ) ), esc_html( (string) $link ) );
+			ic_epc_archive_page_tile( $link, $current_page, $class_name );
 		}
 		if ( ! in_array( $max, $links, true ) ) {
 			if ( ! in_array( $max - 1, $links, true ) ) {
-				echo '<li class="nav-dots">...</li>' . "\n";
+				echo '<li class="nav-dots" aria-hidden="true">...</li>' . "\n";
 			}
 			$class_name = $current_page === $max ? 'active last-num' : 'last-num';
-			printf( '<li class="%1$s" data-page="%2$s"><a href="%3$s">%4$s</a></li> ' . "\n", esc_attr( $class_name ), esc_attr( (string) $max ), esc_url( get_pagenum_link( $max ) ), esc_html( (string) $max ) );
+			ic_epc_archive_page_tile( $max, $current_page, $class_name );
 		}
 	} else {
 		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Prepared markup, not text: HTML assembled earlier in this scope, so escaping it here would print the tags.
 		echo $pre_page_buttons;
 	}
-	if ( get_next_posts_link( $names['next_products'], $max ) ) {
-		$next      = $current_page + 1;
-		$next_link = get_next_posts_link( '<span>' . esc_html( $names['next_products'] ) . '</span>', $max );
+	$next_link = ic_epc_archive_direction_link( 'next', $names['next_products'], $max, $clean ? $current_page : null );
+	if ( $next_link ) {
+		$next = $current_page + 1;
 		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Prepared markup, not text: a translated string that deliberately contains HTML, so it cannot be escaped wholesale; the values interpolated into it are escaped individually on this line.
 		printf( '<li class="next-page" data-page="%1$s">%2$s</li> ' . "\n", esc_attr( (string) $next ), $next_link );
 	}
 	echo '</ul></div>' . "\n";
 	wp_reset_postdata();
+}
+
+/**
+ * Prints a numbered EPC archive page link.
+ *
+ * @param int    $number Page number.
+ * @param int    $current Current page number.
+ * @param string $class_name List item classes.
+ */
+function ic_epc_archive_page_tile( $number, $current, $class_name ) {
+	/* translators: %s: Page number. */
+	$name = sprintf( __( 'Page %s', 'ecommerce-product-catalog' ), $number );
+	printf(
+		'<li class="%1$s" data-page="%2$s"><a href="%3$s" aria-label="%4$s"%5$s>%2$s</a></li> ' . "\n",
+		esc_attr( $class_name ),
+		esc_attr( (string) $number ),
+		esc_url( get_pagenum_link( $number ) ),
+		esc_attr( $name ),
+		$number === $current ? ' aria-current="page"' : ''
+	);
+}
+
+/**
+ * Builds a native previous or next link named independently of its visible label.
+ *
+ * @param string   $direction Link direction.
+ * @param string   $label Catalog Names label.
+ * @param int      $max Total pages.
+ * @param int|null $current Current page for an explicitly resolved Clean query.
+ * @return string|null
+ */
+function ic_epc_archive_direction_link( $direction, $label, $max, $current ) {
+	global $paged;
+	$previous    = 'previous' === $direction;
+	$link        = $previous ? 'get_previous_posts_link' : 'get_next_posts_link';
+	$filter      = $direction . '_posts_link_attributes';
+	$saved_paged = $paged;
+	$name        = static function ( $attrs ) use ( $previous, $label ) {
+		if ( preg_match( '/(?:^|\s)aria-(?:label|labelledby)\s*=/i', $attrs ) ) {
+			return $attrs;
+		}
+		$accessible_name = trim( (string) $label );
+		if ( '' === $accessible_name ) {
+			$accessible_name = $previous ? __( 'Previous page', 'ecommerce-product-catalog' ) : __( 'Next page', 'ecommerce-product-catalog' );
+		}
+		return $attrs . ( '' === $attrs ? '' : ' ' ) . 'aria-label="' . esc_attr( $accessible_name ) . '"';
+	};
+	try {
+		if ( null !== $current ) {
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Scope the native link builder to this query and restore immediately.
+			$paged = $current;
+		}
+		if ( ! $link( $label, $max ) ) {
+			return null;
+		}
+		add_filter( $filter, $name, PHP_INT_MAX );
+		return $link( '<span>' . esc_html( $label ) . '</span>', $max );
+	} finally {
+		remove_filter( $filter, $name, PHP_INT_MAX );
+		if ( null !== $current ) {
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the prior native link scope.
+			$paged = $saved_paged;
+		}
+	}
 }
 
 /**
@@ -1073,6 +1151,29 @@ function product_category_class( $category_id ) {
 	return apply_filters( 'product-category-class', '', $category_id );
 }
 
+/**
+ * Renders an accessible section heading when the visible label is suppressed.
+ *
+ * @param string $default_key Archive label key.
+ * @param string $label       Configured label, when appropriate.
+ */
+function ic_epc_hidden_catalog_header( $default_key, $label = '' ) {
+	if ( empty( $label ) ) {
+		$defaults = default_archive_names();
+		$label    = $defaults[ $default_key ];
+	}
+	echo '<h2 class="catalog-header ic-catalog-header-hidden">' . esc_html( wp_strip_all_tags( do_shortcode( $label ) ) ) . '</h2>';
+}
+
+add_action( 'register_catalog_styles', 'ic_epc_register_hidden_catalog_header_style' );
+
+/**
+ * Adds the screen-reader-only section heading style to the catalog stylesheet.
+ */
+function ic_epc_register_hidden_catalog_header_style() {
+	wp_add_inline_style( 'al_product_styles', '.catalog-header.ic-catalog-header-hidden{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;clip:rect(0,0,0,0);clip-path:inset(50%);overflow:hidden;white-space:nowrap;}' );
+}
+
 add_action( 'before_product_listing_category_list', 'product_list_categories_header' );
 
 /**
@@ -1085,7 +1186,11 @@ function product_list_categories_header() {
 		if ( get_product_listing_title() !== $title ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Prepared markup, not text: do_shortcode() output. Escaping it would print the tags instead of rendering them.
 			echo '<h2 class="catalog-header">' . do_shortcode( $archive_names['all_main_categories'] ) . '</h2>';
+			return;
 		}
+	}
+	if ( ! is_ic_shortcode_query() ) {
+		ic_epc_hidden_catalog_header( 'all_main_categories' );
 	}
 }
 
@@ -1100,6 +1205,8 @@ function category_list_subcategories_header() {
 		if ( ! empty( $archive_names['all_subcategories'] ) && ! is_ic_shortcode_query() ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Prepared markup, not text: do_shortcode() output. Escaping it would print the tags instead of rendering them.
 			echo '<h2 class="catalog-header">' . do_shortcode( $archive_names['all_subcategories'] ) . '</h2>';
+		} elseif ( empty( $archive_names['all_subcategories'] ) && ! is_ic_shortcode_query() ) {
+			ic_epc_hidden_catalog_header( 'all_subcategories' );
 		}
 	}
 }
@@ -1111,17 +1218,28 @@ add_action( 'before_product_list', 'product_list_header', 9 );
  */
 function product_list_header() {
 	$archive_names = get_archive_names();
-	if ( ( ! empty( $archive_names['all_products'] ) || ! empty( $archive_names['category_products'] ) ) && ! is_ic_shortcode_query() ) {
-		if ( is_ic_product_listing() && ! empty( $archive_names['all_products'] ) ) {
+	if ( is_ic_shortcode_query() ) {
+		return;
+	}
+	if ( is_ic_product_listing() ) {
+		if ( ! empty( $archive_names['all_products'] ) ) {
 			$title = do_shortcode( $archive_names['all_products'] );
 			if ( get_product_listing_title() !== $title ) {
 				// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Prepared markup, not text: HTML assembled earlier in this scope, so escaping it here would print the tags.
 				echo '<h2 class="catalog-header">' . $title . '</h2>';
+				return;
 			}
-		} elseif ( is_ic_taxonomy_page() && ! empty( $archive_names['category_products'] ) && is_ic_product_listing_showing_cats() ) {
+		}
+		ic_epc_hidden_catalog_header( 'all_products' );
+	} elseif ( is_ic_taxonomy_page() ) {
+		if ( ! empty( $archive_names['category_products'] ) && is_ic_product_listing_showing_cats() ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Prepared markup, not text: do_shortcode() output. Escaping it would print the tags instead of rendering them.
 			echo '<h2 class="catalog-header">' . do_shortcode( $archive_names['category_products'] ) . '</h2>';
+		} else {
+			ic_epc_hidden_catalog_header( 'category_products', $archive_names['category_products'] );
 		}
+	} elseif ( is_ic_product_search() ) {
+		ic_epc_hidden_catalog_header( 'all_products', $archive_names['all_products'] );
 	}
 }
 
@@ -1285,7 +1403,7 @@ function ic_get_theme_primary_sidebar() {
  */
 function get_related_products( $products_limit = null, $markup = false, $product_id = null ) {
 	if ( ! isset( $products_limit ) ) {
-		$products_limit = apply_filters( 'related_products_count', get_current_per_row() );
+		$products_limit = apply_filters( 'related_products_count', ic_epc_clean_is_product_render( $product_id ? $product_id : ic_get_product_id() ) ? 3 : get_current_per_row() );
 	}
 	if ( ! empty( $product_id ) ) {
 		$current_product_id = intval( $product_id );
@@ -1530,11 +1648,21 @@ function ic_product_listing_products( $archive_template, $multiple_settings ) {
 		$notfound_text = __( 'Sorry, but nothing matched your search terms. Please try again with some different keywords.', 'ecommerce-product-catalog' );
 		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Prepared markup, not text: the return value of the 'ic_catalog_not_found_message' filter, which extensions and themes legitimately use to inject their own HTML.
 		echo '<div class="product-list ' . product_list_class( $archive_template ) . '"><p>' . apply_filters( 'ic_catalog_not_found_message', $notfound_text ) . '</p></div>';
+		if ( 'clean-modern-grid' === $archive_template ) {
+			echo '<div class="ic-clean-search ' . esc_attr( design_schemes( 'box', 0 ) ) . '">';
+		}
 		product_search_form();
+		if ( 'clean-modern-grid' === $archive_template ) {
+			echo '</div>';
+		}
 		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Prepared markup, not text: the return value of the 'ic_catalog_not_found_content' filter, which extensions and themes legitimately use to inject their own HTML.
 		echo apply_filters( 'ic_catalog_not_found_content', ob_get_clean() );
 	} elseif ( is_product_filters_active() && ! more_products() ) {
-		show_product_sort_bar();
+		if ( 'clean-modern-grid' === $archive_template ) {
+			show_product_sort_bar( $archive_template );
+		} else {
+			show_product_sort_bar();
+		}
 		/* translators: 1: opening reset filters link, 2: closing reset filters link */
 		$notfound_filters_text = sprintf( __( 'Sorry, but nothing matched your search terms. Please try again with some different options or %1$sreset filters%2$s.', 'ecommerce-product-catalog' ), '<a href="' . esc_url( get_filters_bar_reset_url() ) . '">', '</a>' );
 		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Prepared markup, not text: the return value of the 'ic_catalog_not_found_filters_message' filter, which extensions and themes legitimately use to inject their own HTML.

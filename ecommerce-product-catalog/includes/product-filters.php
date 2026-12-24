@@ -272,6 +272,9 @@ function product_filter_element( $id, $what, $label, $css_class = null ) {
 		$attr = 'data-page="' . absint( wp_unslash( $_GET['page'] ) ) . '"';
 	}
 	$final_url = ic_filter_url( $what, $id );
+	if ( 'product_category' === $what && function_exists( 'ic_epc_clean_category_link_args' ) ) {
+		list( $css_class, $attr, $final_url ) = ic_epc_clean_category_link_args( $category_id, $css_class, $attr, $final_url );
+	}
 
 	return apply_filters( 'ic_category_filter_element', '<a class="' . $css_class . '" href="' . esc_url( $final_url ) . '" ' . $attr . '>' . $label . '</a>', $label, $category_id );
 }
@@ -301,7 +304,7 @@ function get_product_category_filter_element( $category, $posts = null, $show_co
 		$show_count = false;
 	}
 	if ( $count > 0 || ! $check_count ) {
-		$name = $category->name;
+		$name = has_filter( 'ic_epc_clean_category_link' ) ? esc_html( $category->name ) : $category->name;
 		if ( $show_count ) {
 			$name .= ' <span class="ic-catalog-category-count">(' . $count . ')</span>';
 		}

@@ -666,28 +666,3 @@ if ( ! function_exists( 'get_all_attribute_values' ) ) {
 	}
 
 }
-
-add_filter( 'wp_unique_term_slug', 'ic_wp_unique_slug_bug_fix', 10, 2 );
-
-function ic_wp_unique_slug_bug_fix( $slug, $term ) {
-	global $wpdb;
-	if ( ! empty( $term->term_id ) ) {
-		$query = $wpdb->prepare( "SELECT slug FROM $wpdb->terms WHERE slug = %s AND term_id != %d", $slug, $term->term_id );
-	} else {
-		$query = $wpdb->prepare( "SELECT slug FROM $wpdb->terms WHERE slug = %s", $slug );
-	}
-
-	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared -- WordPress exposes no taxonomy-independent API for this core slug uniqueness check; $query is prepared directly above.
-	if ( $wpdb->get_var( $query ) ) {
-		$num = 2;
-		do {
-			$alt_slug = $slug . "-$num";
-			++$num;
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- WordPress exposes no taxonomy-independent API for this core slug uniqueness check.
-			$slug_check = $wpdb->get_var( $wpdb->prepare( "SELECT slug FROM $wpdb->terms WHERE slug = %s", $alt_slug ) );
-		} while ( $slug_check );
-		$slug = $alt_slug;
-	}
-
-	return $slug;
-}

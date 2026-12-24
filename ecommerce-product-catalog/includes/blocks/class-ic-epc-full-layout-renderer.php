@@ -58,6 +58,11 @@ class IC_EPC_Full_Layout_Renderer {
 	 * @var array Active product render stack.
 	 */
 	private $active = array();
+	/** Per-body Clean projections, indexed by active render depth.
+	 *
+	 * @var array
+	 */
+	private $clean_projections = array();
 	/** Current PHP shell scopes.
 	 *
 	 * @var array Standard/custom PHP shell scope.
@@ -98,6 +103,9 @@ class IC_EPC_Full_Layout_Renderer {
 		add_filter( 'render_block_context', array( $this, 'block_context' ), 10, 3 );
 		add_filter( 'pre_render_block', array( $this, 'pre_render' ), PHP_INT_MAX, 3 );
 		add_filter( 'render_block', array( $this, 'rendered_block' ), 30, 2 );
+		foreach ( array( 'size', 'weight', 'sku', 'mpn' ) as $field ) {
+			add_filter( 'render_block_ic-epc/' . $field, array( $this, 'project_clean_field' ), PHP_INT_MAX, 2 );
+		}
 	}
 
 	/** Invalidate cached layout state for a product.
@@ -301,17 +309,37 @@ class IC_EPC_Full_Layout_Renderer {
 		try {
 			return $this->with_product(
 				$id,
-				static function () use ( $layout ) {
-					$level = ob_get_level();
+				function () use ( $layout, $id ) {
+					$level      = ob_get_level();
+					$depth      = count( $this->active );
+					$projection = null;
 					ob_start();
 					try {
 						IC_EPC_Full_Layout_Parts::late_style();
-						foreach ( $layout['blocks'] as $block ) {
+						$blocks = $layout['blocks'];
+						if ( ! is_admin() && 'clean-formatted' === get_product_page_settings()['template'] && function_exists( 'ic_epc_clean_body_context' ) ) {
+							$projection                        = (object) array(
+								'prefix'  => 'IC_EPC_CLEAN_' . wp_generate_uuid4() . '_',
+								'fields'  => array(),
+								'pending' => array(),
+								'flow'    => 0,
+							);
+							$this->clean_projections[ $depth ] = $projection;
+							$blocks                            = $this->mark_clean_fields( $blocks, $projection, 0 );
+						}
+						foreach ( $blocks as $block ) {
 							// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core block rendering returns prepared markup.
 							echo render_block( $block );
 						}
-						return ob_get_clean();
+						$html = ob_get_clean();
+						return $projection ? $this->expand_clean_fields( $html, $projection ) : $html;
 					} finally {
+						if ( $projection ) {
+							foreach ( $projection->pending as $marker ) {
+								ic_epc_clean_body_context( $id, 'pop' );
+							}
+							unset( $this->clean_projections[ $depth ] );
+						}
 						while ( ob_get_level() > $level ) {
 							ob_end_clean();
 						}
@@ -328,6 +356,114 @@ class IC_EPC_Full_Layout_Renderer {
 			array_pop( $this->description_stack );
 			array_pop( $this->replacement_stack );
 		}
+	}
+
+	/**
+	 * Mark resolved native fields without changing the WordPress block structure.
+	 *
+	 * @param array  $blocks Resolved runtime nodes.
+	 * @param object $projection Current Clean render.
+	 * @param int    $flow Authored sibling group, shared across neutral slots.
+	 * @return array Runtime nodes.
+	 */
+	private function mark_clean_fields( $blocks, $projection, $flow ) {
+		foreach ( $blocks as &$block ) {
+			$name   = $block['blockName'];
+			$part   = 'ic-epc/part' === $name ? ( $block['attrs']['partId'] ?? '' ) : 'epc/' . substr( (string) $name, 7 );
+			$native = 'ic-epc/' . substr( $part, 4 ) === $name;
+			if ( ( $native || 'ic-epc/part' === $name ) && in_array( $part, array( 'epc/size', 'epc/weight', 'epc/sku', 'epc/mpn' ), true ) ) {
+				$marker                        = $projection->prefix . count( $projection->fields ) . '_END';
+				$block['ic_epc_clean_field']   = $marker;
+				$projection->fields[ $marker ] = array(
+					'part' => $part,
+					'flow' => $flow,
+					'kind' => in_array( $part, array( 'epc/size', 'epc/weight' ), true ) ? 'tiles' : 'meta',
+					'html' => '',
+				);
+			} elseif ( ! empty( $block['innerBlocks'] ) ) {
+				$transparent          = IC_EPC_Full_Layout::LAYOUT_BLOCK === $name
+					|| ( 'ic-epc/part-slot' === $name && in_array( $block['attrs']['slot'] ?? '', array( 'price-area', 'after-price' ), true ) );
+				$block['innerBlocks'] = $this->mark_clean_fields( $block['innerBlocks'], $projection, $transparent ? $flow : ++$projection->flow );
+			}
+		}
+		return $blocks;
+	}
+
+	/**
+	 * Capture native markup after the ordinary block callback and close its scope.
+	 *
+	 * @param string $html Rendered content.
+	 * @param array  $block Runtime node.
+	 * @return string Render marker or ordinary content.
+	 */
+	public function project_clean_field( $html, $block ) {
+		$projection = $this->clean_projections[ count( $this->active ) ] ?? null;
+		$marker     = $block['ic_epc_clean_field'] ?? '';
+		if ( ! $projection || ! isset( $projection->pending[ $marker ] ) ) {
+			return $html;
+		}
+		unset( $projection->pending[ $marker ] );
+		ic_epc_clean_body_context( end( $this->active ), 'pop' );
+		return $this->capture_clean_field( $html, $projection, $marker );
+	}
+
+	/**
+	 * Keep only populated native field tables for the current projection.
+	 *
+	 * @param string $html Rendered content.
+	 * @param object $projection Current Clean render.
+	 * @param string $marker Runtime field marker.
+	 * @return string Marker for a populated field.
+	 */
+	private function capture_clean_field( $html, $projection, $marker ) {
+		$html = trim( $html );
+		if ( false === strpos( $html, '<table' ) ) {
+			return '';
+		}
+		$projection->fields[ $marker ]['html'] = $html;
+		return $marker;
+	}
+
+	/**
+	 * Join adjacent populated fields in the buffered output at their authored positions.
+	 *
+	 * @param string $html Rendered Clean body.
+	 * @param object $projection Current Clean render.
+	 * @return string Body with native tiles and identifier lines.
+	 */
+	private function expand_clean_fields( $html, $projection ) {
+		$pieces = preg_split( '/(' . preg_quote( $projection->prefix, '/' ) . '[0-9]+_END)/', $html, -1, PREG_SPLIT_DELIM_CAPTURE );
+		$seen   = array();
+		$output = '';
+		$group  = null;
+		$gap    = '';
+		foreach ( $pieces as $piece ) {
+			$field = $projection->fields[ $piece ] ?? null;
+			if ( $field ) {
+				if ( '' === $field['html'] || isset( $seen[ $field['flow'] ][ $field['part'] ] ) ) {
+					continue;
+				}
+				$seen[ $field['flow'] ][ $field['part'] ] = true;
+				$tiles                                    = 'tiles' === $field['kind'];
+				$join                                     = $group && $group['kind'] === $field['kind'] && $group['flow'] === $field['flow'];
+				if ( ! $join ) {
+					$output .= ( $group ? '</div>' : '' ) . $gap;
+					$output .= $tiles ? '<div class="ic-clean-attribute-tiles">' : '<div class="ic-clean-product-meta">';
+				} else {
+					$output .= $gap;
+				}
+				$output .= $tiles ? '<div class="ic-clean-measurement">' . $field['html'] . '</div>' : $field['html'];
+				$group   = $field;
+				$gap     = '';
+			} elseif ( $group && '' === trim( preg_replace( '/<!--.*?-->/s', '', $piece ) ) ) {
+				$gap .= $piece;
+			} else {
+				$output .= ( $group ? '</div>' : '' ) . $gap . $piece;
+				$group   = null;
+				$gap     = '';
+			}
+		}
+		return $output . ( $group ? '</div>' : '' ) . $gap;
 	}
 
 	/** Run under one product, restoring exact nested EPC and WP context keys.
@@ -596,6 +732,44 @@ class IC_EPC_Full_Layout_Renderer {
 	 * @return string|null Result or core rendering.
 	 */
 	public function pre_render( $content, $block, $parent ) {
+		$projection = $this->clean_projections[ count( $this->active ) ] ?? null;
+		$marker     = $block['ic_epc_clean_field'] ?? '';
+		if ( ! $projection || ! isset( $projection->fields[ $marker ] ) ) {
+			return $this->render_layout_part( $content, $block, $parent );
+		}
+
+		if ( null !== $content ) {
+			return $this->capture_clean_field( $content, $projection, $marker );
+		}
+		$id               = end( $this->active );
+		$scope            = ic_epc_clean_body_context( $id, 'push' );
+		$scope->measuring = true;
+		$defer            = false;
+		try {
+			$html = $this->render_layout_part( null, $block, $parent );
+			if ( null === $html ) {
+				// Let WP render the original native leaf with its original parent and filters.
+				$projection->pending[ $marker ] = true;
+				$defer                          = true;
+				return null;
+			}
+			return $this->capture_clean_field( $html, $projection, $marker );
+		} finally {
+			if ( ! $defer ) {
+				ic_epc_clean_body_context( $id, 'pop' );
+			}
+		}
+	}
+
+	/**
+	 * Dispatch EPC-owned shortcuts and let WordPress render the remaining nodes.
+	 *
+	 * @param string|null   $content Pre-rendered result.
+	 * @param array         $block Native node.
+	 * @param WP_Block|null $parent Parent.
+	 * @return string|null Result or core rendering.
+	 */
+	private function render_layout_part( $content, $block, $parent ) {
 		if ( null === $content && empty( $this->active ) && 'core/post-content' === $block['blockName'] ) {
 			$id = $this->generic_product( $parent->context['postId'] ?? 0 );
 			if ( $id ) {

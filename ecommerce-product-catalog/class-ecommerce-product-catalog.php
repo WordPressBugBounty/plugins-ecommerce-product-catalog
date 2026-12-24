@@ -179,7 +179,6 @@ final class eCommerce_Product_Catalog {
 			IC_EPC_VERSION,
 			true
 		);
-		wp_register_style( 'ic_chosen', AL_PLUGIN_BASE_PATH . 'js/chosen/chosen.css' . ic_filemtime( AL_BASE_PATH . '/js/chosen/chosen.css' ), array(), IC_EPC_VERSION );
 		wp_register_style(
 			'al_product_admin_styles',
 			AL_PLUGIN_BASE_PATH . 'css/al_product-admin.min.css' . ic_filemtime( AL_BASE_PATH . '/css/al_product-admin.min.css' ),
@@ -233,7 +232,6 @@ final class eCommerce_Product_Catalog {
 	 * @return void
 	 */
 	public function implecode_register_admin_styles() {
-		wp_register_style( 'ic_chosen', AL_PLUGIN_BASE_PATH . 'js/chosen/chosen.css' . ic_filemtime( AL_BASE_PATH . '/js/chosen/chosen.css' ), array(), IC_EPC_VERSION );
 		wp_register_style(
 			'al_product_admin_styles',
 			AL_PLUGIN_BASE_PATH . 'css/al_product-admin.min.css' . ic_filemtime( AL_BASE_PATH . '/css/al_product-admin.min.css' ),
@@ -245,7 +243,6 @@ final class eCommerce_Product_Catalog {
 		);
 		wp_register_script( 'jquery-validate', AL_PLUGIN_BASE_PATH . 'js/jquery-validate/jquery.validate.min.js' . ic_filemtime( AL_BASE_PATH . '/js/jquery-validate/jquery.validate.min.js' ), array( 'jquery' ), '1.19.5', true );
 		wp_register_script( 'jquery-validate-add', AL_PLUGIN_BASE_PATH . 'js/jquery-validate/additional-methods.min.js' . ic_filemtime( AL_BASE_PATH . '/js/jquery-validate/additional-methods.min.js' ), array( 'jquery-validate' ), '1.19.5', true );
-		wp_register_script( 'ic_chosen', AL_PLUGIN_BASE_PATH . 'js/chosen/chosen.jquery.js' . ic_filemtime( AL_BASE_PATH . '/js/chosen/chosen.jquery.js' ), array( 'jquery' ), IC_EPC_VERSION, true );
 		wp_register_script(
 			'al_product_admin-scripts',
 			AL_PLUGIN_BASE_PATH . 'js/admin-scripts.min.js' . ic_filemtime( AL_BASE_PATH . '/js/admin-scripts.min.js' ),

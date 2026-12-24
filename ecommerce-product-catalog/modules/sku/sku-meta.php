@@ -35,14 +35,15 @@ function ic_sku_ai_product_field( $fields, $post_type, $taxonomy ) {
 
 	$single_names  = get_single_names();
 	$fields['sku'] = array(
-		'type'             => 'meta',
-		'label'            => ! empty( $single_names['product_sku'] ) ? $single_names['product_sku'] : __( 'SKU', 'ecommerce-product-catalog' ),
+		'type'              => 'meta',
+		'label'             => ! empty( $single_names['product_sku'] ) ? $single_names['product_sku'] : __( 'SKU', 'ecommerce-product-catalog' ),
 		// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- This declaration binds SKU to its established product meta key.
-		'meta_key'         => '_sku',
-		'form_field'       => '_sku',
-		'input_selector'   => '[name="_sku"]',
-		'enhancement_mode' => 'preserve',
-		'default_enabled'  => true,
+		'meta_key'          => '_sku',
+		'form_field'        => '_sku',
+		'input_selector'    => '[name="_sku"]',
+		'enhancement_mode'  => 'preserve',
+		'default_enabled'   => true,
+		'source_identifier' => 'sku',
 	);
 
 	return $fields;

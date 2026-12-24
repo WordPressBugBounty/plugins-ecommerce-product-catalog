@@ -22,6 +22,7 @@ if ( function_exists( 'get_single_names' ) ) {
 	$single_names = get_single_names();
 }
 $product_id = function_exists( 'ic_get_product_id' ) ? ic_get_product_id() : get_the_ID();
+	$clean  = function_exists( 'ic_epc_clean_is_product_render' ) && ic_epc_clean_is_product_render( $product_id );
 if ( has_product_any_attributes( $product_id ) && function_exists( 'is_ic_attribute_table_visible' ) && is_ic_attribute_table_visible( $product_id ) ) {
 	$attributes_number = product_attributes_number();
 	if ( ! empty( $single_names['product_features'] ) ) {
@@ -41,13 +42,13 @@ if ( has_product_any_attributes( $product_id ) && function_exists( 'is_ic_attrib
 			<?php
 			for ( $i = 1; $i <= $attributes_number; $i++ ) {
 				$attribute_value = get_attribute_value( $i, $product_id );
-				if ( ! empty( $attribute_value ) ) {
+				if ( $clean ? ic_attribute_has_value( $attribute_value ) : ! empty( $attribute_value ) ) {
 					$label         = get_attribute_label( $i, $product_id );
 					$display_value = apply_filters( 'ic_catalog_attr_val_display', $attribute_value, $label, $i, $product_id );
 					$unit          = get_attribute_unit( $i, $product_id );
 					?>
 					<tr>
-						<td class="attribute-label-single <?php echo esc_attr( sanitize_title( $label . '-label' ) ); ?>"><?php echo esc_html( $label ); ?><?php do_action( 'ic_product_attribute_label_after', $label, $i, $product_id ); ?></td>
+						<?php echo $clean ? '<th scope="row"' : '<td'; ?> class="attribute-label-single <?php echo esc_attr( sanitize_title( $label . '-label' ) ); ?>"><?php echo esc_html( $label ); ?><?php do_action( 'ic_product_attribute_label_after', $label, $i, $product_id ); ?><?php echo $clean ? "</th>\n" : "</td>\n"; ?>
 						<td class="attribute-value-unit-single"><span
 									class="attribute-value-single <?php echo esc_attr( sanitize_title( $label . '-value' ) ); ?> <?php echo esc_attr( sanitize_title( $display_value ) ); ?>">
 									<?php

@@ -233,6 +233,24 @@ function ic_product_search_fix( $query ) {
 	}
 }
 
+add_action( 'parse_tax_query', 'ic_product_search_limit', 99 );
+
+/**
+ * Restores the catalog search limit after ordinary theme search limits.
+ *
+ * @param WP_Query $query Query instance.
+ */
+function ic_product_search_limit( $query ) {
+	if ( is_admin() || wp_doing_ajax() || ! $query->is_main_query() || ! is_ic_product_search( $query ) ) {
+		return;
+	}
+	if ( $query->get( 'nopaging' ) || -1 === (int) $query->get( 'posts_per_page' ) || -1 === (int) ( $query->query['posts_per_page'] ?? 0 ) || isset( $query->query['post__in'] ) || ! empty( $query->query['suppress_filters'] ) ) {
+		return;
+	}
+	$settings = get_multiple_settings();
+	$query->set( 'posts_per_page', $settings['archive_products_limit'] );
+}
+
 /**
  * Gets product terms with catalog-specific compatibility handling.
  *

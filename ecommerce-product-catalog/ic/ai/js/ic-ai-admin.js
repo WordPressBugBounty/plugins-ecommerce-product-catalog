@@ -461,6 +461,50 @@
 		].join('');
 	}
 
+	function sourceEvidenceHtml(evidence) {
+		var parts = [];
+
+		if (!evidence || typeof evidence !== 'object') {
+			return '';
+		}
+		if (evidence.label) {
+			parts.push(escapeHtml(evidence.label));
+		}
+		if (evidence.quote) {
+			parts.push('<q>' + escapeHtml(evidence.quote) + '</q>');
+		}
+
+		return parts.length ? '<span class="ic-ai-source-evidence">' + parts.join(' ') + '</span>' : '';
+	}
+
+	// One PDF fill row: today's preview row showing the value with its store unit, the PDF tag and the evidence line.
+	function renderSourceFillPreview(fill, config) {
+		return [
+			'<div class="ic-ai-preview-field ic-ai-source-row" data-field-key="', escapeHtml(fill.key), '">',
+			'<label><input type="checkbox" class="ic-ai-apply-toggle" checked="checked" /> ',
+			escapeHtml(config.label || fill.key),
+			' <span class="ic-ai-source-tag-sm">', escapeHtml(fill.tag || ''), '</span>',
+			'</label>',
+			'<textarea class="widefat ic-ai-preview-value" rows="4" readonly="readonly">', escapeHtml(String(fill.display != null ? fill.display : fill.value)), '</textarea>',
+			sourceEvidenceHtml(fill.evidence),
+			'</div>'
+		].join('');
+	}
+
+	// One choose-one row: a radio per value read from the PDF, "Leave empty" preselected.
+	function renderSourceChoice(choice, name) {
+		var html = '<div class="ic-ai-preview-field ic-ai-source-choice" data-field-key="' + sourceAttr(choice.key) + '" data-ic-ai-choice="' + sourceAttr(choice.key) + '">';
+
+		html += '<p class="ic-ai-source-choice-label">' + escapeHtml(choice.label || choice.key) + ' <span class="ic-ai-source-tag-sm">' + escapeHtml(choice.tag || '') + '</span></p>';
+		html += '<p class="ic-ai-source-evidence">' + escapeHtml(choice.line || '') + '</p>';
+		$.each(choice.options, function (index, option) {
+			html += '<label class="ic-ai-source-option"><input type="radio" name="' + sourceAttr(name) + '" value="' + index + '" /> <span><strong>' + escapeHtml(String(option.display != null ? option.display : option.value)) + '</strong> ' + sourceEvidenceHtml(option.evidence) + '</span></label>';
+		});
+		html += '<label class="ic-ai-source-option"><input type="radio" name="' + sourceAttr(name) + '" value="" checked="checked" /> <span>' + escapeHtml(choice.leave || '') + '</span></label>';
+
+		return html + '</div>';
+	}
+
 	function normalizedPreviewPayload(payload) {
 		var normalized = {
 			fields: {},
@@ -480,20 +524,88 @@
 		return normalized;
 	}
 
+	// An AI suggestion with no visible content is never shown as applicable nor applied.
+	function isEmptySuggestion(value) {
+		var key;
+
+		if (value === null || value === undefined || value === false) {
+			return true;
+		}
+		if (Array.isArray(value)) {
+			for (key = 0; key < value.length; key++) {
+				if (!isEmptySuggestion(value[key])) {
+					return false;
+				}
+			}
+			return true;
+		}
+		if (typeof value === 'object') {
+			for (key in value) {
+				if (Object.prototype.hasOwnProperty.call(value, key) && !isEmptySuggestion(value[key])) {
+					return false;
+				}
+			}
+			return true;
+		}
+		if (typeof value !== 'string') {
+			return false;
+		}
+
+		return value.replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]*>/g, '').replace(/&nbsp;|&#160;|&#xa0;/gi, ' ').replace(/[\s\u00a0\u200b]+/g, '') === '';
+	}
+
 	function renderPreviewResults($results, payload) {
 		var previewPayload = normalizedPreviewPayload(payload);
 		var fields = previewPayload.fields;
 		var questions = normalizedQuestions(payload);
 		var fieldHtml = '';
 		var html = questions.length ? '<div class="ic-ai-question-box" aria-live="polite" aria-label="' + escapeHtml(icAIAdmin.messages.questionsButton) + '"></div>' : '';
+		var $docsBox = $results.closest('.ic-ai-metabox');
+		var docs = sourceBox($docsBox);
+		var fillConfigs = {};
+		var choices = {};
+
+		if (docs && payload && payload.source && payload.source.state && payload.source !== $docsBox.data('icAiSourceView')) {
+			renderSourceView($docsBox, payload.source);
+		}
+		if (docs && payload && payload.source && Array.isArray(payload.source.fills) && payload.source.fills.length) {
+			fields = $.extend({}, fields);
+			$.each(payload.source.fills, function (_, fill) {
+				if (!fill || !fill.key || !fill.config || Object.prototype.hasOwnProperty.call(fields, fill.key) || icAIAdmin.fields[fill.key]) {
+					return;
+				}
+				fillConfigs[fill.key] = $.extend({}, fill.config, { label: fill.label || fill.config.label });
+				fields[fill.key] = String(fill.value);
+				fieldHtml += fill.tag ? renderSourceFillPreview(fill, fillConfigs[fill.key]) : renderFieldPreview(fill.key, fillConfigs[fill.key], fields[fill.key]);
+			});
+		}
+		if (docs && payload && payload.source && Array.isArray(payload.source.choices) && payload.source.choices.length) {
+			$.each(payload.source.choices, function (_, choice) {
+				if (!choice || !choice.key || !choice.config || !Array.isArray(choice.options) || !choice.options.length || Object.prototype.hasOwnProperty.call(fields, choice.key) || Object.prototype.hasOwnProperty.call(choices, choice.key) || icAIAdmin.fields[choice.key]) {
+					return;
+				}
+				choices[choice.key] = {
+					config: $.extend({}, choice.config, { label: choice.label || choice.config.label }),
+					options: choice.options
+				};
+				fieldHtml += renderSourceChoice(choice, 'ic-ai-source-choice-' + choice.key);
+			});
+		}
 
 		$.each(fields, function (fieldKey, value) {
-			if (!icAIAdmin.fields[fieldKey]) {
+			if (!icAIAdmin.fields[fieldKey] || isEmptySuggestion(value)) {
 				return;
 			}
 
 			fieldHtml += renderFieldPreview(fieldKey, icAIAdmin.fields[fieldKey], value);
 		});
+		$results.data('aiSourceFills', fillConfigs).data('aiSourceChoices', choices);
+		if (docs) {
+			$results.data('icAiPayload', payload || null);
+		}
+		if (docs && fieldHtml) {
+			fieldHtml = '<p class="ic-ai-source-section">' + escapeHtml(sourceText('suggestions')) + '</p>' + fieldHtml;
+		}
 
 		if (!fieldHtml && !questions.length) {
 			html = '<p class="description">' + escapeHtml(icAIAdmin.messages.noSuggestions) + '</p>';
@@ -505,6 +617,9 @@
 		}
 
 		$results.data('aiFields', fields).data('aiMeta', previewPayload.meta).data('aiQuestions', questions).html(html);
+		if (docs) {
+			applySourceHierarchy($docsBox);
+		}
 
 		if (questions.length) {
 			var $questionBox = $results.children('.ic-ai-question-box').first();
@@ -599,11 +714,21 @@
 		var submitLabel = icAIAdmin.messages.questionSave;
 
 		html += '<p class="ic-ai-question-actions">';
-		html += '<button type="button" class="button button-primary ic-ai-question-next">' + escapeHtml( submitLabel ) + '</button> ';
+		html += '<button type="button" class="' + questionButtonClass($container) + ' ic-ai-question-next">' + escapeHtml( submitLabel ) + '</button> ';
 		html += '<button type="button" class="button ic-ai-question-skip">' + escapeHtml(icAIAdmin.messages.questionSkip) + '</button>';
 		html += '</p></div>';
 
 		$container.html(html);
+	}
+
+	// One blue button per box in docs mode: next to a PDF card (sidebar) or the datasheet panel (review page) the question buttons are white.
+	function questionButtonClass($container) {
+		var $card = $container.closest('.ic-ai-review-card');
+		var $box = $container.closest('.ic-ai-metabox');
+		var view = $box.data('icAiSourceView');
+		var white = $card.length ? $card.find('.ic-ai-source-review').length > 0 : (sourceBox($box) && !!view && !!view.card);
+
+		return white ? 'button button-secondary' : 'button button-primary';
 	}
 
 	function advanceQuestion($container, answerText) {
@@ -652,7 +777,7 @@
 		var refineLabel = icAIAdmin.messages.questionSubmit;
 		var disabled = answers ? '' : ' disabled="disabled"';
 		var usage = creditUsageHtml(icAIAdmin.messages.questionSubmitUsage);
-		$container.html('<div class="ic-ai-question-confirmation"><p class="description">' + escapeHtml(answers ? icAIAdmin.messages.answersReady : icAIAdmin.messages.error) + '</p><p class="ic-ai-question-actions"><button type="button" class="button button-primary ic-ai-question-refine-confirm"' + disabled + '>' + escapeHtml(refineLabel) + '</button> ' + (usage ? usage + ' ' : '') + '<button type="button" class="button ic-ai-question-reopen">' + escapeHtml(icAIAdmin.messages.questionsReopen) + '</button></p></div>');
+		$container.html('<div class="ic-ai-question-confirmation"><p class="description">' + escapeHtml(answers ? icAIAdmin.messages.answersReady : icAIAdmin.messages.error) + '</p><p class="ic-ai-question-actions"><button type="button" class="' + questionButtonClass($container) + ' ic-ai-question-refine-confirm"' + disabled + '>' + escapeHtml(refineLabel) + '</button> ' + (usage ? usage + ' ' : '') + '<button type="button" class="button ic-ai-question-reopen">' + escapeHtml(icAIAdmin.messages.questionsReopen) + '</button></p></div>');
 	}
 
 	function finishQuestionFlow($container, state) {
@@ -739,11 +864,12 @@
 		// snapshot captured when the box first opened. Review context keeps its own
 		// review_fields snapshot mechanism below (do not re-serialize #post there).
 		var formData = state.formData;
-		if ('review' !== (state.context || '') && ( $('#post').length || $('#edittag').length )) {
+		var $sourceMetabox = state.$results ? state.$results.closest('.ic-ai-metabox') : $();
+		if ('review' !== (state.context || '') && ( $('#post').length || $('#edittag').length || ( sourceBox($sourceMetabox) && $('form[class*="metabox-location-"]').length ) )) {
 			if (window.tinymce) {
 				tinymce.triggerSave();
 			}
-			formData = $('#post').length ? $('#post').serialize() : $('#edittag').serialize();
+			formData = editorFormData($sourceMetabox);
 		}
 
 		var saveOnly = reviewQuestionsSaveLocally( state );
@@ -792,6 +918,9 @@
 			}
 
 			var $results = state.$results;
+			if (response.data.source) {
+				renderSourceResponseView($container.closest('.ic-ai-metabox'), response.data);
+			}
 			if (!$results || !$results.length) {
 				$results = $container.closest('.ic-ai-review-card, .ic-ai-metabox').find('.ic-ai-preview-results').first();
 			}
@@ -808,6 +937,7 @@
 			window.location.reload();
 		}).fail(function (xhr) {
 			var data = xhr && xhr.responseJSON && xhr.responseJSON.data ? xhr.responseJSON.data : null;
+			renderSourceResponseView($container.closest('.ic-ai-metabox'), data);
 			renderAnswerSubmitError($container, state, data);
 		}).always(function () {
 			clearLoadingState($container);
@@ -1176,9 +1306,987 @@
 		return $.Deferred().resolve();
 	}
 
+	// Source document sidebar (documents plans only). Every string comes from the
+	// server view model (icAIAdmin.sourceDocument / AJAX `source`); nothing is worded here.
+	function sourceConfig() {
+		return icAIAdmin.sourceDocument && typeof icAIAdmin.sourceDocument === 'object' ? icAIAdmin.sourceDocument : null;
+	}
+
+	function sourceBox($box) {
+		return !!($box && $box.length && String($box.attr('data-source') || '') === '1' && sourceConfig());
+	}
+
+	// Edit-screen form data. The block editor has no #post form: a docs box then sends its meta box forms.
+	function editorFormData($box) {
+		if ($('#post').length) {
+			return $('#post').serialize();
+		}
+		if (sourceBox($box) && $('form[class*="metabox-location-"]').length) {
+			return $('form[class*="metabox-location-"]').serialize();
+		}
+		return $('#edittag').serialize();
+	}
+
+	function sourceText(key) {
+		var config = sourceConfig();
+
+		return config && config.messages && config.messages[key] ? String(config.messages[key]) : '';
+	}
+
+	// Attribute-safe escaping (escapeHtml() leaves quotes as they are).
+	function sourceAttr(value) {
+		return escapeHtml(value).replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+	}
+
+	function sourceActionHtml(action, label, extra) {
+		return '<button type="button" class="button-link ic-ai-source-link" data-action="' + sourceAttr(action) + '"' + (extra || '') + '>' + escapeHtml(label) + '</button>';
+	}
+
+	function sourceJoinActions(parts) {
+		return parts.join('<span class="ic-ai-source-sep" aria-hidden="true"> · </span>');
+	}
+
+	function sourceMessageHtml(message, view) {
+		var kinds = { ok: 'ok', warning: 'warning', info: 'info', error: 'error' };
+		var kind = message && kinds[message.kind] ? kinds[message.kind] : 'warning';
+		var links = [];
+		var buy = '';
+		var html;
+
+		if (!message || typeof message !== 'object') {
+			return '';
+		}
+		html = '<div class="ic-ai-source-msg ic-ai-source-msg-' + kind + '">';
+		if (message.head) {
+			html += '<p class="ic-ai-source-msg-head"><span class="ic-ai-source-msg-icon" aria-hidden="true">' + escapeHtml(message.icon || '') + '</span>' + escapeHtml(message.head) + '</p>';
+		}
+		$.each(Array.isArray(message.lines) ? message.lines : [], function (_, line) {
+			html += '<p>' + escapeHtml(line) + '</p>';
+		});
+		if (message.free && view && view.freeText) {
+			html += '<p class="ic-ai-source-free">' + escapeHtml(view.freeText) + '</p>';
+		}
+		$.each(Array.isArray(message.actions) ? message.actions : [], function (_, action) {
+			if (!action || !action.label) {
+				return;
+			}
+			if ('buy' === action.type) {
+				if (safeNavigationUrl(action.url)) {
+					buy = '<p class="ic-ai-source-buy"><a class="button button-secondary" href="' + sourceAttr(safeNavigationUrl(action.url)) + '">' + escapeHtml(action.label) + '</a></p>';
+				}
+				return;
+			}
+			// OQ-F: review-page actions with an href (Choose another PDF -> edit screen) are plain links.
+			if (action.href && safeNavigationUrl(action.href)) {
+				links.push('<a class="ic-ai-source-link" href="' + sourceAttr(safeNavigationUrl(action.href)) + '">' + escapeHtml(action.label) + '</a>');
+				return;
+			}
+			links.push(sourceActionHtml(action.type, action.label, action.selector ? ' data-selector="' + sourceAttr(action.selector) + '"' : ''));
+		});
+		if (links.length) {
+			html += '<p class="ic-ai-source-acts">' + sourceJoinActions(links) + '</p>';
+		}
+
+		return html + '</div>' + buy;
+	}
+
+	function sourceCostHtml(text) {
+		return '<span class="ic-ai-credit-usage">' + creditUsageContentHtml(text) + '</span>';
+	}
+
+	var sourcePrivacyCount = 0;
+
+	// SOURCE-PHASE6: the "How the PDF is handled" toggle of a card and its details block (closed unless open).
+	function sourcePrivacyHtml(privacy, open) {
+		var id = 'ic-ai-source-privacy-' + (++sourcePrivacyCount);
+		var lines = '';
+
+		$.each(Array.isArray(privacy.lines) ? privacy.lines : [], function (_, line) {
+			lines += '<p>' + escapeHtml(line) + '</p>';
+		});
+
+		return {
+			link: '<button type="button" class="button-link ic-ai-source-link ic-ai-source-privacy-toggle" data-action="privacy" aria-expanded="' + (open ? 'true' : 'false') + '" aria-controls="' + sourceAttr(id) + '">' + escapeHtml(open ? (privacy.hide || '') : (privacy.label || '')) + '</button>',
+			details: '<div class="ic-ai-source-privacy" id="' + sourceAttr(id) + '"' + (open ? '' : ' hidden') + '>' + lines + '</div>'
+		};
+	}
+
+	// The PDF card of a view (sidebar box and review panel).
+	function sourceCardHtml(view, readAgain, busy, privacyOpen) {
+		var card = view.card;
+		var links = [];
+		var privacy = card.privacy && !busy ? sourcePrivacyHtml(card.privacy, !!privacyOpen) : null;
+		var panel;
+
+		if (!busy) {
+			$.each(Array.isArray(card.links) ? card.links : [], function (_, link) {
+				if (readAgain && 'readAgain' === link.action) {
+					return;
+				}
+				links.push(sourceActionHtml(link.action, link.label));
+			});
+		}
+		panel = '<div class="ic-ai-source-card">';
+		panel += '<div class="ic-ai-source-card-top"><span class="ic-ai-source-tag" aria-hidden="true">' + escapeHtml(card.tag || '') + '</span>';
+		panel += '<span class="ic-ai-source-filename">' + escapeHtml(card.filename || '') + '</span>';
+		if (busy) {
+			panel += '<span class="ic-ai-source-badge ic-ai-source-badge-bl">' + escapeHtml(sourceText('badgeReading')) + '</span>';
+		} else if (card.badge) {
+			panel += '<span class="ic-ai-source-badge ic-ai-source-badge-' + sourceAttr(card.badge.tone || 'n') + '">' + escapeHtml(card.badge.text || '') + '</span>';
+		}
+		panel += '</div>';
+		if (links.length) {
+			panel += '<p class="ic-ai-source-links">' + sourceJoinActions(links) + '</p>';
+		}
+		if (card.hint && !busy && !view.message && !view.notice) {
+			panel += '<p class="ic-ai-source-hint">' + escapeHtml(card.hint) + (privacy ? ' ' + privacy.link : '') + '</p>';
+		} else if (privacy) {
+			panel += '<p class="ic-ai-source-hint">' + privacy.link + '</p>';
+		}
+
+		return panel + '</div>' + (privacy ? privacy.details : '');
+	}
+
+	function sourceMarkHtml(item) {
+		if (!item || ('same' !== item.mark && 'different' !== item.mark)) {
+			return '';
+		}
+
+		return ' <span class="ic-ai-source-mark ic-ai-source-mark-' + item.mark + '"><span aria-hidden="true">' + ('same' === item.mark ? '\u2713' : '\u2717') + '</span> ' + escapeHtml(item.markText || '') + '</span>';
+	}
+
+	// Identifier table: compare (G) and the review page's matched panel.
+	function sourceIdTableHtml(head, rows) {
+		var html = '<table class="ic-ai-source-idt"><thead><tr>';
+
+		$.each(Array.isArray(head) ? head : [], function (_, cell) {
+			html += '<th scope="col">' + escapeHtml(cell || '') + '</th>';
+		});
+		html += '</tr></thead><tbody>';
+		$.each(Array.isArray(rows) ? rows : [], function (_, row) {
+			html += '<tr><th scope="row">' + escapeHtml(row.label || '') + '</th><td>' + escapeHtml(row.product || '') + '</td><td>' + escapeHtml(row.pdf || '') + sourceMarkHtml(row) + '</td></tr>';
+		});
+
+		return html + '</tbody></table>';
+	}
+
+	// A card identifier; a same/different mark stays on one line with the value it marks.
+	function sourcePickIdHtml(id) {
+		var text = String(id.text || '');
+		var mark = sourceMarkHtml(id);
+		var cut = text.lastIndexOf(' ');
+
+		if (!mark) {
+			return escapeHtml(text);
+		}
+
+		return escapeHtml(text.slice(0, cut + 1)) + '<span class="ic-ai-source-keep">' + escapeHtml(text.slice(cut + 1)) + mark + '</span>';
+	}
+
+	// Decision of a PDF that wasn't used: compare (G) or pick a product (H, I).
+	function sourceDecisionHtml(decision) {
+		var html;
+
+		if (!decision || typeof decision !== 'object') {
+			return '';
+		}
+		html = '<div class="ic-ai-source-dec ic-ai-source-dec-' + ('pick' === decision.kind ? 'pick' : 'compare') + '">';
+		html += '<p class="ic-ai-source-dec-title">' + escapeHtml(decision.title || '') + '</p>';
+		if ('pick' === decision.kind) {
+			html += '<p class="ic-ai-source-pid">' + escapeHtml(decision.product || '') + '</p>';
+			$.each(Array.isArray(decision.cards) ? decision.cards : [], function (_, card) {
+				var ids = [];
+
+				$.each(Array.isArray(card.ids) ? card.ids : [], function (_, id) {
+					ids.push(sourcePickIdHtml(id));
+				});
+				html += '<label class="ic-ai-source-pick"><input type="radio" name="ic-ai-source-pick" value="' + sourceAttr(card.groupId || '') + '" data-use-label="' + sourceAttr(card.useLabel || '') + '" data-foot="' + sourceAttr(card.foot || '') + '" />';
+				html += '<span><span class="ic-ai-source-pick-name">' + escapeHtml(card.name || '') + '</span><span class="ic-ai-source-pick-ids">' + ids.join(decision.lines ? '<br>' : ' \u00b7 ') + '</span></span></label>';
+			});
+			html += '<p class="ic-ai-source-btns"><button type="button" class="button button-small ic-ai-source-use" data-action="' + ('checkPick' === decision.action ? 'checkPick' : 'usePick') + '" disabled="disabled">' + escapeHtml(decision.button || '') + '</button></p>';
+			html += '<p class="ic-ai-source-dec-foot">' + escapeHtml(decision.foot || '') + '</p>';
+			return html + '</div>';
+		}
+		html += sourceIdTableHtml(decision.head, decision.rows);
+		if (decision.foot) {
+			html += '<p class="ic-ai-source-dec-foot">' + escapeHtml(decision.foot) + '</p>';
+		}
+		$.each(Array.isArray(decision.actions) ? decision.actions : [], function (_, action) {
+			if (action.href && safeNavigationUrl(action.href)) {
+				// OQ-F: review-page Choose another PDF links to the edit screen.
+				html += '<div class="ic-ai-source-opt"><a class="button button-small" href="' + sourceAttr(safeNavigationUrl(action.href)) + '">' + escapeHtml(action.label || '') + '</a>';
+			} else {
+				html += '<div class="ic-ai-source-opt"><button type="button" class="button button-small" data-action="' + sourceAttr(action.type || '') + '">' + escapeHtml(action.label || '') + '</button>';
+			}
+			html += '<span class="ic-ai-source-opt-cost">' + escapeHtml(action.cost || '') + '</span></div>';
+		});
+
+		return html + '</div>';
+	}
+
+	// One blue button per docs box (boxes with a PDF card only): the decision's first
+	// button, else Apply when suggestions are listed, else the main button.
+	function applySourceHierarchy($box) {
+		var view = $box.data('icAiSourceView');
+		var $main = $box.find('.ic-ai-source-main');
+		var $apply = $box.find('.ic-ai-apply-selected');
+		var $decision = $box.find('.ic-ai-source-decision .ic-ai-source-dec');
+		var $questions = $box.find('.ic-ai-question-next, .ic-ai-question-refine-confirm');
+		var $checkApply = $box.find('.ic-ai-source-decision .ic-ai-check-apply');
+
+		if (!sourceBox($box) || !view || !view.card) {
+			if (sourceBox($box)) {
+				$questions.removeClass('button-secondary').addClass('button-primary');
+			}
+			return;
+		}
+		$questions.removeClass('button-primary').addClass('button-secondary');
+		// SOURCE-PHASE7B: Check against PDF is always white; an open check panel with Apply makes that Apply the blue one.
+		$box.find('.ic-ai-source-check-button').removeClass('button-primary').addClass('button-secondary');
+		if ($checkApply.length) {
+			$main.add($apply).add($decision.find('.button')).removeClass('button-primary').addClass('button-secondary');
+			$checkApply.removeClass('button-secondary').addClass('button-primary');
+		} else if ($decision.length) {
+			$main.add($apply).removeClass('button-primary').addClass('button-secondary');
+			$decision.find('.button').removeClass('button-primary').addClass('button-secondary').first().removeClass('button-secondary').addClass('button-primary');
+		} else if ($box.find('.ic-ai-preview-results .ic-ai-preview-field').length) {
+			$apply.removeClass('button-secondary').addClass('button-primary');
+			$main.removeClass('button-primary').addClass('button-secondary');
+		} else {
+			$main.removeClass('button-secondary').addClass('button-primary');
+		}
+	}
+
+	// Renders one docs box from a server view. opts.readAgain = state F, opts.busy = state D.
+	function renderSourceView($box, view, opts) {
+		var options = opts || {};
+		var readAgain = !!(options.readAgain && view && view.readAgain);
+		var busy = !!options.busy;
+		var checkBusy = !!options.checkBusy;
+		var panel = '';
+		var message = '';
+		var decision = '';
+		var checkPanel;
+		var $decision;
+
+		if (!view || typeof view !== 'object') {
+			return;
+		}
+		checkPanel = sourceCheckPanelState($box, view);
+		$box.find('.ic-ai-source-check').remove();
+		$box.data('icAiSourceView', view).data('icAiSourceReadAgain', readAgain);
+		if (view.lead) {
+			$box.find('.ic-ai-source-lead').text(view.lead);
+		}
+		if (view.card) {
+			panel = sourceCardHtml(view, readAgain, busy, !!$box.data('icAiSourcePrivacyOpen'));
+		} else if (view.drop) {
+			panel = '<button type="button" class="ic-ai-source-drop" data-action="choose"><span class="ic-ai-source-drop-title"><span aria-hidden="true">+ </span>' + escapeHtml(view.drop.title || '') + '</span><span class="ic-ai-source-drop-hint">' + escapeHtml(view.drop.hint || '') + '</span></button>';
+		}
+		$box.find('.ic-ai-source-notice').html(view.notice ? sourceMessageHtml(view.notice, view) : '');
+		$box.find('.ic-ai-source-panel').html(panel);
+		$box.find('.ic-ai-source-main').text(readAgain ? view.readAgain.label : (view.button ? view.button.label : '')).prop('disabled', busy);
+		$box.find('.ic-ai-source-cost').html(sourceCostHtml(readAgain ? view.readAgain.cost : view.cost));
+		$box.find('.ic-ai-source-cancel').remove();
+		if (readAgain && !busy) {
+			$box.find('.ic-ai-source-cost').after('<p class="ic-ai-source-cancel">' + sourceActionHtml('cancel', sourceText('cancel')) + '</p>');
+		}
+		if (busy) {
+			message = '<p class="ic-ai-source-progress"><span class="ic-ai-source-spinner" aria-hidden="true"></span>' + escapeHtml(sourceText('progress')) + '</p>';
+		} else if (checkBusy && view.check) {
+			// B: checking; the reading line only when the PDF is read first.
+			decision = '<p class="ic-ai-source-progress"><span class="ic-ai-source-spinner" aria-hidden="true"></span>' + escapeHtml(view.check.progress || '') + '</p>';
+			if ('extract' === view.check.operation && view.check.reading) {
+				decision += '<p class="ic-ai-check-reading">' + escapeHtml(view.check.reading) + '</p>';
+			}
+		} else if (checkPanel) {
+			// An open check panel replaces a Phase 5 decision in the slot above the buttons.
+			decision = sourceCheckPanelHtml(checkPanel, view);
+		} else if (view.decision) {
+			// A decision shows its message above it, before the main button.
+			decision = (view.message ? sourceMessageHtml(view.message, view) : '') + sourceDecisionHtml(view.decision);
+		} else if (options.checkMessage && view.message) {
+			// G, N and errors of a check show in the same slot as its results.
+			decision = sourceMessageHtml(view.message, view);
+		} else if (view.message) {
+			message = sourceMessageHtml(view.message, view);
+		}
+		$decision = $box.find('.ic-ai-source-decision');
+		if (decision && !$decision.length) {
+			$decision = $('<div class="ic-ai-source-decision"></div>').insertBefore($box.find('.ic-ai-source-action').first());
+		}
+		$decision.html(decision);
+		$box.find('.ic-ai-source-message').html(message);
+		if (view.check && view.card) {
+			$box.find('.ic-ai-source-action').first().prop('hidden', checkBusy).after(sourceCheckRowHtml(view.check));
+			$box.find('.ic-ai-source-check').prop('hidden', checkBusy);
+			sourceCheckButtonState($box, busy || checkBusy);
+		} else {
+			$box.find('.ic-ai-source-action').first().prop('hidden', false);
+		}
+		applySourceHierarchy($box);
+		applySitePause($box);
+	}
+
+	// SITE-ADDRESS: while the service refuses this site's changed address, every AI action of the box stays disabled.
+	function applySitePause($box) {
+		if (!$box.attr('data-ic-ai-site-paused')) {
+			return;
+		}
+		$box.find('.ic-ai-preview-button, .ic-ai-source-main, .ic-ai-source-check-button, [data-action="readAgain"]').prop('disabled', true);
+	}
+
+	// SITE-ADDRESS: shows the server-rendered pause block (A or A2) in every AI box and disables its actions.
+	function pauseForSiteAddress(html) {
+		$('.ic-ai-metabox').each(function () {
+			var $box = $(this);
+			var $block = $(html);
+
+			$box.attr('data-ic-ai-site-paused', '1');
+			if ($box.find('.ic-ai-site-address').length) {
+				$box.find('.ic-ai-site-address').replaceWith($block);
+			} else {
+				$block.insertAfter($box.children('p').first());
+			}
+			$box.find('.ic-ai-preview-results, .ic-ai-source-message').empty();
+			applySitePause($box);
+		});
+	}
+
+	// SOURCE-PHASE7B: the "Check against PDF" row; JS adds it after the main action row, never the server markup.
+	function sourceCheckRowHtml(check) {
+		return '<div class="ic-ai-source-check"><button type="button" class="button button-secondary ic-ai-source-check-button" data-action="check">' + escapeHtml(check.label || '') + '</button>' +
+			'<p class="ic-ai-source-cost">' + sourceCostHtml(check.cost || '') + '</p></div>';
+	}
+
+	// The open check panel of a render: a new view's panel opens it; the same view keeps it; any other view closes it.
+	function sourceCheckPanelState($box, view) {
+		var check = view && view.check && view.card ? view.check : null;
+		var retry;
+
+		if (!check) {
+			$box.removeData('icAiSourceCheckPanel');
+			return null;
+		}
+		if (view !== $box.data('icAiSourceView')) {
+			if (check.panel && typeof check.panel === 'object') {
+				$box.data('icAiSourceCheckPanel', check.panel);
+			} else {
+				$box.removeData('icAiSourceCheckPanel');
+			}
+			retry = Number(check.retryAfterMs || 0);
+			if (retry > 0) {
+				// G: disabled until the limit allows another check.
+				$box.data('icAiSourceCheckUntil', Math.max(Number($box.data('icAiSourceCheckUntil') || 0), Date.now() + retry));
+				window.clearTimeout($box.data('icAiSourceCheckTimer'));
+				$box.data('icAiSourceCheckTimer', window.setTimeout(function () {
+					$box.removeData('icAiSourceCheckTimer');
+					sourceCheckButtonState($box, !!$box.data('icAiSourceBusy') || !!$box.data('icAiSourceCheckBusy'));
+				}, retry));
+			}
+		}
+
+		return $box.data('icAiSourceCheckPanel') || null;
+	}
+
+	function sourceCheckButtonState($box, busy) {
+		var until = Number($box.data('icAiSourceCheckUntil') || 0);
+
+		$box.find('.ic-ai-source-check-button').prop('disabled', !!busy || Date.now() < until);
+	}
+
+	// A value with an optional bold part (the "Keep %s (this product)" radio keeps the product's value bold).
+	function sourceCheckStrongHtml(text, value) {
+		var full = String(text || '');
+		var part = String(value || '');
+		var at = part ? full.indexOf(part) : -1;
+
+		if (at < 0) {
+			return escapeHtml(full);
+		}
+
+		return escapeHtml(full.slice(0, at)) + '<strong>' + escapeHtml(part) + '</strong>' + escapeHtml(full.slice(at + part.length));
+	}
+
+	function sourceCheckValsHtml(item, labels, strong) {
+		return '<div class="ic-ai-check-vals"><span class="ic-ai-check-k">' + escapeHtml(labels.product || '') + '</span><span>' + escapeHtml(item.current || '') + '</span>' +
+			'<span class="ic-ai-check-k">' + escapeHtml(labels.pdf || '') + '</span><span' + (strong ? ' class="ic-ai-check-pv"' : '') + '>' + escapeHtml(item.pdf || '') + '</span></div>';
+	}
+
+	function sourceCheckNameHtml(item) {
+		return '<p class="ic-ai-check-name"><strong>' + escapeHtml(item.label || item.key || '') + '</strong>' + (item.tag ? ' <span class="ic-ai-source-tag-sm">' + escapeHtml(item.tag) + '</span>' : '') + '</p>';
+	}
+
+	// One result card: replace (never preselected), fill (ticked), several values (keep, leave or this product's PDF value preselected) or check yourself (read-only).
+	function sourceCheckCardHtml(item, type, labels) {
+		var key = String(item.key || '');
+		var on = 'replace' === type && item.control && item.control.checked;
+		var html = '<div class="ic-ai-check-card' + ('replace' === type || 'several' === type ? ' is-diff' : '') + (on ? ' is-on' : '') + '" data-key="' + sourceAttr(key) + '" data-type="' + sourceAttr(type) + '">';
+		var name = 'ic-ai-check-choice-' + key;
+		var keep;
+		var options;
+		var same = false;
+
+		html += sourceCheckNameHtml(item);
+		if ('several' === type) {
+			html += '<span class="ic-ai-source-evidence">' + escapeHtml(item.line || '') + '</span>';
+			options = Array.isArray(item.options) ? item.options : [];
+			$.each(options, function (_, option) {
+				same = same || !!(option && option.same);
+			});
+			if (!same) {
+				keep = item.keep && typeof item.keep === 'object' ? sourceCheckStrongHtml(item.keep.text, item.keep.value) : escapeHtml(item.leave || '');
+				html += '<label class="ic-ai-source-option"><input type="radio" name="' + sourceAttr(name) + '" value="" checked="checked" /> <span>' + keep + '</span></label>';
+			}
+			$.each(options, function (index, option) {
+				var shown = String(option.display != null ? option.display : option.value);
+
+				// This product's value is one of the PDF values: that option keeps it (value ""), marked and preselected.
+				html += option.same ? '<label class="ic-ai-source-option"><input type="radio" name="' + sourceAttr(name) + '" value="" checked="checked" /> <span>' + sourceCheckStrongHtml(option.text || shown, shown) + ' ' + sourceEvidenceHtml(option.evidence) + '</span></label>' :
+					'<label class="ic-ai-source-option"><input type="radio" name="' + sourceAttr(name) + '" value="' + index + '" /> <span><strong>' + escapeHtml(shown) + '</strong> ' + sourceEvidenceHtml(option.evidence) + '</span></label>';
+			});
+			return html + '</div>';
+		}
+		html += sourceCheckValsHtml(item, labels, 'manual' !== type);
+		html += sourceEvidenceHtml(item.evidence);
+		if ('manual' === type) {
+			return html + '<div class="ic-ai-check-why">' + escapeHtml(item.why || '') + '</div></div>';
+		}
+		html += '<label class="ic-ai-check-rep"><input type="checkbox" class="ic-ai-check-toggle" data-key="' + sourceAttr(key) + '"' + (item.control && item.control.checked ? ' checked="checked"' : '') + ' /> <span>' + escapeHtml(item.control ? item.control.label || '' : '') + '</span></label>';
+		if (item.will) {
+			html += '<div class="ic-ai-check-will"' + (on ? '' : ' hidden') + '>' + escapeHtml(item.will) + '</div>';
+		}
+
+		return html + '</div>';
+	}
+
+	// SOURCE-PHASE7B: the check results (C, E), a different product (F) or several products (H, I).
+	function sourceCheckPanelHtml(panel, view) {
+		var labels = panel.labels && typeof panel.labels === 'object' ? panel.labels : {};
+		var html = '<div class="ic-ai-check-panel ic-ai-check-panel-' + sourceAttr(String(panel.kind || 'C').toLowerCase()) + '">';
+
+		html += panel.message ? sourceMessageHtml(panel.message, view) : '';
+		html += panel.decision ? sourceDecisionHtml(panel.decision) : '';
+		$.each(Array.isArray(panel.sections) ? panel.sections : [], function (_, section) {
+			html += '<p class="ic-ai-source-section">' + escapeHtml(section.title || '') + ' <span class="ic-ai-check-count">(' + escapeHtml(String(section.count || 0)) + ')</span></p>';
+			$.each(Array.isArray(section.items) ? section.items : [], function (_, item) {
+				html += sourceCheckCardHtml(item, String(section.type || item.type || ''), labels);
+			});
+		});
+		$.each(Array.isArray(panel.lists) ? panel.lists : [], function (_, list) {
+			html += '<p class="ic-ai-source-section">' + escapeHtml(list.title || '') + ' <span class="ic-ai-check-count">(' + escapeHtml(String(list.count || 0)) + ')</span></p>';
+			html += '<p class="ic-ai-check-list">' + escapeHtml(list.items || '') + '</p>';
+		});
+		$.each(Array.isArray(panel.notes) ? panel.notes : [], function (_, note) {
+			// D: one warning line per field that was edited after the check.
+			html += '<p class="ic-ai-check-skip">' + escapeHtml(note) + '</p>';
+		});
+		if (panel.apply && panel.apply.label) {
+			html += '<p class="ic-ai-check-btns"><button type="button" class="button ic-ai-check-apply" data-action="checkApply">' + escapeHtml(panel.apply.label) + '</button></p>';
+			html += '<p class="ic-ai-check-cost">' + sourceCostHtml(panel.apply.cost || '') + '</p>';
+		}
+
+		return html + '</div>';
+	}
+
+	// C2: ticking a replacement marks its card and shows what will change; a PDF value picked for several values marks its card.
+	function sourceCheckToggled($input) {
+		var $card = $input.closest('.ic-ai-check-card');
+
+		if ($input.is(':checkbox')) {
+			if ('replace' === String($card.attr('data-type') || '')) {
+				$card.toggleClass('is-on', $input.prop('checked'));
+				$card.find('.ic-ai-check-will').prop('hidden', !$input.prop('checked'));
+			}
+			return;
+		}
+		$card.toggleClass('is-on', '' !== String($card.find('input[type="radio"]:checked').val() || ''));
+	}
+
+	// Check against PDF: classify with the stored facts (no file) or extract; polls a 202 job, never retries itself.
+	function startSourceCheck($box, jobId) {
+		var view = $box.data('icAiSourceView');
+		var polls = Number($box.data('icAiSourceCheckPolls') || 0);
+		var data;
+		var failed = function (message) {
+			$box.removeData('icAiSourceCheckBusy').removeData('icAiSourceCheckPolls');
+			renderSourceView($box, $box.data('icAiSourceView'));
+			$box.find('.ic-ai-source-decision').html('<p class="notice notice-error inline">' + escapeHtml(message || icAIAdmin.messages.error) + '</p>');
+			applySourceHierarchy($box);
+		};
+
+		if (!view || !view.check) {
+			return;
+		}
+		if (!jobId) {
+			if (window.tinymce) {
+				tinymce.triggerSave();
+			}
+			polls = 0;
+			$box.data('icAiSourceCheckForm', editorFormData($box));
+		}
+		$box.data('icAiSourceCheckBusy', true).data('icAiSourceCheckPolls', polls);
+		$box.removeData('icAiSourceCheckPanel');
+		renderSourceView($box, view, { checkBusy: true });
+		data = {
+			action: 'ic_ai_source_check',
+			nonce: icAIAdmin.nonce,
+			target_key: targetKey($box.data('target-key')),
+			object_id: icAIAdmin.postId,
+			form_data: String($box.data('icAiSourceCheckForm') || ''),
+			expected_credits: Number(view.check.predicted) || 0
+		};
+		if (jobId) {
+			data.job_id = jobId;
+		}
+
+		return $.post(icAIAdmin.ajaxUrl, data).done(function (response) {
+			var payload = response && response.success && response.data ? response.data : null;
+
+			if (payload && payload.pending && payload.job_id) {
+				if (polls >= 60) {
+					failed();
+					return;
+				}
+				$box.data('icAiSourceCheckPolls', polls + 1);
+				window.setTimeout(function () {
+					startSourceCheck($box, String(payload.job_id));
+				}, Math.max(1, Number(payload.poll_after) || 2) * 1000);
+				return;
+			}
+			if (!payload || !payload.source) {
+				failed();
+				return;
+			}
+			$box.removeData('icAiSourceCheckBusy').removeData('icAiSourceCheckPolls');
+			renderSourceView($box, payload.source);
+		}).fail(function (xhr) {
+			var body = xhr && xhr.responseJSON && xhr.responseJSON.data ? xhr.responseJSON.data : null;
+			var next = body && body.source ? body.source : null;
+
+			if (!next || !body.source_error) {
+				if (next) {
+					renderSourceView($box, next);
+				}
+				failed(body && body.message ? body.message : '');
+				return;
+			}
+			$box.removeData('icAiSourceCheckBusy').removeData('icAiSourceCheckPolls');
+			renderSourceView($box, $.extend({}, next, 'L' === body.source_error.state ? { notice: body.source_error } : { message: body.source_error }), { checkMessage: true });
+		});
+	}
+
+	// SOURCE-PHASE7B: Apply selected changes (0 credits). Only keys and option indexes are sent; the server
+	// takes the values from the stored facts, re-checks each field against the form and answers with D.
+	// One content-free feedback event per successful Apply click that showed PDF facts: one POST, never
+	// retried, sent only when the service takes them. done() runs after the response or after 2000 ms.
+	function sendSourceFeedback(params, done) {
+		var called = false;
+		var finish = function () {
+			if (!called) {
+				called = true;
+				if ('function' === typeof done) {
+					done();
+				}
+			}
+		};
+
+		if (!icAIAdmin.sourceDocument || !icAIAdmin.sourceDocument.feedback || !params || !params.decisions || $.isEmptyObject(params.decisions)) {
+			finish();
+			return;
+		}
+		window.setTimeout(finish, 2000);
+		$.post(icAIAdmin.ajaxUrl, {
+			action: 'ic_ai_source_feedback',
+			nonce: icAIAdmin.nonce,
+			target_key: params.targetKey,
+			object_id: params.objectId,
+			operation: params.operation,
+			surface: params.surface,
+			decisions: params.decisions,
+			statuses: params.statuses || {}
+		}).always(finish);
+	}
+
+	// Decisions of the PDF facts shown in one check panel: {decisions: key => applied|rejected|kept|skipped, statuses}.
+	function sourceCheckDecisions(rows, applied, skipped) {
+		var out = { decisions: {}, statuses: {} };
+
+		$.each(rows, function (_, row) {
+			var decision = row.picked ? 'applied' : ('several' === row.type ? 'kept' : 'rejected');
+
+			if (row.picked && -1 !== $.inArray(row.key, skipped)) {
+				decision = 'skipped';
+			} else if (row.picked && applied && -1 === $.inArray(row.key, applied)) {
+				return;
+			}
+			out.decisions[row.key] = decision;
+			out.statuses[row.key] = 'replace' === row.type ? 'conflict' : ('several' === row.type ? 'ambiguous' : 'fill');
+		});
+
+		return out;
+	}
+
+	function applySourceCheck($box) {
+		var view = $box.data('icAiSourceView');
+		var panel = $box.data('icAiSourceCheckPanel');
+		var $slot = $box.find('.ic-ai-source-decision');
+		var data;
+		var error = function (message) {
+			var $where = $box.find('.ic-ai-source-decision');
+
+			($where.length ? $where : $box.find('.ic-ai-source-message')).append('<p class="notice notice-error inline ic-ai-check-error">' + escapeHtml(message || icAIAdmin.messages.error) + '</p>');
+		};
+
+		if (!view || !view.check || !panel) {
+			return;
+		}
+		if (window.tinymce) {
+			tinymce.triggerSave();
+		}
+		data = {
+			action: 'ic_ai_source_check_apply',
+			nonce: icAIAdmin.nonce,
+			target_key: targetKey($box.data('target-key')),
+			object_id: icAIAdmin.postId,
+			context: 'sidebar',
+			basis: String(panel.basis || ''),
+			form_data: editorFormData($box),
+			replace: [],
+			fill: [],
+			choice: {}
+		};
+		var rows = [];
+
+		$slot.find('.ic-ai-check-card').each(function () {
+			var $card = $(this);
+			var key = String($card.attr('data-key') || '');
+			var type = String($card.attr('data-type') || '');
+			var picked;
+
+			if (!key || 'manual' === type) {
+				return;
+			}
+			if ('several' === type) {
+				picked = String($card.find('input[type="radio"]:checked').val() || '');
+				data.choice[key] = /^[0-9]+$/.test(picked) ? picked : 'keep';
+				rows.push({ key: key, type: type, picked: /^[0-9]+$/.test(picked) });
+				return;
+			}
+			if ($card.find('input.ic-ai-check-toggle').is(':checked')) {
+				data[('replace' === type ? 'replace' : 'fill')].push(key);
+				rows.push({ key: key, type: type, picked: true });
+				return;
+			}
+			rows.push({ key: key, type: type, picked: false });
+		});
+		$slot.find('.ic-ai-check-error').remove();
+		$slot.find('.ic-ai-check-apply').prop('disabled', true);
+
+		return $.post(icAIAdmin.ajaxUrl, data).done(function (response) {
+			var payload = response && response.success && response.data ? response.data : null;
+			var requests = [];
+
+			if (!payload || !payload.source) {
+				$slot.find('.ic-ai-check-apply').prop('disabled', false);
+				error();
+				return;
+			}
+			var applied = [];
+
+			$.each(Array.isArray(payload.apply) ? payload.apply : [], function (_, item) {
+				if (item && item.key && item.config) {
+					applied.push(String(item.key));
+					requests.push(applyField(String(item.key), item.config, item.value));
+				}
+			});
+			$.when.apply($, requests).done(function () {
+				renderSourceView($box, payload.source);
+				sendSourceFeedback($.extend({
+					targetKey: data.target_key,
+					objectId: data.object_id,
+					operation: 'classify',
+					surface: 'sidebar'
+				}, sourceCheckDecisions(rows, applied, Array.isArray(payload.skipped_keys) ? payload.skipped_keys.map(String) : [])));
+			}).fail(function () {
+				renderSourceView($box, payload.source);
+				error();
+			});
+		}).fail(function (xhr) {
+			var body = xhr && xhr.responseJSON && xhr.responseJSON.data ? xhr.responseJSON.data : null;
+
+			if (body && body.source) {
+				renderSourceView($box, body.source);
+			} else {
+				$slot.find('.ic-ai-check-apply').prop('disabled', false);
+			}
+			error(body && body.message ? body.message : '');
+		});
+	}
+
+	// Source parameters of the next Enhance click in a docs box ({} outside docs mode or without a PDF).
+	function sourceRequestParams($box, mode) {
+		var view = $box.data('icAiSourceView');
+		var readAgain = !!$box.data('icAiSourceReadAgain');
+
+		if (!sourceBox($box) || !view || !view.card) {
+			return {};
+		}
+		if ('skip' === mode) {
+			return { source_mode: 'skip', source_intent: 'enhance', source_expected_credits: view.costs ? Number(view.costs.enhance || 1) : 1 };
+		}
+
+		return {
+			source_mode: '',
+			source_intent: readAgain ? 'analyze_again' : (view.button && 'analyze_again' === view.button.intent ? 'analyze_again' : 'enhance'),
+			source_expected_credits: Number(readAgain ? view.readAgain.predicted : view.button.predicted) || 0
+		};
+	}
+
+	function sourceFillConfig($results, fieldKey) {
+		var configs = $results.data('aiSourceFills') || {};
+
+		return Object.prototype.hasOwnProperty.call(configs, fieldKey) ? configs[fieldKey] : null;
+	}
+
+	function sourcePost($box, action, extra) {
+		var view = $box.data('icAiSourceView');
+
+		$box.find('.ic-ai-source-panel :button, .ic-ai-source-main').prop('disabled', true);
+
+		return $.post(icAIAdmin.ajaxUrl, $.extend({
+			action: action,
+			nonce: icAIAdmin.nonce,
+			target_key: targetKey($box.data('target-key')),
+			object_id: icAIAdmin.postId
+		}, extra || {})).done(function (response) {
+			if (response && response.success && response.data && response.data.source) {
+				renderSourceView($box, response.data.source);
+				return;
+			}
+			renderSourceView($box, view);
+		}).fail(function (xhr) {
+			var data = xhr && xhr.responseJSON && xhr.responseJSON.data ? xhr.responseJSON.data : null;
+			var next = data && data.source ? data.source : view;
+
+			if (data && data.source_notice && next) {
+				next = $.extend({}, next, { notice: data.source_notice });
+			}
+			if (next) {
+				renderSourceView($box, next);
+			}
+			if (!data || !data.source_notice) {
+				$box.find('.ic-ai-source-notice').html('<p class="notice notice-error inline">' + escapeHtml(data && data.message ? data.message : icAIAdmin.messages.error) + '</p>');
+			}
+		}).always(function () {
+			$box.find('.ic-ai-source-panel :button').prop('disabled', false);
+			if (!$box.data('icAiSourceBusy')) {
+				$box.find('.ic-ai-source-main').prop('disabled', false);
+			}
+		});
+	}
+
+	// Opens the PDF media frame of a docs box or review panel; onSelect(attachmentId) defaults to the sidebar attach.
+	function openSourceMedia($box, onSelect) {
+		var frame = $box.data('icAiSourceFrame');
+
+		if (!window.wp || !wp.media) {
+			return;
+		}
+		if (!frame) {
+			frame = wp.media({
+				title: sourceText('addTitle'),
+				library: { type: 'application/pdf' },
+				multiple: false
+			});
+			frame.on('select', function () {
+				var attachment = frame.state().get('selection').first();
+
+				if (attachment && attachment.get('id')) {
+					if (onSelect) {
+						onSelect(attachment.get('id'));
+						return;
+					}
+					sourcePost($box, 'ic_ai_source_document_attach', { attachment_id: attachment.get('id') });
+				}
+			});
+			$box.data('icAiSourceFrame', frame);
+		}
+		frame.open();
+	}
+
+	// Use this PDF anyway / Use <name> / Undo in a docs box: no AI call, no credit.
+	// context 'check': Check with this PDF anyway / a picked product in the check panel (the response opens C).
+	function sourceOverride($box, overrideAction, groupId, context) {
+		var view = $box.data('icAiSourceView');
+		var $results = $box.find('.ic-ai-preview-results');
+
+		$box.find('.ic-ai-source-decision :button, .ic-ai-source-message :button, .ic-ai-source-main').prop('disabled', true);
+
+		var request = {
+			action: 'ic_ai_source_identity_override',
+			nonce: icAIAdmin.nonce,
+			target_key: targetKey($box.data('target-key')),
+			object_id: icAIAdmin.postId,
+			override_action: overrideAction,
+			group_id: groupId || ''
+		};
+
+		if (context) {
+			request.context = context;
+		}
+
+		return $.post(icAIAdmin.ajaxUrl, request).done(function (response) {
+			var payload = $results.data('icAiPayload') || icAIAdmin.savedPreview || null;
+
+			if (!response || !response.success || !response.data || !response.data.source) {
+				renderSourceView($box, view);
+				$box.find('.ic-ai-source-message').html('<p class="notice notice-error inline">' + escapeHtml(icAIAdmin.messages.error) + '</p>');
+				return;
+			}
+			renderSourceView($box, response.data.source);
+			if ('check' !== context && payload && typeof payload === 'object') {
+				renderPreviewResults($results, $.extend({}, payload, { source: response.data.source }));
+			}
+		}).fail(function (xhr) {
+			var data = xhr && xhr.responseJSON && xhr.responseJSON.data ? xhr.responseJSON.data : null;
+
+			renderSourceView($box, data && data.source ? data.source : view);
+			$box.find('.ic-ai-source-message').html('<p class="notice notice-error inline">' + escapeHtml(icAIAdmin.messages.error) + '</p>');
+		}).always(function () {
+			$box.find('.ic-ai-source-message :button, .ic-ai-source-main').prop('disabled', false);
+			$box.find('.ic-ai-source-decision :button').not('.ic-ai-source-use').prop('disabled', false);
+			$box.find('.ic-ai-source-decision .ic-ai-source-use').prop('disabled', !$box.find('.ic-ai-source-decision input[name="ic-ai-source-pick"]:checked').length);
+		});
+	}
+
+	// Picking a card enables its button, names the product and shows how many fields it fills.
+	function sourcePickChanged($input) {
+		var $dec = $input.closest('.ic-ai-source-dec');
+
+		$dec.find('.ic-ai-source-pick').removeClass('is-picked');
+		$input.closest('.ic-ai-source-pick').addClass('is-picked');
+		$dec.find('.ic-ai-source-use').prop('disabled', false).text(String($input.attr('data-use-label') || ''));
+		$dec.find('.ic-ai-source-dec-foot').text(String($input.attr('data-foot') || ''));
+	}
+
+	// Renders the source view (and a mapped source error) of a clarifying-answers response in its metabox.
+	function renderSourceResponseView($box, data) {
+		var view;
+
+		if (!$box || !$box.length || !sourceBox($box) || !data || !data.source) {
+			return;
+		}
+		view = data.source;
+		if (data.source_error) {
+			view = $.extend({}, view, 'L' === data.source_error.state ? { notice: data.source_error } : { message: data.source_error });
+		}
+		renderSourceView($box, view);
+	}
+
+	function startSourceEnhance($box, mode) {
+		var formData;
+
+		if (window.tinymce) {
+			tinymce.triggerSave();
+		}
+		formData = editorFormData($box);
+		$box.data('icAiSourceParams', sourceRequestParams($box, mode));
+		clearQueuedRetry($box, false);
+		submitPreviewRequest($box, formData);
+	}
+
+	function bindSourceInteractions() {
+		$('.ic-ai-metabox[data-source="1"]').each(function () {
+			var $box = $(this);
+			var config = sourceConfig();
+
+			if (config && config.view) {
+				renderSourceView($box, config.view);
+			}
+		});
+
+		$(document).on('click', '.ic-ai-metabox[data-source="1"] [data-action]', function (event) {
+			var $box = $(this).closest('.ic-ai-metabox');
+			var action = String($(this).attr('data-action') || '');
+			var view = $box.data('icAiSourceView');
+			var $target;
+
+			if (!sourceBox($box) || !view) {
+				return;
+			}
+			event.preventDefault();
+			if ('choose' === action) {
+				openSourceMedia($box);
+			} else if ('remove' === action) {
+				sourcePost($box, 'ic_ai_source_document_remove');
+			} else if ('privacy' === action) {
+				// The open state lives on the box, so it survives re-renders on this page and is closed on page load.
+				$box.data('icAiSourcePrivacyOpen', !$box.data('icAiSourcePrivacyOpen'));
+				$target = $(document.getElementById(String($(this).attr('aria-controls') || '')));
+				$target.prop('hidden', !$box.data('icAiSourcePrivacyOpen'));
+				$(this).attr('aria-expanded', $box.data('icAiSourcePrivacyOpen') ? 'true' : 'false').text(view.card && view.card.privacy ? String($box.data('icAiSourcePrivacyOpen') ? view.card.privacy.hide || '' : view.card.privacy.label || '') : '');
+			} else if ('readAgain' === action) {
+				renderSourceView($box, view, { readAgain: true });
+				$box.find('.ic-ai-source-main').trigger('focus');
+			} else if ('cancel' === action) {
+				renderSourceView($box, view);
+				$box.find('.ic-ai-source-main').trigger('focus');
+			} else if ('chooseValue' === action) {
+				$target = $box.find('[data-ic-ai-choice]').first();
+				if ($target.length) {
+					if ($target[0].scrollIntoView) {
+						$target[0].scrollIntoView({ block: 'center' });
+					}
+					$target.find('input[type="radio"]').first().trigger('focus');
+				}
+			} else if ('goField' === action) {
+				$target = $(String($(this).attr('data-selector') || '')).first();
+				if ($target.length) {
+					$target.trigger('focus');
+					if ($target[0].scrollIntoView) {
+						$target[0].scrollIntoView({ block: 'center' });
+					}
+				}
+			} else if ('without' === action || 'withoutPdf' === action) {
+				startSourceEnhance($box, 'skip');
+			} else if ('useAnyway' === action) {
+				sourceOverride($box, 'use', '');
+			} else if ('usePick' === action) {
+				sourceOverride($box, 'use', String($box.find('.ic-ai-source-decision input[name="ic-ai-source-pick"]:checked').val() || ''));
+			} else if ('undo' === action) {
+				sourceOverride($box, 'undo', '');
+			} else if ('check' === action) {
+				startSourceCheck($box);
+			} else if ('checkDiff' === action && view.check && view.check.diff) {
+				// E3: opens C from the stored facts, without a request.
+				$box.data('icAiSourceCheckPanel', view.check.diff);
+				renderSourceView($box, view);
+			} else if ('checkApply' === action) {
+				applySourceCheck($box);
+			} else if ('checkAnyway' === action) {
+				sourceOverride($box, 'use', '', 'check');
+			} else if ('checkPick' === action) {
+				sourceOverride($box, 'use', String($box.find('.ic-ai-source-decision input[name="ic-ai-source-pick"]:checked').val() || ''), 'check');
+			}
+		});
+
+		$(document).on('change', '.ic-ai-source-dec input[name="ic-ai-source-pick"]', function () {
+			sourcePickChanged($(this));
+		});
+
+		$(document).on('change', '.ic-ai-metabox[data-source="1"] .ic-ai-check-card input', function () {
+			sourceCheckToggled($(this));
+		});
+	}
+
 	function submitPreviewRequest($box, formData, jobId) {
 		var $button = $box.find('.ic-ai-preview-button');
 		var $results = $box.find('.ic-ai-preview-results');
+		var docs = sourceBox($box);
+		var sourceParams = docs ? ($box.data('icAiSourceParams') || {}) : {};
+		var reading = docs && sourceParams.source_mode !== 'skip' && $box.data('icAiSourceView') && $box.data('icAiSourceView').costs && Number(sourceParams.source_expected_credits || 0) > Number($box.data('icAiSourceView').costs.enhance || 1);
+		var closesCheck = docs && !!$box.data('icAiSourceCheckPanel');
 		var requestData = {
 			action: 'ic_ai_preview_post',
 			nonce: icAIAdmin.nonce,
@@ -1190,9 +2298,26 @@
 			requestData.editor_type = icAIAdmin.editorType;
 		}
 
+		$.extend(requestData, sourceParams);
+
 		clearQueuedRetry($box, false);
+		if (closesCheck) {
+			// SOURCE-PHASE7B: Enhance closes an open check panel.
+			$box.removeData('icAiSourceCheckPanel');
+			if (!reading) {
+				renderSourceView($box, $box.data('icAiSourceView'));
+			}
+		}
 		$button.prop('disabled', true);
-		startLoadingState($results);
+		if (reading) {
+			$box.data('icAiSourceBusy', true);
+			// D keeps the clicked button's label and cost (Read again: "Read PDF Again & Enhance").
+			renderSourceView($box, $box.data('icAiSourceView'), { busy: true, readAgain: 'analyze_again' === sourceParams.source_intent });
+			clearLoadingState($results);
+			$results.empty();
+		} else {
+			startLoadingState($results);
+		}
 		if (jobId) {
 			requestData.job_id = jobId;
 		}
@@ -1201,6 +2326,10 @@
 			var payload = response && response.success && response.data ? response.data : null;
 
 			clearLoadingState($results);
+			if (docs) {
+				$box.removeData('icAiSourceBusy');
+				renderSourceView($box, payload && payload.source ? payload.source : $box.data('icAiSourceView'));
+			}
 
 			if (!payload || typeof payload !== 'object') {
 				$results.html('<p class="notice notice-error inline">' + escapeHtml(icAIAdmin.messages.error) + '</p>');
@@ -1211,12 +2340,26 @@
 		}).fail(function (xhr) {
 			var message = icAIAdmin.messages.error;
 			var data = xhr && xhr.responseJSON && xhr.responseJSON.data ? xhr.responseJSON.data : null;
+			var sourceView;
 
 			clearLoadingState($results);
 
 			if (data && data.queueable) {
 				renderQueuedRetry($box, $results, data, formData);
 				return;
+			}
+
+			if (docs) {
+				$box.removeData('icAiSourceBusy');
+				sourceView = data && data.source ? data.source : $box.data('icAiSourceView');
+				if (data && data.source_error && sourceView) {
+					sourceView = $.extend({}, sourceView, 'L' === data.source_error.state ? { notice: data.source_error } : { message: data.source_error });
+				}
+				renderSourceView($box, sourceView);
+				if (data && data.source_error) {
+					$results.empty();
+					return;
+				}
 			}
 
 			if (data && (data.license_flow || data.upgrade_url || data.buy_enhancements_url || data.plans)) {
@@ -1237,6 +2380,9 @@
 		}).always(function () {
 			clearLoadingState($results);
 			if (!$box.data('icAiQueuedRetry')) {
+				if (docs) {
+					$box.removeData('icAiSourceBusy');
+				}
 				$button.prop('disabled', false);
 			}
 		});
@@ -1805,10 +2951,32 @@
 			field_values: {}
 		};
 
+		var sourceFields = [];
+		var sourceChoices = {};
+		var hasChoice = false;
+
 		$form.find('.ic-ai-preview-field').each(function () {
 			var $field = $(this);
 			var fieldKey = String($field.data('field-key') || '');
+			var sourceKey = $field.attr('data-source-key');
+			var picked;
 
+			if ($field.is('[data-ic-ai-empty]')) {
+				return;
+			}
+			// PDF rows post only their keys (and the chosen option index); the server takes the values from the suggestion.
+			if (sourceKey) {
+				if ($field.is('[data-ic-ai-choice]')) {
+					picked = String($field.find('input[type="radio"]:checked').val() || '');
+					if (/^[0-9]+$/.test(picked)) {
+						sourceChoices[sourceKey] = picked;
+						hasChoice = true;
+					}
+				} else if ($field.find('.ic-ai-apply-toggle').is(':checked')) {
+					sourceFields.push(sourceKey);
+				}
+				return;
+			}
 			if (!fieldKey || !$field.find('.ic-ai-apply-toggle').is(':checked')) {
 				return;
 			}
@@ -1816,6 +2984,12 @@
 			payload.selected_fields.push(fieldKey);
 			payload.field_values[fieldKey] = savedPreviewFieldValue($field, fieldKey);
 		});
+		if (sourceFields.length) {
+			payload.source_fields = sourceFields;
+		}
+		if (hasChoice) {
+			payload.source_choices = sourceChoices;
+		}
 
 		return payload;
 	}
@@ -1890,8 +3064,21 @@
 		var postId = Number($form.data('object-id') || $form.data('post-id') || 0);
 		var postType = String($form.data('post-type') || icAIAdmin.postType || '');
 		var $feedback = $form.find('.ic-ai-preview-feedback').first();
+		var rechecked = false;
+		var pdfRows = [];
 
-		if (!payload.selected_fields.length) {
+		$form.find('.ic-ai-preview-field[data-source-key]').each(function () {
+			var $field = $(this);
+			var choice = $field.is('[data-ic-ai-choice]');
+
+			pdfRows.push({
+				key: String($field.attr('data-source-key') || ''),
+				choice: choice,
+				picked: choice ? /^[0-9]+$/.test(String($field.find('input[type="radio"]:checked').val() || '')) : $field.find('.ic-ai-apply-toggle').is(':checked')
+			});
+		});
+
+		if (!payload.selected_fields.length && !payload.source_fields && !payload.source_choices) {
 			$feedback.html('<p class="notice notice-error inline">' + escapeHtml(icAIAdmin.messages.noneSelected) + '</p>');
 			return;
 		}
@@ -1906,20 +3093,49 @@
 		}, payload)).done(function (response) {
 			var data = response && response.success && response.data ? response.data : null;
 			var review = reviewScreen();
+			var skippedKeys;
+			var feedback = { decisions: {} };
+			var navigate = function () {
+				if (data.next_url && review && !review.singleMode) { window.location = data.next_url; return; }
+				if (review && review.listUrl && (review.singleMode || Number(data.review_count) === 0)) {
+					window.location = review.listUrl;
+					return;
+				}
+
+				window.location.reload();
+			};
 
 			if (!data) {
 				$feedback.html('<p class="notice notice-error inline">' + escapeHtml(icAIAdmin.messages.error) + '</p>');
 				return;
 			}
 
+			skippedKeys = Array.isArray(data.skipped_keys) ? data.skipped_keys.map(String) : [];
+			$.each(pdfRows, function (_, row) {
+				if (row.key) {
+					feedback.decisions[row.key] = row.picked ? (-1 !== $.inArray(row.key, skippedKeys) ? 'skipped' : 'applied') : (row.choice ? 'kept' : 'rejected');
+				}
+			});
+			feedback = $.extend({
+				targetKey: targetKey($form.data('target-key')),
+				objectId: postId,
+				operation: 'enhance',
+				surface: 'review'
+			}, feedback);
 			updateReviewLink(data.review_count, data.review_label);
-			if (data.next_url && review && !review.singleMode) { window.location = data.next_url; return; }
-			if (review && review.listUrl && (review.singleMode || Number(data.review_count) === 0)) {
-				window.location = review.listUrl;
+			if (Array.isArray(data.skipped) && data.skipped.length) {
+				// Apply re-check: some PDF values were skipped; the page stays so the message can be read.
+				rechecked = true;
+				$feedback.html('<div class="notice notice-warning inline ic-ai-source-recheck"><p>' + escapeHtml(data.message || '') + '</p></div>');
+				sendSourceFeedback(feedback);
 				return;
 			}
-
-			window.location.reload();
+			if (pdfRows.length) {
+				// The feedback event goes first; navigation waits for it (at most 2000 ms).
+				sendSourceFeedback(feedback, navigate);
+				return;
+			}
+			navigate();
 		}).fail(function (xhr) {
 			var message = icAIAdmin.messages.error;
 			var data = xhr && xhr.responseJSON && xhr.responseJSON.data ? xhr.responseJSON.data : null;
@@ -1930,6 +3146,10 @@
 			$feedback.html('<p class="notice notice-error inline">' + escapeHtml(message) + '</p>');
 		}).always(function () {
 			setSavedPreviewApplyState($form, false);
+			if (rechecked) {
+				// The suggestion is gone after an apply: a second click has nothing left to apply.
+				$form.find('.ic-ai-apply-saved-preview').prop('disabled', true);
+			}
 		});
 	}
 
@@ -2211,6 +3431,11 @@
 		};
 		requestData.review_regenerate = 1;
 		requestData.review_context = 1;
+		// Enhance Again with a reusable PDF sends the saved facts (1 credit).
+		if (!jobId && sourceConfig() && sourceConfig().view && sourceConfig().view.regenerate && $card.find('.ic-ai-source-review').length) {
+			requestData.source_intent = 'enhance';
+			requestData.source_expected_credits = Number(sourceConfig().view.regenerate.expected) || 0;
+		}
 
 		if (!postId) {
 			return;
@@ -2307,6 +3532,267 @@
 		});
 	}
 
+	// Review page "Product datasheet" panel: card without links, message, decision (R1, R2).
+	function renderSourceReviewPanel($panel, view) {
+		var review = view && view.review ? view.review : null;
+		var html;
+
+		if (!view || !view.card) {
+			$panel.empty();
+			return;
+		}
+		$panel.data('icAiSourceView', view);
+		html = '<div class="ic-ai-source-review-panel">';
+		if (review && review.title) {
+			html += '<p class="ic-ai-source-review-title">' + escapeHtml(review.title) + '</p>';
+		}
+		html += sourceCardHtml($.extend({}, view, { card: $.extend({}, view.card, { links: [], hint: null, privacy: null }) }), false, false, false);
+		if (review && Array.isArray(review.table) && review.table.length) {
+			html += sourceIdTableHtml(review.head || ['', '', ''], review.table);
+		}
+		if (review && review.line) {
+			html += '<p class="ic-ai-source-ro">' + escapeHtml(review.line) + '</p>';
+		}
+		if (view.message) {
+			html += sourceMessageHtml(view.message, view);
+		}
+		if (view.decision) {
+			html += sourceDecisionHtml(view.decision);
+			$panel.closest('.ic-ai-review-card').find('.ic-ai-apply-saved-preview').removeClass('button-primary');
+		}
+		$panel.html(html + '</div>');
+		if (view.decision) {
+			$panel.find('.ic-ai-source-dec .button').first().addClass('button-primary');
+		}
+	}
+
+	function sourceReviewPost($panel, data) {
+		$panel.find(':button').prop('disabled', true);
+
+		return $.post(icAIAdmin.ajaxUrl, $.extend({
+			nonce: icAIAdmin.nonce,
+			target_key: targetKey($panel.data('target-key')),
+			object_id: Number($panel.data('object-id') || 0)
+		}, data)).done(function (response) {
+			if (response && response.success) {
+				window.location.reload();
+				return;
+			}
+			$panel.find(':button').prop('disabled', false);
+			$panel.append('<p class="notice notice-error inline">' + escapeHtml(icAIAdmin.messages.error) + '</p>');
+		}).fail(function () {
+			$panel.find(':button').prop('disabled', false);
+			$panel.append('<p class="notice notice-error inline">' + escapeHtml(icAIAdmin.messages.error) + '</p>');
+		});
+	}
+
+	// SOURCE-PHASE7B R: the review page tabs (Suggestions | Check against the PDF), switched without a reload.
+	function selectReviewTab($tab) {
+		var $tabs = $tab.closest('.ic-ai-review-tabs');
+		var $card = $tabs.closest('.ic-ai-review-card');
+		var tab = String($tab.attr('data-tab') || '');
+
+		$tabs.find('.ic-ai-review-tab').each(function () {
+			var on = String($(this).attr('data-tab') || '') === tab;
+
+			$(this).toggleClass('is-on', on).attr('aria-selected', on ? 'true' : 'false');
+			if (on) {
+				$(this).removeAttr('tabindex');
+			} else {
+				$(this).attr('tabindex', '-1');
+			}
+		});
+		$card.children('.ic-ai-review-panel').each(function () {
+			$(this).prop('hidden', String($(this).attr('data-tab') || '') !== tab);
+		});
+	}
+
+	// R apply: only ticked rows and picked values; each sent key carries the sha256 of the value the row showed.
+	function reviewCheckData($panel) {
+		var $card = $panel.closest('.ic-ai-review-card');
+		var data = {
+			action: 'ic_ai_source_check_apply',
+			nonce: icAIAdmin.nonce,
+			target_key: targetKey($card.data('target-key')),
+			object_id: Number($card.data('post-id') || 0),
+			context: 'review',
+			basis: String($panel.attr('data-basis') || ''),
+			replace: [],
+			fill: [],
+			choice: {},
+			shown: {}
+		};
+
+		$panel.find('tr.ic-ai-check-row').each(function () {
+			var $row = $(this);
+			var key = String($row.attr('data-key') || '');
+			var type = String($row.attr('data-type') || '');
+			var picked;
+
+			if (!key || 'manual' === type) {
+				return;
+			}
+			if ('several' === type) {
+				picked = String($row.find('input[type="radio"]:checked').val() || '');
+				if (!/^[0-9]+$/.test(picked)) {
+					return;
+				}
+				data.choice[key] = picked;
+			} else if ($row.find('input.ic-ai-check-toggle').is(':checked')) {
+				data[('replace' === type ? 'replace' : 'fill')].push(key);
+			} else {
+				return;
+			}
+			data.shown[key] = String($row.attr('data-shown') || '');
+		});
+
+		return data;
+	}
+
+	function reviewCheckFeedback($panel, payload) {
+		var html = payload && payload.message ? sourceMessageHtml(payload.message, null) : '';
+
+		$.each(payload && Array.isArray(payload.notes) ? payload.notes : [], function (_, note) {
+			html += '<p class="ic-ai-check-skip">' + escapeHtml(note) + '</p>';
+		});
+		$panel.find('.ic-ai-check-feedback').first().html(html);
+	}
+
+	function reviewCheckReplace($panel, html) {
+		var $next = html ? $($.parseHTML(String(html))).filter('.ic-ai-check-review').first() : $();
+		var label;
+		var $tab;
+
+		if (!$next.length) {
+			return $panel;
+		}
+		$panel.replaceWith($next);
+		// The tab pill follows the re-rendered panel ("N different", none when nothing differs).
+		label = String($next.attr('data-count-label') || '');
+		$tab = $next.closest('.ic-ai-review-card').find('.ic-ai-review-tab[data-tab="check"]');
+		$tab.find('.ic-ai-review-tab-count').remove();
+		if (label) {
+			$tab.append('<span class="ic-ai-review-tab-count">' + escapeHtml(label) + '</span>');
+		}
+
+		return $next;
+	}
+
+	// The PDF facts shown in the R table and whether each was ticked or picked.
+	function reviewCheckRows($panel) {
+		var rows = [];
+
+		$panel.find('tr.ic-ai-check-row').each(function () {
+			var $row = $(this);
+			var key = String($row.attr('data-key') || '');
+			var type = String($row.attr('data-type') || '');
+
+			if (!key || 'manual' === type) {
+				return;
+			}
+			rows.push({
+				key: key,
+				type: type,
+				picked: 'several' === type ? /^[0-9]+$/.test(String($row.find('input[type="radio"]:checked').val() || '')) : $row.find('input.ic-ai-check-toggle').is(':checked')
+			});
+		});
+
+		return rows;
+	}
+
+	function applyReviewCheck($panel) {
+		var data = reviewCheckData($panel);
+		var rows = reviewCheckRows($panel);
+		var error = function ($where, message) {
+			$where.find('.ic-ai-check-feedback').first().html('<p class="notice notice-error inline ic-ai-check-error">' + escapeHtml(message || icAIAdmin.messages.error) + '</p>');
+		};
+
+		$panel.find('.ic-ai-check-error').remove();
+		$panel.find('.ic-ai-check-apply').prop('disabled', true);
+
+		return $.post(icAIAdmin.ajaxUrl, data).done(function (response) {
+			var payload = response && response.success && response.data ? response.data : null;
+			var $next;
+
+			if (!payload) {
+				$panel.find('.ic-ai-check-apply').prop('disabled', false);
+				error($panel, response && response.data && response.data.message ? response.data.message : '');
+				return;
+			}
+			$next = reviewCheckReplace($panel, payload.html);
+			$next.find('.ic-ai-check-apply').prop('disabled', false);
+			reviewCheckFeedback($next, payload);
+			sendSourceFeedback($.extend({
+				targetKey: data.target_key,
+				objectId: data.object_id,
+				operation: 'classify',
+				surface: 'review'
+			}, sourceCheckDecisions(rows, null, Array.isArray(payload.skipped_keys) ? payload.skipped_keys.map(String) : [])));
+		}).fail(function (xhr) {
+			var body = xhr && xhr.responseJSON && xhr.responseJSON.data ? xhr.responseJSON.data : null;
+			var $next = reviewCheckReplace($panel, body && body.html ? body.html : '');
+
+			$next.find('.ic-ai-check-apply').prop('disabled', false);
+			error($next, body && body.message ? body.message : '');
+		});
+	}
+
+	function bindReviewCheckInteractions() {
+		$(document).on('click', '.ic-ai-review-card .ic-ai-review-tab', function (event) {
+			event.preventDefault();
+			selectReviewTab($(this));
+		});
+		$(document).on('keydown', '.ic-ai-review-card .ic-ai-review-tab', function (event) {
+			var $tabs = $(this).closest('.ic-ai-review-tabs').find('.ic-ai-review-tab');
+			var index = $tabs.index(this);
+			var next = -1;
+
+			if ('ArrowRight' === event.key || 'ArrowLeft' === event.key) {
+				next = (index + ('ArrowRight' === event.key ? 1 : $tabs.length - 1)) % $tabs.length;
+			}
+			if (next < 0) {
+				return;
+			}
+			event.preventDefault();
+			selectReviewTab($tabs.eq(next));
+			$tabs.eq(next).trigger('focus');
+		});
+		$(document).on('click', '.ic-ai-check-review .ic-ai-check-apply', function (event) {
+			event.preventDefault();
+			applyReviewCheck($(this).closest('.ic-ai-check-review'));
+		});
+	}
+
+	function bindSourceReviewInteractions() {
+		var config = sourceConfig();
+		var view = config && config.view ? config.view : null;
+
+		if (!view || !$('.ic-ai-source-review').length) {
+			return;
+		}
+		$('.ic-ai-source-review').each(function () {
+			renderSourceReviewPanel($(this), view);
+		});
+		if (view.regenerate && view.cost) {
+			$('.ic-ai-review-card .ic-ai-review-actions .ic-ai-credit-usage').first().html(creditUsageContentHtml(view.cost));
+		}
+		$(document).on('click', '.ic-ai-source-review [data-action]', function (event) {
+			var $panel = $(this).closest('.ic-ai-source-review');
+			var action = String($(this).attr('data-action') || '');
+
+			event.preventDefault();
+			if ('choose' === action) {
+				openSourceMedia($panel, function (attachmentId) {
+					sourceReviewPost($panel, { action: 'ic_ai_source_document_attach', attachment_id: attachmentId });
+				});
+			} else if ('useAnyway' === action || 'undo' === action) {
+				sourceReviewPost($panel, { action: 'ic_ai_source_identity_override', override_action: 'useAnyway' === action ? 'use' : 'undo', group_id: '', context: 'review' });
+			} else if ('usePick' === action) {
+				sourceReviewPost($panel, { action: 'ic_ai_source_identity_override', override_action: 'use', group_id: String($panel.find('input[name="ic-ai-source-pick"]:checked').val() || ''), context: 'review' });
+			}
+		});
+	}
+
 	function bindReviewInteractions() {
 		var review     = reviewScreen();
 		var activeTask = review && review.activeTask ? review.activeTask : null;
@@ -2373,7 +3859,7 @@
 			var $form = $(this).closest('.ic-ai-saved-preview-form');
 			var fieldKey = String($field.data('field-key') || '');
 
-			if (!fieldKey) {
+			if (!fieldKey || $field.attr('data-source-key')) {
 				return;
 			}
 
@@ -2388,13 +3874,32 @@
 	}
 
 	$(function () {
+		bindSourceInteractions();
+		bindSourceReviewInteractions();
+		bindReviewCheckInteractions();
 		if (icAIAdmin.savedPreview && typeof icAIAdmin.savedPreview === 'object') {
 			$('.ic-ai-metabox').each(function () {
+				if (sourceBox($(this)) && sourceConfig().view) {
+					renderPreviewResults($(this).find('.ic-ai-preview-results'), $.extend({}, icAIAdmin.savedPreview, { source: sourceConfig().view }));
+					return;
+				}
 				renderPreviewResults($(this).find('.ic-ai-preview-results'), icAIAdmin.savedPreview);
 			});
 		}
 
 		initReviewQuestionBox();
+
+		$('.ic-ai-metabox[data-ic-ai-site-paused]').each(function () {
+			applySitePause($(this));
+		});
+		// Runs after the per-flow .fail/.always handlers of the refused request.
+		$(document).ajaxError(function (event, xhr) {
+			var data = xhr && xhr.responseJSON && xhr.responseJSON.data ? xhr.responseJSON.data : null;
+
+			if (data && 'ic_ai_site_address_changed' === data.code && data.site_address_html) {
+				pauseForSiteAddress(String(data.site_address_html));
+			}
+		});
 
 		$(document).on('click', '.ic-ai-preview-button', function () {
 			var $box = $(this).closest('.ic-ai-metabox');
@@ -2404,7 +3909,10 @@
 				tinymce.triggerSave();
 			}
 
-			formData = $('#post').length ? $('#post').serialize() : $('#edittag').serialize();
+			formData = editorFormData($box);
+			if (sourceBox($box)) {
+				$box.data('icAiSourceParams', sourceRequestParams($box, ''));
+			}
 			clearQueuedRetry($box, false);
 			submitPreviewRequest($box, formData);
 		});
@@ -2455,12 +3963,23 @@
 			var fields = $results.data('aiFields') || {};
 			var requests = [];
 
+			var choices = $results.data('aiSourceChoices') || {};
+
 			$results.find('.ic-ai-preview-field').each(function () {
 				var $field = $(this);
 				var fieldKey = $field.data('field-key');
-				var config = icAIAdmin.fields[fieldKey];
+				var config = icAIAdmin.fields[fieldKey] || sourceFillConfig($results, fieldKey);
+				var choice = $field.is('[data-ic-ai-choice]') && Object.prototype.hasOwnProperty.call(choices, String(fieldKey)) ? choices[String(fieldKey)] : null;
+				var picked;
 
-				if (!config || !$field.find('.ic-ai-apply-toggle').is(':checked') || !Object.prototype.hasOwnProperty.call(fields, fieldKey)) {
+				if ($field.is('[data-ic-ai-choice]')) {
+					picked = String($field.find('input[type="radio"]:checked').val() || '');
+					if (choice && /^[0-9]+$/.test(picked) && choice.options[Number(picked)]) {
+						requests.push(applyField(String(fieldKey), choice.config, String(choice.options[Number(picked)].value)));
+					}
+					return;
+				}
+				if (!config || !$field.find('.ic-ai-apply-toggle').is(':checked') || !Object.prototype.hasOwnProperty.call(fields, fieldKey) || isEmptySuggestion(fields[fieldKey])) {
 					return;
 				}
 
@@ -2470,7 +3989,28 @@
 			$results.find('.ic-ai-apply-feedback').remove();
 
 			$.when.apply($, requests).done(function () {
+				var feedback = { decisions: {}, statuses: {} };
+
 				$results.append('<p class="description ic-ai-apply-feedback">' + escapeHtml(icAIAdmin.messages.applied) + '</p>');
+				$results.find('.ic-ai-source-row[data-field-key], .ic-ai-source-choice[data-ic-ai-choice]').each(function () {
+					var $field = $(this);
+					var key = String($field.data('field-key') || '');
+
+					if (!key) {
+						return;
+					}
+					if ($field.is('[data-ic-ai-choice]')) {
+						feedback.decisions[key] = /^[0-9]+$/.test(String($field.find('input[type="radio"]:checked').val() || '')) ? 'applied' : 'kept';
+						return;
+					}
+					feedback.decisions[key] = $field.find('.ic-ai-apply-toggle').is(':checked') ? 'applied' : 'rejected';
+				});
+				sendSourceFeedback($.extend({
+					targetKey: targetKey($results.closest('.ic-ai-metabox').data('target-key')),
+					objectId: icAIAdmin.postId,
+					operation: 'enhance',
+					surface: 'sidebar'
+				}, feedback));
 			}).fail(function () {
 				$results.append('<p class="notice notice-error inline ic-ai-apply-feedback">' + escapeHtml(icAIAdmin.messages.error) + '</p>');
 			});

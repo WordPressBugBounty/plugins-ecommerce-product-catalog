@@ -20,12 +20,13 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 $product_id = ic_get_product_id();
 $weight     = ic_get_product_weight( $product_id );
+$clean      = function_exists( 'ic_epc_clean_body_context' ) ? ic_epc_clean_body_context( $product_id ) : null;
 if ( is_ic_attributes_weight_enabled() && ! empty( $weight ) ) {
 	?>
 
 	<table class="weight-table">
 		<tr>
-			<td><?php echo esc_html( ic_attributes_get_weight_label() ); ?>:</td>
+			<td><?php echo esc_html( ic_attributes_get_weight_label() ); ?><?php if ( empty( $clean->measuring ) ) : // phpcs:ignore Squiz.ControlStructures.ControlSignature.NewlineAfterOpenBrace -- Keep adjacent PHP tags to preserve exact legacy output. ?>:<?php endif; ?></td>
 			<td class="weight-value"><?php echo esc_html( $weight ); ?></td>
 		</tr>
 	</table>

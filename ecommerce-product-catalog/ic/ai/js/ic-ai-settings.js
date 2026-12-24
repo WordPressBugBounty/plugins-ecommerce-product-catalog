@@ -1009,7 +1009,20 @@
 	}
 
 	$(function () {
+		var siteAddressReloaded = false;
+
 		initializeFieldSelectionSync();
+
+		// SITE-ADDRESS: a refusal for a changed address reloads once, so the page shows its notice.
+		$(document).ajaxError(function (event, xhr) {
+			var data = xhr && xhr.responseJSON && xhr.responseJSON.data ? xhr.responseJSON.data : null;
+
+			if (siteAddressReloaded || !data || 'ic_ai_site_address_changed' !== data.code || $('.ic-ai-site-address-notice').length) {
+				return;
+			}
+			siteAddressReloaded = true;
+			window.location.reload();
+		});
 
 		$(document)
 			.off('click.icAICurrentPlanToggle', '.ic-ai-current-plan-toggle')

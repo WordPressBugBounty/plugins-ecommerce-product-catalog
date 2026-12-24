@@ -179,6 +179,12 @@ function ic_attributes_ai_product_fields( $fields, $post_type, $taxonomy ) {
 			'input_selector'  => '[name="_weight"]',
 			'enhancement_mode' => 'preserve',
 			'default_enabled' => true,
+			// Fixed English source labels keep the source schema hash independent of the admin locale.
+			'source_fillable'   => true,
+			'source_value_kind' => 'measure',
+			'source_dimension'  => 'mass',
+			'source_unit'       => ic_attributes_get_weight_unit(),
+			'source_label'      => 'Weight',
 		);
 	}
 
@@ -188,6 +194,15 @@ function ic_attributes_ai_product_fields( $fields, $post_type, $taxonomy ) {
 			'label'           => __( 'Size', 'ecommerce-product-catalog' ),
 			'enhancement_mode' => 'preserve',
 			'default_enabled' => true,
+			'source_fillable'   => true,
+			'source_value_kind' => 'measure',
+			'source_dimension'  => 'length',
+			'source_unit'       => ic_attributes_get_size_unit(),
+			'source_labels'     => array(
+				'length' => 'Length',
+				'width'  => 'Width',
+				'height' => 'Height',
+			),
 			'group_fields'    => array(
 				'length' => array(
 					'type'           => 'meta',
@@ -226,6 +241,8 @@ function ic_attributes_ai_product_fields( $fields, $post_type, $taxonomy ) {
 			'label'            => __( 'Attributes', 'ecommerce-product-catalog' ),
 			'enhancement_mode' => 'preserve',
 			'default_enabled'  => true,
+			'source_fillable'   => true,
+			'source_value_kind' => 'text',
 			'group_fields'     => ic_attributes_ai_group_fields(),
 		);
 	}
@@ -287,6 +304,95 @@ function ic_attributes_ai_group_field_label( $attribute_id ) {
 	return $label;
 }
 
+add_filter( 'ic_ai_source_schema', 'ic_attributes_ai_source_schema', 10, 3 );
+
+/**
+ * Sets the source schema label, type and units of each product attribute.
+ *
+ * Reads the stored labels and units directly; get_attribute_label() and
+ * get_attribute_unit() are not used because they cache per request and may
+ * change stored data.
+ *
+ * @param array    $entries Source schema entries keyed by entry key.
+ * @param mixed    $target  AI target.
+ * @param int|null $post_id Product ID, or null for the catalogue profile.
+ *
+ * @return array
+ */
+function ic_attributes_ai_source_schema( $entries, $target, $post_id ) {
+	if ( ! is_array( $entries ) || ! $target instanceof IC_AI_Target || 'post' !== $target->kind() || ! class_exists( 'IC_Product_Details' ) || ! IC_Product_Details::is_ai_product_post_type( $target->post_type() ) || ! class_exists( 'IC_AI_Source_Schema' ) ) {
+		return $entries;
+	}
+
+	$post_id     = absint( $post_id );
+	$per_product = $post_id && ic_product_attribute_labels_per_product();
+	foreach ( array_keys( $entries ) as $key ) {
+		if ( ! preg_match( '/^attributes\.attribute_([0-9]+)$/', (string) $key, $match ) || ! is_array( $entries[ $key ] ) ) {
+			continue;
+		}
+		$i     = absint( $match[1] );
+		$label = trim( (string) get_default_product_attribute_label( $i ) );
+		$unit  = (string) get_default_product_attribute_unit( $i );
+		if ( $per_product ) {
+			$own_label = trim( (string) get_post_meta( $post_id, apply_filters( 'ic_attribute_label_field_name', '_attribute-label' ) . $i, true ) );
+			if ( '' !== $own_label ) {
+				$label = $own_label;
+			}
+			$unit = (string) get_post_meta( $post_id, apply_filters( 'ic_attribute_unit_field_name', '_attribute-unit' ) . $i, true );
+		}
+		if ( '' === $label ) {
+			unset( $entries[ $key ] );
+			continue;
+		}
+		$unit                     = trim( $unit );
+		$entries[ $key ]['label'] = $label;
+		if ( '' !== $unit ) {
+			$entries[ $key ]['type']  = 'number';
+			$entries[ $key ]['units'] = IC_AI_Source_Schema::units_for( $unit );
+		} else {
+			$entries[ $key ]['type']  = 'text';
+			$entries[ $key ]['units'] = array();
+		}
+	}
+
+	return $entries;
+}
+
+add_filter( 'ic_ai_source_store_units', 'ic_attributes_ai_source_store_units', 10, 3 );
+
+/**
+ * Sets the store unit of each product attribute that has a unit.
+ *
+ * Uses the same label/unit rule as ic_attributes_ai_source_schema().
+ *
+ * @param array    $units   Schema key => unit.
+ * @param mixed    $target  AI target.
+ * @param int|null $post_id Product ID, or null for the catalogue profile.
+ *
+ * @return array
+ */
+function ic_attributes_ai_source_store_units( $units, $target, $post_id ) {
+	if ( ! is_array( $units ) || ! $target instanceof IC_AI_Target || 'post' !== $target->kind() || ! class_exists( 'IC_Product_Details' ) || ! IC_Product_Details::is_ai_product_post_type( $target->post_type() ) || ! class_exists( 'IC_AI_Source_Schema' ) ) {
+		return $units;
+	}
+
+	$post_id     = absint( $post_id );
+	$per_product = $post_id && ic_product_attribute_labels_per_product();
+	foreach ( IC_AI_Source_Schema::schema_for( $target, $post_id ? $post_id : null ) as $entry ) {
+		if ( ! preg_match( '/^attributes\.attribute_([0-9]+)$/', (string) $entry['key'], $match ) ) {
+			continue;
+		}
+		$i    = absint( $match[1] );
+		$unit = $per_product ? get_post_meta( $post_id, apply_filters( 'ic_attribute_unit_field_name', '_attribute-unit' ) . $i, true ) : get_default_product_attribute_unit( $i );
+		$unit = is_scalar( $unit ) ? trim( (string) $unit ) : '';
+		if ( '' !== $unit ) {
+			$units[ $entry['key'] ] = $unit;
+		}
+	}
+
+	return $units;
+}
+
 /**
  * Saves product attributes
  *
@@ -339,25 +445,18 @@ function ic_save_product_attributes( $product_meta, $post ) {
 		}
 	}
 
-	// phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.MissingUnslash,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Nonce, 'editpost' action and edit_post capability are verified by IC_Register_Product::implecode_save_products_meta() before the product_meta_save filter runs; the value is sanitized with ic_sanitize() and left slashed on purpose because update_post_meta() unslashes it downstream.
-	if ( ! empty( $_POST['_size_length'] ) ) {
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.MissingUnslash,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Nonce, 'editpost' action and edit_post capability are verified by IC_Register_Product::implecode_save_products_meta() before the product_meta_save filter runs; the value is sanitized with ic_sanitize() and left slashed on purpose because update_post_meta() unslashes it downstream.
-		$product_meta['_size_length'] = ic_sanitize( $_POST['_size_length'] );
-	}
-	// phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.MissingUnslash,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Nonce, 'editpost' action and edit_post capability are verified by IC_Register_Product::implecode_save_products_meta() before the product_meta_save filter runs; the value is sanitized with ic_sanitize() and left slashed on purpose because update_post_meta() unslashes it downstream.
-	if ( ! empty( $_POST['_size_width'] ) ) {
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.MissingUnslash,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Nonce, 'editpost' action and edit_post capability are verified by IC_Register_Product::implecode_save_products_meta() before the product_meta_save filter runs; the value is sanitized with ic_sanitize() and left slashed on purpose because update_post_meta() unslashes it downstream.
-		$product_meta['_size_width'] = ic_sanitize( $_POST['_size_width'] );
-	}
-	// phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.MissingUnslash,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Nonce, 'editpost' action and edit_post capability are verified by IC_Register_Product::implecode_save_products_meta() before the product_meta_save filter runs; the value is sanitized with ic_sanitize() and left slashed on purpose because update_post_meta() unslashes it downstream.
-	if ( ! empty( $_POST['_size_height'] ) ) {
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.MissingUnslash,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Nonce, 'editpost' action and edit_post capability are verified by IC_Register_Product::implecode_save_products_meta() before the product_meta_save filter runs; the value is sanitized with ic_sanitize() and left slashed on purpose because update_post_meta() unslashes it downstream.
-		$product_meta['_size_height'] = ic_sanitize( $_POST['_size_height'] );
-	}
-	// phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.MissingUnslash,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Nonce, 'editpost' action and edit_post capability are verified by IC_Register_Product::implecode_save_products_meta() before the product_meta_save filter runs; the value is sanitized with ic_sanitize() and left slashed on purpose because update_post_meta() unslashes it downstream.
-	if ( ! empty( $_POST['_weight'] ) ) {
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.MissingUnslash,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Nonce, 'editpost' action and edit_post capability are verified by IC_Register_Product::implecode_save_products_meta() before the product_meta_save filter runs; the value is sanitized with ic_sanitize() and left slashed on purpose because update_post_meta() unslashes it downstream.
-		$product_meta['_weight'] = floatval( $_POST['_weight'] );
+	foreach ( array( '_size_length', '_size_width', '_size_height', '_weight' ) as $key ) {
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- The Classic save verifies nonce, action and edit_post before applying product_meta_save; here only the input shape is checked.
+		if ( ! isset( $_POST[ $key ] ) || ! is_scalar( $_POST[ $key ] ) ) {
+			continue;
+		}
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.MissingUnslash,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- The Classic save verifies nonce, action and edit_post; the value is sanitized below and size text stays slashed for update_post_meta().
+		$value = $_POST[ $key ];
+		if ( '_weight' === $key ) {
+			$product_meta[ $key ] = '' === $value ? '' : floatval( $value );
+		} else {
+			$product_meta[ $key ] = ic_sanitize( $value );
+		}
 	}
 
 	return $product_meta;

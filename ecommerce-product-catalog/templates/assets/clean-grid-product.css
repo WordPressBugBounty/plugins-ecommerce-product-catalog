@@ -1,0 +1,15 @@
+.ic-clean-grid .ic-clean-card-media-product,
+.ic-clean-settings-preview .ic-clean-card-media-product {
+	aspect-ratio: 1 / 1;
+	background: #e7e9ef;
+}
+
+.ic-clean-grid .ic-clean-card-media-product.ic-clean-card-media-placeholder {
+	background: #fff;
+}
+
+.ic-clean-grid .ic-clean-card .ic-clean-card-media-product img,
+.ic-clean-settings-preview .ic-clean-card-media-product img {
+	object-fit: contain;
+	object-position: center;
+}

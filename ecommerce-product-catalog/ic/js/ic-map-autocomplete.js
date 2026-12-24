@@ -267,6 +267,21 @@ function ic_g_map_clear( container ) {
 	container.find( '.ic-show-with-g-map' ).hide();
 }
 
+function ic_g_map_get_map_options( center ) {
+	var options = {
+		center: center,
+		zoom: 18,
+		streetViewControl: false,
+		fullscreenControl: false,
+	};
+
+	if ( typeof icGoogleMapConfig !== 'undefined' && icGoogleMapConfig && typeof icGoogleMapConfig.mapId === 'string' && icGoogleMapConfig.mapId !== '' ) {
+		options.mapId = icGoogleMapConfig.mapId;
+	}
+
+	return options;
+}
+
 function ic_g_map_autocomplete_init_map( container, initPlace, lat, lng ) {
 	var position             = null;
 	var map                  = null;
@@ -274,6 +289,7 @@ function ic_g_map_autocomplete_init_map( container, initPlace, lat, lng ) {
 	var geocoder             = null;
 	var service              = null;
 	var coordinatesContainer = null;
+	var mapOptions           = null;
 
 	if ( typeof lat === 'undefined' ) {
 		lat = initPlace.geometry.location.lat();
@@ -283,16 +299,8 @@ function ic_g_map_autocomplete_init_map( container, initPlace, lat, lng ) {
 	}
 
 	position             = { lat: lat, lng: lng };
-	map                  = new google.maps.Map(
-		container.find( '.ic-map' )[0],
-		{
-			center: position,
-			zoom: 18,
-			streetViewControl: false,
-			fullscreenControl: false,
-			mapId: 'bae2dc6ccae31c5d',
-		}
-	);
+	mapOptions           = ic_g_map_get_map_options( position );
+	map                  = new google.maps.Map( container.find( '.ic-map' )[0], mapOptions );
 	request              = {
 		placeId: initPlace.place_id,
 		fields: [ 'name', 'formatted_address', 'place_id', 'geometry' ],
@@ -358,13 +366,23 @@ function ic_g_map_autocomplete_init_map( container, initPlace, lat, lng ) {
 					);
 				}
 			} else {
-				marker           = new google.maps.marker.AdvancedMarkerElement(
-					{
-						map: map,
-						position: position,
-						gmpDraggable: draggable,
-					}
-				);
+				if ( mapOptions.mapId ) {
+					marker = new google.maps.marker.AdvancedMarkerElement(
+						{
+							map: map,
+							position: position,
+							gmpDraggable: draggable,
+						}
+					);
+				} else {
+					marker = new google.maps.Marker(
+						{
+							map: map,
+							position: position,
+							draggable: draggable,
+						}
+					);
+				}
 				addressContainer = container.find( '.ic-address-form' );
 
 				if ( draggable ) {
@@ -380,7 +398,7 @@ function ic_g_map_autocomplete_init_map( container, initPlace, lat, lng ) {
 							if ( addressContainer.length > 0 ) {
 								geocoder.geocode(
 									{
-										location: marker.position,
+										location: evt.latLng,
 									},
 									function ( responses ) {
 										if ( responses && responses.length > 0 ) {
@@ -444,16 +462,7 @@ function ic_g_map_route( originLat, originLng, destinationLat, destinationLng, m
 	}
 
 	directionsContainer.html( '' );
-	map               = new google.maps.Map(
-		mapContainer,
-		{
-			center: origin,
-			zoom: 18,
-			streetViewControl: false,
-			fullscreenControl: false,
-			mapId: 'bae2dc6ccae31c5d',
-		}
-	);
+	map               = new google.maps.Map( mapContainer, ic_g_map_get_map_options( origin ) );
 	request           = {
 		origin: origin,
 		destination: destination,

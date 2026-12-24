@@ -4,7 +4,7 @@
  function initializeProductTabs() {
   $('.ic-epc-full-layout .ic-epc-product-tabs').each(function () {
    const container = $(this), configured = container.attr('data-show-as');
-   const mode = configured === 'tabs' && container.closest('#product_page, .al_product').hasClass('responsive') ? 'accordion' : configured;
+   const mode = configured === 'tabs' && !container.is('[data-ic-clean-follow]') && container.closest('#product_page, .al_product').hasClass('responsive') ? 'accordion' : configured;
    if (container.data('icEpcTabsMode') === mode) { return; }
    let items = container.data('icEpcTabsItems');
    if (!items) {

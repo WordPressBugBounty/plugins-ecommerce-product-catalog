@@ -156,15 +156,25 @@
   if (!status.valid) { wp.data.dispatch('core/editor').unlockPostSaving(KEY); wp.data.dispatch('core/notices').removeNotice(KEY); }
   setStatus({valid: true, error: null});
  }
- function deduplicateRecoveryNotice() {
-  if (!handledRecoveryNotice) { return; }
+ function deduplicateRecoveryNotice(editor) {
+  const match = handledRecoveryNotice;
+  if (!match) { return; }
+  if (!editor.isSavingPost()) {
+   // Core finishes the save before dispatching its notice in the same turn.
+   queueMicrotask(() => { if (handledRecoveryNotice === match) { handledRecoveryNotice = null; } });
+  }
   const notices = wp.data.select('core/notices').getNotices?.() || [];
   const native = notices.find(item => item.id === 'editor-save' && item.status === 'error');
-  if (!native || native === handledRecoveryNotice.previous) { return; }
-  const {message, nativeMessage} = handledRecoveryNotice; handledRecoveryNotice = null;
-  // Core adds its failed-save prefix after the rejected request. Remove only
-  // that duplicate of our handled recovery, retaining native failed-save state.
-  if (typeof native.content === 'string' && (native.content === nativeMessage || native.content.endsWith(' ' + nativeMessage)) && notices.some(item => item.id === KEY && item.content === message)) {
+  if (!native || native === match.previous) { return; }
+  handledRecoveryNotice = null;
+  const {message, nativeMessage, conflict} = match;
+  const matchesNative = typeof native.content === 'string' && (native.content === nativeMessage || native.content.endsWith(' ' + nativeMessage));
+  const matchesGeneric = conflict && [
+   __('Updating failed. Keep this page open and try updating again.'),
+   __('Publishing failed. Keep this page open and try publishing again.'),
+   __('Scheduling failed. Keep this page open and try scheduling again.')
+  ].includes(native.content);
+  if ((matchesNative || matchesGeneric) && notices.some(item => item.id === KEY && item.content === message)) {
    wp.data.dispatch('core/notices').removeNotice('editor-save');
   }
  }
@@ -356,7 +366,9 @@
     const httpStatus = Number(error.status || error.data?.status);
     const validation = httpStatus === 400 && ['ic_epc_inline_price', 'ic_epc_inline_provider', 'ic_epc_inline_image'].includes(error.code);
     const conflict = httpStatus === 409 && ['ic_epc_layout_conflict', 'ic_epc_layout_source_conflict', 'ic_epc_layout_locked', 'ic_epc_layout_ambiguous'].includes(error.code) && typeof error.message === 'string' && error.message.length > 0;
-    if (context.kind === 'product' && (validation || conflict)) { handledRecoveryNotice = {message, nativeMessage: conflict ? error.message : message, previous: wp.data.select('core/notices').getNotices?.().find(item => item.id === 'editor-save')}; }
+    if (context.kind === 'product' && (validation || conflict) && wp.data.select('core/editor').isSavingPost()) {
+     handledRecoveryNotice = {message, conflict, nativeMessage: conflict ? error.message : message, previous: wp.data.select('core/notices').getNotices?.().find(item => item.id === 'editor-save')};
+    }
     wp.data.dispatch('core/notices').createErrorNotice(message, {id: KEY, isDismissible: false});
    }
    // Native read errors belong to their requesting UI, not the paired saver.
@@ -366,18 +378,20 @@
  }
  async function refreshAfterNativeSave() {
   const saved = baseline;
+  const ownsInlineField = key => saved.editor.enabled && pairOwned(key);
   const result = await wp.apiFetch({path: config.path + '?context=edit', headers: {'X-IC-EPC-Layout-Editor': String(config.id), 'X-WP-Nonce': config.nonce}, __icEpcCanonicalReadback: true});
   const editor = result && result.ic_epc_full_layout_editor, state = result && result.ic_epc_full_layout_state && result.ic_epc_full_layout_state.layered;
   if (!editor || !state || !result.content || typeof result.content.raw !== 'string') { const error = new Error('representation'); lock(error); throw error; }
-  if (editor.product_id !== config.id || editor.entity_id !== config.id || result.content.raw !== saved.description || editor.enabled !== saved.editor.enabled || editor.saved_override !== saved.editor.saved_override || Number(editor.featured_media || 0) !== Number(saved.editor.featured_media || 0) || editor.excerpt !== saved.editor.excerpt || INLINE_META.some(key => pairOwned(key) && editor.inline_meta?.[key] !== saved.editor.inline_meta?.[key])) {
+  if (editor.product_id !== config.id || editor.entity_id !== config.id || result.content.raw !== saved.description || editor.enabled !== saved.editor.enabled || editor.saved_override !== saved.editor.saved_override || Number(editor.featured_media || 0) !== Number(saved.editor.featured_media || 0) || editor.excerpt !== saved.editor.excerpt || INLINE_META.some(key => ownsInlineField(key) && editor.inline_meta?.[key] !== saved.editor.inline_meta?.[key])) {
    const error = {code: 'ic_epc_layout_conflict', status: 409}; lock(error); throw error;
   }
   // Native metabox saving follows the atomic REST pair and advances modified time.
   // Refresh only its CAS token after verifying the same pair. Keep the loaded source
   // generation/tree until a native mapped save/read can rebase them together.
-  // Adopt module-saved values of non-pair keys so later saves compare against them.
+  // The classic metabox owns its fields when the saved product uses no block layout.
+  // Adopt native values only after the canonical pair has been verified.
   const inlineMeta = Object.assign({}, baseline.editor.inline_meta || {});
-  INLINE_META.forEach(key => { if (!pairOwned(key)) { inlineMeta[key] = editor.inline_meta?.[key] ?? ''; } });
+  INLINE_META.forEach(key => { if (!ownsInlineField(key)) { inlineMeta[key] = editor.inline_meta?.[key] ?? ''; } });
   baseline = Object.assign({}, baseline, {editor: Object.assign({}, baseline.editor, {inline_meta: inlineMeta}), state: Object.assign({}, baseline.state, {state_token: state.state_token})});
   setStatus({previewGeneration: status.previewGeneration + 1});
  }
@@ -401,7 +415,7 @@
  function syncEditor() {
   const editor = wp.data.select('core/editor');
   if (!editor || editor.getCurrentPostId() !== config.id) { return; }
-  deduplicateRecoveryNotice();
+  deduplicateRecoveryNotice(editor);
   const raw = editor.getEditedPostContent(), enabled = effectiveEnabled();
   // Native saveability sees the combined layout. Autosave must instead inspect
   // the canonical fields that core will receive after the transport split.

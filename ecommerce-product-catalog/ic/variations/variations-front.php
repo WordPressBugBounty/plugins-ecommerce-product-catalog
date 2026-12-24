@@ -71,7 +71,7 @@ class ic_cart_variations_front {
 		}
 		$product_id = isset( $_POST['product_id'] ) ? absint( wp_unslash( $_POST['product_id'] ) ) : 0;
 		if ( ! empty( $product_id ) ) {
-			do_action( 'ic_ajax_self_submit_init' );
+			do_action( 'ic_ajax_self_submit_init', array(), array(), array() );
 			$this->show_selectors( $product_id, 1 );
 		}
 		wp_die();
@@ -93,7 +93,7 @@ class ic_cart_variations_front {
 	 */
 	static function modify_variations_price( $price, $cart_id ) {
 		if ( $selected = get_variation_lp_from_cart_id( $cart_id ) ) {
-			//$product_id	 = cart_id_to_product_id( $cart_id );
+			// Product ID conversion is not needed for this variation lookup.
 			$price = get_variations_modificators( $cart_id, $selected, null, false, $price );
 		}
 
@@ -220,7 +220,7 @@ class ic_cart_variations_front {
 	}
 
 	function variations_in_shopping_cart( $content, $product_id ) {
-//$product_id = cart_id_to_product_id( $product_id );
+		// Product ID conversion is not needed for this cart display.
 		$content .= '<br />' . $this->show_selectors( $product_id, 0 );
 
 		return $content;
@@ -249,7 +249,7 @@ class ic_cart_variations_front {
 					if ( ! empty( $var_info ) ) {
 						$var_info .= $divider;
 					}
-					$var_info .= $label . ' ' . apply_filters( 'ic_variation_value_in_admin_order', $val_name );
+					$var_info .= esc_html( $label ) . ' ' . esc_html( apply_filters( 'ic_variation_value_in_admin_order', $val_name ) );
 				}
 			}
 			if ( $divider === ', ' ) {
@@ -279,7 +279,7 @@ class ic_cart_variations_front {
 		$product_variations_settings = get_product_variations_settings();
 		$cart_id_non_var             = get_cart_id_without_variations( $cart_id );
 		if ( $product_variations_settings['mode'] == 'normal' ) {
-//$content .= '<br />';
+			// The normal variation mode does not add a separate line break.
 			$variation_value = false;
 			for ( $i = 1; $i <= $product_variations_settings['count']; $i++ ) {
 				$variation_label = get_product_variation_label( $product_id, $i );
@@ -295,7 +295,7 @@ class ic_cart_variations_front {
 				if ( $variation_value ) {
 					$default_summary = '';
 					if ( ! is_array( $variation_value ) ) {
-						$default_summary = '<input name="' . $i . '_variation_' . $cart_id_non_var . '" type="hidden" hidden value="' . sanitize_title( $variation_lp ) . '" /><span class="chosen_variation">' . $variation_label . $this->equal() . $variation_value . '</span>';
+						$default_summary = '<input name="' . esc_attr( $i . '_variation_' . $cart_id_non_var ) . '" type="hidden" hidden value="' . esc_attr( sanitize_title( $variation_lp ) ) . '" /><span class="chosen_variation">' . esc_html( $variation_label ) . $this->equal() . esc_html( $variation_value ) . '</span>';
 					}
 					$content .= apply_filters( 'ic_cart_summary_variation', $default_summary, $i, $cart_id, $cart_id_non_var, $variation_value, $variation_label, $this->equal() );
 				}
@@ -313,7 +313,8 @@ class ic_cart_variations_front {
 					$variation_value = get_variation_value_from_cart_id( $cart_id, $i );
 				}
 				if ( $variation_value ) {
-					$inside_content .= '<input name="' . $i . '_variation_' . $cart_id_non_var . '" type="hidden" hidden value="' . sanitize_title( $variation_value ) . '" /><span class="product_name_variation ' . esc_attr( $variation_label ) . '">' . $variation_value . '</span>';
+					$display_value   = is_array( $variation_value ) ? implode( ', ', $variation_value ) : $variation_value;
+					$inside_content .= '<input name="' . esc_attr( $i . '_variation_' . $cart_id_non_var ) . '" type="hidden" hidden value="' . esc_attr( sanitize_title( $display_value ) ) . '" /><span class="product_name_variation ' . esc_attr( $variation_label ) . '">' . esc_html( $display_value ) . '</span>';
 				}
 			}
 			if ( ! empty( $inside_content ) ) {
@@ -344,7 +345,7 @@ class ic_cart_variations_front {
 					if ( $i > 1 && ! empty( $inside_content ) ) {
 						$inside_content .= apply_filters( 'ic_catalog_notification_variation_divider', ', ' );
 					}
-					$inside_content .= apply_filters( 'ic_catalog_notification_variation', $variation_label . $this->equal() . $variation_value, $variation_value, $variation_label, $this->equal() );
+					$inside_content .= apply_filters( 'ic_catalog_notification_variation', esc_html( $variation_label ) . $this->equal() . esc_html( is_array( $variation_value ) ? implode( ', ', $variation_value ) : $variation_value ), $variation_value, $variation_label, $this->equal() );
 				}
 			}
 			if ( $inside_content != '' ) {
@@ -354,7 +355,7 @@ class ic_cart_variations_front {
 			for ( $i = 1; $i <= $product_variations_settings['count']; $i++ ) {
 				$variation_value = get_variation_value_from_cart_id( $cart_id, $i );
 				if ( isset( $variation_value ) && $variation_value != '' ) {
-					$inside_content .= $variation_value;
+					$inside_content .= esc_html( is_array( $variation_value ) ? implode( ', ', $variation_value ) : $variation_value );
 				}
 			}
 			if ( $inside_content != '' ) {
@@ -373,4 +374,4 @@ class ic_cart_variations_front {
 }
 
 global $ic_cart_variations_front;
-$ic_cart_variations_front = new ic_cart_variations_front;
+$ic_cart_variations_front = new ic_cart_variations_front();

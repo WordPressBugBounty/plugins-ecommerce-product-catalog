@@ -451,7 +451,8 @@ if ( ! function_exists( 'ic_mail' ) ) {
 		 * @param bool|null $result Null continues normal delivery; boolean is the result.
 		 * @param array     $args   All original positional delivery arguments.
 		 */
-		$pre = apply_filters( 'ic_pre_mail', null, array( $message, $sender_name, $sender_email, $receiver_email, $title, $template, $attachments, $headers, $smtp, $imap, $reply_to, $previous_messages, $immediate ) );
+		$arguments = array( $message, $sender_name, $sender_email, $receiver_email, $title, $template, $attachments, $headers, $smtp, $imap, $reply_to, $previous_messages, $immediate );
+		$pre       = apply_filters( 'ic_pre_mail', null, $arguments );
 		if ( null !== $pre ) {
 			return (bool) $pre;
 		}
@@ -488,58 +489,92 @@ if ( ! function_exists( 'ic_mail' ) ) {
 				return true;
 			}
 			if ( is_string( $smtp ) ) {
+				if ( ! is_callable( $smtp ) ) {
+					ic_error_log( 'IC MAIL: The plugin with the mail account is not active', false, true );
+
+					return false;
+				}
 				$smtp = call_user_func( $smtp );
 			}
-			add_action(
-				'phpmailer_init',
-				function ( $phpmailer ) use ( $sender_email, $smtp, $imap, $headers ) {
-					// phpcs:disable WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- PHPMailer uses external property names.
-					$phpmailer->Mailer        = 'smtp';
-					$phpmailer->Host          = $smtp['host'] ?? 'localhost';
-					$phpmailer->SMTPAuth      = $smtp['auth'] ?? false;
-					$phpmailer->Port          = $smtp['port'] ?? 25;
-					$phpmailer->Username      = $smtp['username'] ?? '';
-					$phpmailer->Password      = $smtp['password'] ?? '';
-					$phpmailer->SMTPSecure    = $smtp['encryption'] ?? '';
-					$phpmailer->From          = $sender_email;
-					$phpmailer->Timeout       = 60;
-					$phpmailer->SMTPDebug     = 0;
-					$phpmailer->SMTPKeepAlive = true;
-					$phpmailer->SMTPOptions   = array(
-						'ssl' => array(
-							'verify_peer'       => false,
-							'verify_peer_name'  => false,
-							'allow_self_signed' => true,
-						),
-					);
-					foreach ( $headers as $key => $header ) {
-						if ( strpos( $header, 'Message-ID' ) !== false ) {
-							$message_id           = str_replace( array( 'Message-ID: ' ), '', $header );
-							$phpmailer->MessageID = $message_id;
-							unset( $headers[ $key ] );
-						}
+			// WordPress keeps one mailer for the whole request, so the account must not stay in it after this email.
+			$shared      = null;
+			$used        = false;
+			$use_account = function ( $phpmailer ) use ( $sender_email, $smtp, $imap, $headers, &$shared, &$used ) {
+				// Only for this email. WordPress would skip the next priority if the function removed itself here.
+				if ( $used ) {
+					return;
+				}
+				$used = true;
+				$phpmailer->smtpClose();
+				$shared = array(
+					'mailer'   => $phpmailer,
+					'settings' => array(),
+				);
+				foreach ( array( 'Host', 'SMTPAuth', 'Port', 'Username', 'Password', 'SMTPSecure', 'Timeout', 'SMTPDebug', 'SMTPKeepAlive', 'SMTPOptions', 'MessageID', 'action_function' ) as $property ) {
+					$shared['settings'][ $property ] = $phpmailer->$property;
+				}
+				// phpcs:disable WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- PHPMailer uses external property names.
+				$phpmailer->Mailer        = 'smtp';
+				$phpmailer->Host          = $smtp['host'] ?? 'localhost';
+				$phpmailer->SMTPAuth      = $smtp['auth'] ?? false;
+				$phpmailer->Port          = $smtp['port'] ?? 25;
+				$phpmailer->Username      = $smtp['username'] ?? '';
+				$phpmailer->Password      = $smtp['password'] ?? '';
+				$phpmailer->SMTPSecure    = $smtp['encryption'] ?? '';
+				$phpmailer->From          = $sender_email;
+				$phpmailer->Timeout       = 60;
+				$phpmailer->SMTPDebug     = 0;
+				$phpmailer->SMTPKeepAlive = true;
+				$phpmailer->SMTPOptions   = array(
+					'ssl' => array(
+						'verify_peer'       => false,
+						'verify_peer_name'  => false,
+						'allow_self_signed' => true,
+					),
+				);
+				foreach ( $headers as $key => $header ) {
+					if ( strpos( $header, 'Message-ID' ) !== false ) {
+						$message_id           = str_replace( array( 'Message-ID: ' ), '', $header );
+						$phpmailer->MessageID = $message_id;
+						unset( $headers[ $key ] );
 					}
-					$phpmailer->addCustomHeader( 'X-Error-Handler', 'true' );
-					$phpmailer->addCustomHeader( 'X-ImpleCode-System', 'true' );
+				}
+				$phpmailer->addCustomHeader( 'X-Error-Handler', 'true' );
+				$phpmailer->addCustomHeader( 'X-ImpleCode-System', 'true' );
 
-					if ( ! empty( $imap ) ) {
-						if ( is_string( $imap ) ) {
-							$imap = call_user_func( $imap );
-						}
-						$phpmailer->action_function = function () use ( $imap, $phpmailer ) {
-							try {
-								if ( $imap ) {
-									$imap->save_sent( $phpmailer->getSentMIMEMessage() );
-								}
-							} catch ( Exception $e ) {
-								ic_error_log( 'Failed to save message to sent folder: ' . $e->getMessage(), false, true );
-							}
-						};
+				if ( ! empty( $imap ) ) {
+					if ( is_string( $imap ) ) {
+						$imap = call_user_func( $imap );
 					}
-					// phpcs:enable
-				},
-				20
-			);
+					$phpmailer->action_function = function ( $is_sent = false ) use ( $imap, $phpmailer ) {
+						if ( true === $is_sent ) {
+							/**
+							 * Fires when the mail server accepted the email, before the slow copy to the Sent folder.
+							 */
+							do_action( 'ic_mail_accepted' );
+						}
+						try {
+							if ( $imap ) {
+								$imap->save_sent( $phpmailer->getSentMIMEMessage() );
+							}
+						} catch ( Exception $e ) {
+							ic_error_log( 'Failed to save message to sent folder: ' . $e->getMessage(), false, true );
+						}
+					};
+				}
+				// phpcs:enable
+			};
+			$restore     = function () use ( &$use_account, &$shared, &$used ) {
+				$used = true;
+				remove_action( 'phpmailer_init', $use_account, 20 );
+				if ( $shared ) {
+					$shared['mailer']->smtpClose();
+					foreach ( $shared['settings'] as $property => $value ) {
+						$shared['mailer']->$property = $value;
+					}
+					$shared = null;
+				}
+			};
 			foreach ( $headers as $key => $header ) {
 				if ( strpos( $header, 'Message-ID' ) !== false ) {
 					unset( $headers[ $key ] );
@@ -575,10 +610,30 @@ if ( ! function_exists( 'ic_mail' ) ) {
 			$message = ic_mail_plain_message( $message, $previous_messages );
 		}
 
-		$result = wp_mail( $receiver_email, $title, $message, $headers, $attachments );
-		remove_filter( 'wp_mail_content_type', 'ic_mail_set_html' );
+		if ( isset( $use_account, $restore ) ) {
+			add_action( 'phpmailer_init', $use_account, 20 );
+			// Before the functions of other plugins, which may send their own email here.
+			add_action( 'wp_mail_succeeded', $restore, PHP_INT_MIN );
+			add_action( 'wp_mail_failed', $restore, PHP_INT_MIN );
+		}
+		try {
+			$result = wp_mail( $receiver_email, $title, $message, $headers, $attachments );
+		} finally {
+			remove_filter( 'wp_mail_content_type', 'ic_mail_set_html' );
+			if ( isset( $restore ) ) {
+				$restore();
+				remove_action( 'wp_mail_succeeded', $restore, PHP_INT_MIN );
+				remove_action( 'wp_mail_failed', $restore, PHP_INT_MIN );
+			}
+		}
 
-		return $result;
+		/**
+		 * Filters the result of an email that wp_mail() has handled.
+		 *
+		 * @param bool  $result    Whether the email was sent.
+		 * @param array $arguments All original positional delivery arguments.
+		 */
+		return (bool) apply_filters( 'ic_mail_result', $result, $arguments );
 	}
 }
 if ( ! function_exists( 'ic_mail_schedule' ) ) {
@@ -725,9 +780,31 @@ if ( ! function_exists( 'ic_mail_scheduled_background_send' ) ) {
 		if ( ! function_exists( 'ic_db_init' ) ) {
 			return;
 		}
-		$db = ic_db_init( 'ic_mail_schedule' );
-		if ( empty( $db ) || ! is_object( $db ) ) {
+		// An older ic_db_init() needs the second argument and also returns a table that does not exist.
+		$db = ic_db_init( 'ic_mail_schedule', array() );
+		if ( empty( $db ) || ! is_object( $db ) || ! $db->exists() ) {
 			return;
+		}
+		// Emails of a process that stopped while it was sending.
+		$interrupted = $db->find( array( 'status' => 'processing' ), array( 'id', 'settings' ) );
+		foreach ( $interrupted ? $interrupted : array() as $message ) {
+			$settings = maybe_unserialize( $message['settings'] );
+			if ( ! is_array( $settings ) || empty( $settings['claimed'] ) || $settings['claimed'] > time() - HOUR_IN_SECONDS ) {
+				continue;
+			}
+			$settings['tries'] = (int) ( $settings['tries'] ?? 0 ) + 1;
+			unset( $settings['claimed'], $settings['claim'] );
+			$db->update(
+				array(
+					'id'       => $message['id'],
+					'status'   => 'processing',
+					'settings' => $message['settings'],
+				),
+				array(
+					'status'   => $settings['tries'] < 3 ? 'pending' : 'failed',
+					'settings' => $settings,
+				)
+			);
 		}
 		$scheduled_messages = $db->find(
 			array(
@@ -742,33 +819,82 @@ if ( ! function_exists( 'ic_mail_scheduled_background_send' ) ) {
 			if ( $processed >= 5 ) {
 				break;
 			}
-			$db->update(
-				$message['id'],
-				array(
-					'status' => 'processing',
-				)
-			);
 			$settings = maybe_unserialize( $message['settings'] );
-			ic_mail(
-				$message['message'],
-				$message['sender_name'],
-				$message['sender_email'],
-				$message['receiver_email'],
-				$message['title'],
-				$settings['template'] ?? true,
-				$settings['attachments'] ?? array(),
-				$settings['headers'] ?? array(),
-				$settings['smtp'] ?? '',
-				$settings['imap'] ?? null,
-				$settings['reply_to'] ?? null,
-				$settings['previous_messages'] ?? ''
-			);
-			$db->update(
-				$message['id'],
+			$settings = is_array( $settings ) ? $settings : array();
+
+			// Only one process gets the row, also when two processes read the queue at the same time.
+			$claim   = uniqid( '', true );
+			$claimed = $db->update(
 				array(
-					'status' => 'sent',
+					'id'     => $message['id'],
+					'status' => 'pending',
+				),
+				array(
+					'status'   => 'processing',
+					'settings' => array_merge(
+						$settings,
+						array(
+							'claimed' => time(),
+							'claim'   => $claim,
+						)
+					),
 				)
 			);
+			if ( null === $claimed ) {
+				// An older IC_DB::update() returns nothing. The row tells which process got it.
+				$rows         = $db->find(
+					array(
+						'id'     => $message['id'],
+						'status' => 'processing',
+					),
+					array( 'id', 'settings' )
+				);
+				$row_settings = $rows ? maybe_unserialize( $rows[0]['settings'] ) : array();
+				$claimed      = is_array( $row_settings ) && ( $row_settings['claim'] ?? '' ) === $claim ? 1 : 0;
+			}
+			if ( 1 !== (int) $claimed ) {
+				continue;
+			}
+			$finish = function ( $status ) use ( $db, $message ) {
+				$db->update(
+					array(
+						'id'     => $message['id'],
+						'status' => 'processing',
+					),
+					array( 'status' => $status )
+				);
+			};
+			$accept = function () use ( $finish ) {
+				$finish( 'sent' );
+			};
+			add_action( 'ic_mail_accepted', $accept );
+
+			/**
+			 * Tells which row of the mail queue is being sent.
+			 *
+			 * @param int $id Row ID, 0 after the email.
+			 */
+			do_action( 'ic_mail_queue_row', (int) $message['id'] );
+			try {
+				$sent = ic_mail(
+					$message['message'],
+					$message['sender_name'],
+					$message['sender_email'],
+					$message['receiver_email'],
+					$message['title'],
+					$settings['template'] ?? true,
+					$settings['attachments'] ?? array(),
+					$settings['headers'] ?? array(),
+					$settings['smtp'] ?? '',
+					$settings['imap'] ?? null,
+					$settings['reply_to'] ?? null,
+					$settings['previous_messages'] ?? ''
+				);
+			} finally {
+				remove_action( 'ic_mail_accepted', $accept );
+				do_action( 'ic_mail_queue_row', 0 );
+			}
+			$finish( $sent ? 'sent' : 'failed' );
 			++$processed;
 		}
 		if ( count( $scheduled_messages ) > $processed ) {

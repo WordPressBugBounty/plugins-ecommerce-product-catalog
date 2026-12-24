@@ -586,8 +586,10 @@ class IC_EPC_Product_Tabs {
 			return ''; }
 		$mode = $block['attrs']['showAs'] ?? 'follow';
 		$page = array( 'template' => self::page_template() );
+		$clean_follow = 'follow' === $mode && 'clean-formatted' === $page['template'];
 		if ( 'follow' === $mode ) {
-			$mode = in_array( $page['template'], array( 'boxed', 'tabs' ), true ) ? 'tabs' : 'sections'; }
+			$mode = in_array( $page['template'], array( 'boxed', 'tabs', 'clean-formatted' ), true ) ? 'tabs' : 'sections';
+		}
 
 		// Preserve classic's setting-derived attributes ID before heading suppression
 		// and the stable semantic tab ID replace its presentation provenance.
@@ -647,7 +649,7 @@ class IC_EPC_Product_Tabs {
 			return ''; }
 		$classes = 'after-product-details ic-epc-product-tabs ic-epc-tabs-' . $mode . ' ' . ( is_string( $block['attrs']['className'] ?? null ) ? $block['attrs']['className'] : '' );
 		$anchor  = is_string( $block['attrs']['anchor'] ?? null ) ? $block['attrs']['anchor'] : '';
-		$out     = '<div class="' . esc_attr( trim( $classes ) ) . '"' . ( $anchor ? ' id="' . esc_attr( $anchor ) . '"' : '' ) . ' data-show-as="' . esc_attr( $mode ) . '">';
+		$out     = '<div class="' . esc_attr( trim( $classes ) ) . '"' . ( $anchor ? ' id="' . esc_attr( $anchor ) . '"' : '' ) . ' data-show-as="' . esc_attr( $mode ) . '"' . ( $clean_follow ? ' data-ic-clean-follow="1"' : '' ) . '>';
 		if ( 'sections' === $mode && 'sections' === $page['template'] && self::formatted_sections() ) {
 			$out .= '<div class="ic-sections-headers ic-epc-section-links">';
 			foreach ( $items as $item ) {

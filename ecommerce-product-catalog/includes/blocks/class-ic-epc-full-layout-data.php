@@ -236,8 +236,8 @@ class IC_EPC_Full_Layout_Data {
 	 */
 	public static function with_history( $type, $callback, $id = 0, $image = null, &$revision_id = null ) {
 		$revision_id = null;
-		$observe     = static function ( $created, $parent ) use ( $id, &$revision_id ) {
-			if ( (int) $parent === (int) $id && ! wp_is_post_autosave( $created ) ) {
+		$observe     = static function ( $created, $parent_id ) use ( $id, &$revision_id ) {
+			if ( (int) $parent_id === (int) $id && ! wp_is_post_autosave( $created ) ) {
 				$revision_id = (int) $created;
 			}
 		};
@@ -364,11 +364,15 @@ class IC_EPC_Full_Layout_Data {
 	public static function persist_identifiers( $id, $values, $revision = false ) {
 		global $ic_register_product;
 		foreach ( array( 'sku', 'mpn', 'size_length', 'size_width', 'size_height', 'weight' ) as $field ) {
-			$key = '_' . $field;
+			if ( ! array_key_exists( $field, $values ) ) {
+				continue;
+			}
+			$key   = '_' . $field;
+			$value = $values[ $field ];
 			if ( $revision ) {
-				update_metadata( 'post', $id, $key, wp_slash( $values[ $field ] ) );
+				update_metadata( 'post', $id, $key, wp_slash( $value ) );
 			} else {
-				$ic_register_product->save_single_meta( $id, $key, wp_slash( $values[ $field ] ), true );
+				$ic_register_product->save_single_meta( $id, $key, wp_slash( $value ), true );
 			}
 		}
 		$after = self::snapshot( $id );
@@ -378,8 +382,15 @@ class IC_EPC_Full_Layout_Data {
 		foreach ( $after['rows'] as $row ) {
 			$rows[ $row['meta_key'] ] = maybe_unserialize( $row['meta_value'] ); }
 		$hidden = ! $revision && ic_data_should_be_hidden( get_post_status( $id ) );
+		$bundle = $rows['_ic_hidden_product_data'] ?? array();
 		foreach ( $values as $field => $value ) {
 			$key = '_' . $field;
+			if ( ! $revision && '' === $value && in_array( $field, self::measurement_fields(), true ) ) {
+				if ( array_key_exists( $key, $rows ) || array_key_exists( $key, $bundle ) ) {
+					return false;
+				}
+				continue;
+			}
 			if ( $hidden && ( $rows['_ic_hidden_product_data'][ $key ] ?? null ) !== $value ) {
 				return false; }
 			if ( ( $revision || ! $hidden || 'sku' === $field ) && (string) ( $rows[ $key ] ?? '' ) !== $value ) {

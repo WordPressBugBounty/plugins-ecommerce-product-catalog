@@ -136,6 +136,29 @@
 	display: none;
 }
 
+@media screen and (max-width: 782px) {
+	/* The settings page prints #ic-ai-settings-secondary { min-width: 650px } for wide screens; the host settings cell grows to fit it. */
+	div#ic-ai-settings-secondary {
+		min-width: 0;
+	}
+
+	.ic-ai-settings-form .ic-ai-manual-settings-section > table,
+	.ic-ai-settings-form .ic-ai-manual-settings-section > table > tbody,
+	.ic-ai-settings-form .ic-ai-manual-settings-section > table > tbody > tr,
+	.ic-ai-settings-form .ic-ai-manual-settings-section > table > tbody > tr > th,
+	.ic-ai-settings-form .ic-ai-manual-settings-section > table > tbody > tr > td {
+		display: block;
+		width: auto;
+		min-width: 0;
+		max-width: 100%;
+	}
+
+	.ic-ai-settings-form .ic-ai-manual-settings-section > table > tbody > tr > th,
+	.ic-ai-settings-form .ic-ai-manual-settings-section > table > tbody > tr > td {
+		overflow-wrap: anywhere;
+	}
+}
+
 .ui-dialog.ic-ai-email-warning-dialog .ui-dialog-titlebar {
 	background: #ccc url("images/ui-bg_highlight-soft_75_cccccc_1x100.png") 50% 50% repeat-x;
 	height: unset;
@@ -804,4 +827,1137 @@
 	max-width: 100%;
 	display: block;
 	font-weight: 600;
+}
+
+/* Source document sidebar (documents plans only; state A keeps the rules above). */
+.ic-ai-metabox[data-source] .ic-ai-source-lead {
+	margin: 0 0 10px;
+	color: #50575e;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-drop {
+	display: block;
+	box-sizing: border-box;
+	width: 100%;
+	margin: 0 0 12px;
+	padding: 9px 10px;
+	border: 1px dashed #8c8f94;
+	border-radius: 4px;
+	background: transparent;
+	color: #2271b1;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-drop:hover,
+.ic-ai-metabox[data-source] .ic-ai-source-drop:focus {
+	border-color: #2271b1;
+	background: #f6f7f7;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-drop-title {
+	display: block;
+	font-weight: 600;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-drop-hint {
+	display: block;
+	color: #646970;
+	font-size: 12px;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-card,
+.ic-ai-source-review .ic-ai-source-card {
+	box-sizing: border-box;
+	margin: 0 0 12px;
+	padding: 8px 10px;
+	border: 1px solid #c3c4c7;
+	border-radius: 4px;
+	background: #fff;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-card-top,
+.ic-ai-source-review .ic-ai-source-card-top {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-tag,
+.ic-ai-source-review .ic-ai-source-tag {
+	flex: none;
+	padding: 1px 4px;
+	border-radius: 2px;
+	background: #b32d2e;
+	color: #fff;
+	font-size: 10px;
+	font-weight: 600;
+	line-height: 1.4;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-filename,
+.ic-ai-source-review .ic-ai-source-filename {
+	flex: 1;
+	min-width: 0;
+	font-weight: 600;
+	overflow-wrap: anywhere;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-badge,
+.ic-ai-source-review .ic-ai-source-badge {
+	flex: none;
+	padding: 1px 7px;
+	border-radius: 9px;
+	font-size: 11px;
+	font-weight: 600;
+	white-space: nowrap;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-badge-n,
+.ic-ai-source-review .ic-ai-source-badge-n {
+	background: #f0f0f1;
+	color: #50575e;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-badge-bl,
+.ic-ai-source-review .ic-ai-source-badge-bl {
+	background: #e7f1fb;
+	color: #135e96;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-badge-g,
+.ic-ai-source-review .ic-ai-source-badge-g {
+	background: #edfaef;
+	color: #1a6b2b;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-badge-y,
+.ic-ai-source-review .ic-ai-source-badge-y {
+	border: 1px solid #f0d77a;
+	background: #fcf9e8;
+	color: #6e5400;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-badge-r,
+.ic-ai-source-review .ic-ai-source-badge-r {
+	background: #fcf0f1;
+	color: #8a2424;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-links,
+.ic-ai-source-review .ic-ai-source-links,
+.ic-ai-metabox[data-source] .ic-ai-source-acts,
+.ic-ai-source-review .ic-ai-source-acts,
+.ic-ai-metabox .ic-ai-site-address .ic-ai-source-links,
+.ic-ai-metabox .ic-ai-site-address .ic-ai-source-acts {
+	margin: 4px 0 0;
+	color: #646970;
+	font-size: 12px;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-link,
+.ic-ai-source-review .ic-ai-source-link,
+.ic-ai-metabox .ic-ai-site-address .ic-ai-source-link {
+	font-size: 12px;
+	text-decoration: underline;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-hint {
+	margin: 4px 0 0;
+	color: #646970;
+	font-size: 12px;
+}
+
+/* SOURCE-PHASE6: "How the PDF is handled" details under the PDF card. */
+.ic-ai-metabox[data-source] .ic-ai-source-privacy {
+	margin: 0 0 12px;
+	padding: 8px 10px;
+	border: 1px solid #dcdcde;
+	border-radius: 3px;
+	background: #f6f7f7;
+	color: #3c434a;
+	font-size: 12px;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-privacy p {
+	margin: 0 0 6px;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-privacy p:last-child {
+	margin: 0;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-privacy[hidden] {
+	display: none;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-action {
+	margin: 0 0 12px;
+}
+
+.ic-ai-metabox[data-source] .button.ic-ai-source-main {
+	display: block;
+	width: 100%;
+	min-height: 36px;
+	font-size: 14px;
+	font-weight: 500;
+	line-height: 34px;
+	text-align: center;
+	white-space: normal;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-cost {
+	margin: 5px 0 0;
+	text-align: center;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-cost .ic-ai-credit-usage {
+	color: #50575e;
+	font-size: 12px;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-cancel {
+	margin: 4px 0 0;
+	text-align: center;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-msg,
+.ic-ai-source-review .ic-ai-source-msg,
+.ic-ai-metabox .ic-ai-site-address .ic-ai-source-msg {
+	margin: 0 0 10px;
+	padding: 8px 10px;
+	border: 1px solid #dcdcde;
+	border-left-width: 4px;
+	border-radius: 3px;
+	background: #fff;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-msg p,
+.ic-ai-source-review .ic-ai-source-msg p,
+.ic-ai-metabox .ic-ai-site-address .ic-ai-source-msg p {
+	margin: 0 0 4px;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-msg p:last-child,
+.ic-ai-source-review .ic-ai-source-msg p:last-child,
+.ic-ai-metabox .ic-ai-site-address .ic-ai-source-msg p:last-child {
+	margin: 0;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-msg-head,
+.ic-ai-source-review .ic-ai-source-msg-head,
+.ic-ai-metabox .ic-ai-site-address .ic-ai-source-msg-head {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	font-weight: 600;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-msg-icon,
+.ic-ai-source-review .ic-ai-source-msg-icon,
+.ic-ai-metabox .ic-ai-site-address .ic-ai-source-msg-icon {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	width: 16px;
+	height: 16px;
+	border-radius: 50%;
+	color: #fff;
+	font-size: 11px;
+	font-weight: 700;
+	line-height: 1;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-msg-ok,
+.ic-ai-source-review .ic-ai-source-msg-ok,
+.ic-ai-metabox .ic-ai-site-address .ic-ai-source-msg-ok {
+	border-left-color: #00a32a;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-msg-ok .ic-ai-source-msg-icon,
+.ic-ai-source-review .ic-ai-source-msg-ok .ic-ai-source-msg-icon,
+.ic-ai-metabox .ic-ai-site-address .ic-ai-source-msg-ok .ic-ai-source-msg-icon {
+	background: #00a32a;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-msg-warning,
+.ic-ai-source-review .ic-ai-source-msg-warning,
+.ic-ai-metabox .ic-ai-site-address .ic-ai-source-msg-warning {
+	border-left-color: #dba617;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-msg-warning .ic-ai-source-msg-icon,
+.ic-ai-source-review .ic-ai-source-msg-warning .ic-ai-source-msg-icon,
+.ic-ai-metabox .ic-ai-site-address .ic-ai-source-msg-warning .ic-ai-source-msg-icon {
+	background: #dba617;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-msg-info,
+.ic-ai-source-review .ic-ai-source-msg-info,
+.ic-ai-metabox .ic-ai-site-address .ic-ai-source-msg-info {
+	border-left-color: #72aee6;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-msg-info .ic-ai-source-msg-icon,
+.ic-ai-source-review .ic-ai-source-msg-info .ic-ai-source-msg-icon,
+.ic-ai-metabox .ic-ai-site-address .ic-ai-source-msg-info .ic-ai-source-msg-icon {
+	background: #72aee6;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-msg-error,
+.ic-ai-source-review .ic-ai-source-msg-error,
+.ic-ai-metabox .ic-ai-site-address .ic-ai-source-msg-error {
+	border-left-color: #d63638;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-msg-error .ic-ai-source-msg-icon,
+.ic-ai-source-review .ic-ai-source-msg-error .ic-ai-source-msg-icon,
+.ic-ai-metabox .ic-ai-site-address .ic-ai-source-msg-error .ic-ai-source-msg-icon {
+	background: #d63638;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-msg .ic-ai-source-acts,
+.ic-ai-source-review .ic-ai-source-msg .ic-ai-source-acts,
+.ic-ai-metabox .ic-ai-site-address .ic-ai-source-msg .ic-ai-source-acts {
+	margin-top: 6px;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-free,
+.ic-ai-source-review .ic-ai-source-free {
+	color: #646970;
+	font-size: 12px;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-buy {
+	margin: 0 0 10px;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-section,
+.ic-ai-saved-preview-form .ic-ai-source-section {
+	margin: 12px 0 6px;
+	padding-top: 10px;
+	border-top: 1px solid #f0f0f1;
+	color: #646970;
+	font-size: 11px;
+	font-weight: 600;
+	letter-spacing: .04em;
+	text-transform: uppercase;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-progress {
+	margin: 0 0 10px;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-spinner {
+	display: inline-block;
+	box-sizing: border-box;
+	width: 14px;
+	height: 14px;
+	margin-right: 6px;
+	border: 2px solid #c3c4c7;
+	border-top-color: #2271b1;
+	border-radius: 50%;
+	vertical-align: -2px;
+	animation: ic-ai-source-spin 1s linear infinite;
+}
+
+@keyframes ic-ai-source-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.ic-ai-metabox[data-source] .ic-ai-source-spinner {
+		animation: none;
+	}
+}
+
+/* PDF values: tag, evidence line and choose-one rows (sidebar and review page). */
+.ic-ai-metabox[data-source] .ic-ai-source-tag-sm,
+.ic-ai-saved-preview-form .ic-ai-source-tag-sm {
+	display: inline-block;
+	margin-left: 4px;
+	padding: 0 4px;
+	border-radius: 2px;
+	background: #e7f1fb;
+	color: #135e96;
+	font-size: 10px;
+	font-weight: 600;
+	line-height: 1.6;
+	vertical-align: 1px;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-evidence,
+.ic-ai-saved-preview-form .ic-ai-source-evidence {
+	display: block;
+	margin: 3px 0 0;
+	color: #646970;
+	font-size: 12px;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-evidence q,
+.ic-ai-saved-preview-form .ic-ai-source-evidence q {
+	font-style: italic;
+	quotes: "\201C" "\201D" "\2018" "\2019";
+}
+
+/* wp-admin sets q { quotes: none }; the PDF quote shows in quotation marks. */
+.ic-ai-metabox[data-source] .ic-ai-source-evidence q::before,
+.ic-ai-saved-preview-form .ic-ai-source-evidence q::before {
+	content: open-quote;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-evidence q::after,
+.ic-ai-saved-preview-form .ic-ai-source-evidence q::after {
+	content: close-quote;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-choice-label,
+.ic-ai-saved-preview-form .ic-ai-source-choice-label {
+	margin: 0;
+	font-weight: 600;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-choice .ic-ai-source-evidence,
+.ic-ai-saved-preview-form .ic-ai-source-choice > .ic-ai-source-evidence {
+	margin-top: 0;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-option,
+.ic-ai-saved-preview-form .ic-ai-source-option {
+	display: flex;
+	gap: 6px;
+	align-items: flex-start;
+	margin: 4px 0 0;
+	font-weight: 400;
+}
+
+/* Option evidence: grey and regular like the fill evidence, not the label weight. */
+.ic-ai-metabox[data-source] .ic-ai-source-option .ic-ai-source-evidence,
+.ic-ai-saved-preview-form .ic-ai-source-option .ic-ai-source-evidence {
+	color: #646970;
+	font-weight: 400;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-option input[type="radio"],
+.ic-ai-saved-preview-form .ic-ai-source-option input[type="radio"] {
+	flex: none;
+	margin: 2px 0 0;
+}
+
+/* SOURCE-PHASE5: compare identifiers, pick a product, review page datasheet panel. */
+.ic-ai-metabox[data-source] .ic-ai-source-dec,
+.ic-ai-source-review .ic-ai-source-dec {
+	border: 1px solid #dcdcde;
+	border-radius: 4px;
+	padding: 8px 10px;
+	margin: 0 0 12px;
+	background: #fff;
+}
+
+.ic-ai-source-review .ic-ai-source-dec {
+	max-width: 420px;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-dec-title,
+.ic-ai-source-review .ic-ai-source-dec-title,
+.ic-ai-source-review .ic-ai-source-review-title {
+	font-weight: 600;
+	margin: 0 0 6px;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-dec-foot,
+.ic-ai-source-review .ic-ai-source-dec-foot,
+.ic-ai-metabox[data-source] .ic-ai-source-opt-cost,
+.ic-ai-source-review .ic-ai-source-opt-cost {
+	font-size: 12px;
+	color: #646970;
+	margin: 6px 0 0;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-opt-cost,
+.ic-ai-source-review .ic-ai-source-opt-cost {
+	display: block;
+	margin: 3px 0 0;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-opt,
+.ic-ai-source-review .ic-ai-source-opt {
+	margin: 8px 0 0;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-idt,
+.ic-ai-source-review .ic-ai-source-idt {
+	width: 100%;
+	table-layout: fixed;
+	border-collapse: collapse;
+	font-size: 12px;
+	margin: 0 0 8px;
+	background: #fff;
+	border: 1px solid #dcdcde;
+}
+
+.ic-ai-source-review .ic-ai-source-idt {
+	max-width: 420px;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-idt thead th,
+.ic-ai-source-review .ic-ai-source-idt thead th {
+	font-weight: 600;
+	text-align: left;
+	color: #50575e;
+	background: #f6f7f7;
+	padding: 4px;
+	border-bottom: 1px solid #dcdcde;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-idt td,
+.ic-ai-metabox[data-source] .ic-ai-source-idt tbody th,
+.ic-ai-source-review .ic-ai-source-idt td,
+.ic-ai-source-review .ic-ai-source-idt tbody th {
+	padding: 5px 4px;
+	border-top: 1px solid #f0f0f1;
+	vertical-align: top;
+	text-align: left;
+	font-weight: 400;
+	word-break: normal;
+	overflow-wrap: anywhere;
+}
+
+/* Fixed layout: the type column keeps 28px, the two value columns share the rest (a 13-digit GTIN fits at sidebar width); an identifier breaks only when it can't fit. */
+.ic-ai-metabox[data-source] .ic-ai-source-idt thead th:first-child,
+.ic-ai-source-review .ic-ai-source-idt thead th:first-child {
+	width: 28px;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-idt tbody th,
+.ic-ai-source-review .ic-ai-source-idt tbody th {
+	color: #646970;
+	width: 28px;
+	word-break: normal;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-mark,
+.ic-ai-source-review .ic-ai-source-mark {
+	display: inline-block;
+	font-size: 10px;
+	font-weight: 700;
+	border-radius: 2px;
+	padding: 0 4px;
+	margin-left: 3px;
+	white-space: nowrap;
+	word-break: normal;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-mark-same,
+.ic-ai-source-review .ic-ai-source-mark-same {
+	background: #edfaef;
+	color: #1a6b2b;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-mark-different,
+.ic-ai-source-review .ic-ai-source-mark-different {
+	background: #fcf0f1;
+	color: #8a2424;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-pid,
+.ic-ai-source-review .ic-ai-source-pid {
+	font-size: 12px;
+	color: #50575e;
+	margin: 0 0 6px;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-pick,
+.ic-ai-source-review .ic-ai-source-pick {
+	display: flex;
+	gap: 8px;
+	align-items: flex-start;
+	border: 1px solid #dcdcde;
+	border-radius: 3px;
+	padding: 6px 8px;
+	margin: 0 0 6px;
+	cursor: pointer;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-pick input[type="radio"],
+.ic-ai-source-review .ic-ai-source-pick input[type="radio"] {
+	margin: 2px 0 0;
+	flex: none;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-pick.is-picked,
+.ic-ai-source-review .ic-ai-source-pick.is-picked {
+	border-color: #2271b1;
+	box-shadow: 0 0 0 1px #2271b1;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-pick-name,
+.ic-ai-source-review .ic-ai-source-pick-name {
+	display: block;
+	font-weight: 600;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-pick-ids,
+.ic-ai-source-review .ic-ai-source-pick-ids {
+	display: block;
+	font-size: 12px;
+	color: #50575e;
+	overflow-wrap: anywhere;
+}
+
+/* A same/different mark stays on the line of the value it marks. */
+.ic-ai-metabox[data-source] .ic-ai-source-keep,
+.ic-ai-source-review .ic-ai-source-keep {
+	white-space: nowrap;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-btns,
+.ic-ai-source-review .ic-ai-source-btns {
+	display: flex;
+	gap: 6px;
+	flex-wrap: wrap;
+	margin: 8px 0 0;
+}
+
+.ic-ai-source-review .ic-ai-source-review-panel {
+	border: 1px solid #dcdcde;
+	border-radius: 4px;
+	padding: 10px 12px;
+	margin: 0 0 14px;
+}
+
+.ic-ai-source-review .ic-ai-source-card {
+	margin: 0 0 8px;
+}
+
+/* SOURCE-PHASE5: review page read-only lines ("Already the same", "Also in the PDF, not filled") and the apply re-check. */
+.ic-ai-source-review .ic-ai-source-ro,
+.ic-ai-saved-preview-form .ic-ai-source-ro {
+	margin: 2px 0;
+	color: #50575e;
+	font-size: 12px;
+}
+
+.ic-ai-saved-preview-form .ic-ai-source-recheck {
+	margin: 8px 0;
+	padding: 6px 10px;
+	border-left: 4px solid #dba617;
+	background: #fff;
+}
+
+.ic-ai-saved-preview-form .ic-ai-source-recheck p {
+	margin: 0;
+	padding: 0;
+}
+
+/* SOURCE-PHASE7B: Check against PDF row (always white, under Enhance) and its result panel. */
+.ic-ai-metabox[data-source] .ic-ai-source-check {
+	margin: 0 0 12px;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-source-action[hidden],
+.ic-ai-metabox[data-source] .ic-ai-source-check[hidden],
+.ic-ai-metabox[data-source] .ic-ai-check-will[hidden] {
+	display: none;
+}
+
+.ic-ai-metabox[data-source] .button.ic-ai-source-check-button {
+	display: block;
+	width: 100%;
+	min-height: 36px;
+	font-size: 14px;
+	font-weight: 500;
+	line-height: 34px;
+	text-align: center;
+	white-space: normal;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-check-reading {
+	margin: -4px 0 10px;
+	color: #50575e;
+	font-size: 12px;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-check-panel {
+	margin: 0 0 12px;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-check-count {
+	color: #646970;
+	font-weight: 400;
+	letter-spacing: 0;
+	text-transform: none;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-check-card {
+	box-sizing: border-box;
+	max-width: 100%;
+	margin: 0 0 6px;
+	padding: 6px 8px;
+	border: 1px solid #dcdcde;
+	border-radius: 3px;
+	background: #fff;
+	overflow-wrap: anywhere;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-check-card.is-diff {
+	border-left: 3px solid #dba617;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-check-card.is-on {
+	border-color: #2271b1;
+	border-left-color: #2271b1;
+	box-shadow: 0 0 0 1px #2271b1;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-check-name {
+	margin: 0;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-check-vals {
+	display: grid;
+	grid-template-columns: 86px minmax(0, 1fr);
+	gap: 1px 6px;
+	margin: 3px 0;
+	font-size: 12px;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-check-k {
+	color: #646970;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-check-pv {
+	font-weight: 600;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-check-rep {
+	display: flex;
+	gap: 6px;
+	align-items: flex-start;
+	margin-top: 5px;
+	font-size: 12px;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-check-rep input[type="checkbox"] {
+	flex: none;
+	margin: 1px 0 0;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-check-will {
+	margin-top: 3px;
+	color: #135e96;
+	font-size: 12px;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-check-why {
+	margin-top: 3px;
+	color: #646970;
+	font-size: 12px;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-check-list {
+	margin: 0 0 4px;
+	color: #50575e;
+	font-size: 12px;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-check-skip {
+	margin: 8px 0;
+	padding: 6px 10px;
+	border-left: 4px solid #dba617;
+	background: #fff;
+	font-size: 12px;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-check-btns {
+	margin: 8px 0 0;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-check-cost {
+	margin: 5px 0 0;
+}
+
+.ic-ai-metabox[data-source] .ic-ai-check-cost .ic-ai-credit-usage {
+	color: #50575e;
+	font-size: 12px;
+}
+
+@media screen and (max-width: 782px) {
+	.ic-ai-metabox[data-source] .ic-ai-check-card {
+		width: 100%;
+	}
+
+	.ic-ai-metabox[data-source] .ic-ai-check-vals {
+		grid-template-columns: minmax(0, 86px) minmax(0, 1fr);
+	}
+}
+
+/* SOURCE-PHASE7B R: review page tabs (Suggestions | Check against the PDF) and the check table. */
+.ic-ai-review-screen .ic-ai-review-tabs {
+	display: flex;
+	flex-wrap: wrap;
+	margin: 0 0 14px;
+	border-bottom: 1px solid #c3c4c7;
+}
+
+.ic-ai-review-screen .ic-ai-review-tab {
+	margin: 0 0 -1px;
+	padding: 6px 12px;
+	border: 1px solid transparent;
+	border-bottom: none;
+	background: none;
+	color: #2271b1;
+	font-size: 13px;
+	line-height: 1.5;
+	cursor: pointer;
+}
+
+.ic-ai-review-screen .ic-ai-review-tab.is-on {
+	border-color: #c3c4c7;
+	background: #fff;
+	color: #1d2327;
+	font-weight: 600;
+}
+
+.ic-ai-review-screen .ic-ai-review-tab:focus {
+	outline: 2px solid #2271b1;
+	outline-offset: -2px;
+	box-shadow: none;
+}
+
+.ic-ai-review-screen .ic-ai-review-tab-count {
+	display: inline-block;
+	margin-left: 5px;
+	padding: 0 6px;
+	border: 1px solid #f0d77a;
+	border-radius: 9px;
+	background: #fcf9e8;
+	color: #6e5400;
+	font-size: 11px;
+	font-weight: 600;
+	line-height: 1.5;
+}
+
+.ic-ai-review-screen .ic-ai-review-panel[hidden] {
+	display: none;
+}
+
+.ic-ai-review-screen .ic-ai-check-review-card {
+	box-sizing: border-box;
+	max-width: 420px;
+	margin: 0 0 8px;
+	padding: 8px 10px;
+	border: 1px solid #c3c4c7;
+	border-radius: 4px;
+	background: #fff;
+}
+
+.ic-ai-review-screen .ic-ai-check-review .ic-ai-source-card-top {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.ic-ai-review-screen .ic-ai-check-review .ic-ai-source-tag {
+	flex: none;
+	padding: 1px 4px;
+	border-radius: 2px;
+	background: #b32d2e;
+	color: #fff;
+	font-size: 10px;
+	font-weight: 600;
+	line-height: 1.4;
+}
+
+.ic-ai-review-screen .ic-ai-check-review .ic-ai-source-filename {
+	flex: 1;
+	min-width: 0;
+	font-weight: 600;
+	overflow-wrap: anywhere;
+}
+
+.ic-ai-review-screen .ic-ai-check-review .ic-ai-source-badge {
+	flex: none;
+	padding: 1px 7px;
+	border-radius: 9px;
+	background: #edfaef;
+	color: #1a6b2b;
+	font-size: 11px;
+	font-weight: 600;
+	white-space: nowrap;
+}
+
+.ic-ai-review-screen .ic-ai-check-review .ic-ai-source-tag-sm {
+	display: inline-block;
+	margin-left: 4px;
+	padding: 0 4px;
+	border-radius: 2px;
+	background: #e7f1fb;
+	color: #135e96;
+	font-size: 10px;
+	font-weight: 600;
+	line-height: 1.6;
+	vertical-align: 1px;
+}
+
+.ic-ai-review-screen .ic-ai-check-ro {
+	margin: 2px 0 10px;
+	color: #50575e;
+}
+
+.ic-ai-review-screen .ic-ai-check-table {
+	width: 100%;
+	margin: 0 0 10px;
+	border: 1px solid #dcdcde;
+	border-collapse: collapse;
+	background: #fff;
+	font-size: 13px;
+}
+
+.ic-ai-review-screen .ic-ai-check-table th {
+	padding: 6px 8px;
+	border-bottom: 1px solid #dcdcde;
+	background: #f6f7f7;
+	color: #50575e;
+	font-weight: 600;
+	text-align: left;
+}
+
+.ic-ai-review-screen .ic-ai-check-table th:first-child,
+.ic-ai-review-screen .ic-ai-check-table th:nth-child(2) {
+	width: 18%;
+}
+
+.ic-ai-review-screen .ic-ai-check-table th:last-child {
+	width: 26%;
+}
+
+.ic-ai-review-screen .ic-ai-check-table td {
+	padding: 7px 8px;
+	border-top: 1px solid #f0f0f1;
+	vertical-align: top;
+	overflow-wrap: anywhere;
+}
+
+.ic-ai-review-screen .ic-ai-check-table .ic-ai-check-grp td {
+	padding: 5px 8px;
+	background: #f6f7f7;
+	color: #646970;
+	font-size: 11px;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+}
+
+.ic-ai-review-screen .ic-ai-check-ev {
+	display: block;
+	margin-top: 2px;
+	color: #646970;
+	font-size: 12px;
+}
+
+.ic-ai-review-screen .ic-ai-check-ev q {
+	font-style: italic;
+	quotes: "\201C" "\201D" "\2018" "\2019";
+}
+
+/* wp-admin sets q { quotes: none }; the PDF quote shows in quotation marks, as in the sidebar. */
+.ic-ai-review-screen .ic-ai-check-ev q::before {
+	content: open-quote;
+}
+
+.ic-ai-review-screen .ic-ai-check-ev q::after {
+	content: close-quote;
+}
+
+.ic-ai-review-screen .ic-ai-check-act {
+	font-size: 12px;
+}
+
+.ic-ai-review-screen .ic-ai-check-opt {
+	display: flex;
+	gap: 6px;
+	align-items: flex-start;
+	margin: 0 0 2px;
+}
+
+.ic-ai-review-screen .ic-ai-check-opt input {
+	flex: none;
+	margin: 1px 0 0;
+}
+
+.ic-ai-review-screen .ic-ai-check-why {
+	color: #646970;
+}
+
+.ic-ai-review-screen .ic-ai-check-btns {
+	margin: 12px 0 0;
+}
+
+.ic-ai-review-screen .ic-ai-check-btns .ic-ai-credit-usage {
+	margin-left: 6px;
+	color: #50575e;
+	font-size: 12px;
+}
+
+.ic-ai-review-screen .ic-ai-check-review .ic-ai-source-msg {
+	margin: 10px 0;
+	padding: 8px 10px;
+	border: 1px solid #dcdcde;
+	border-left: 4px solid #72aee6;
+	border-radius: 3px;
+	background: #fff;
+}
+
+.ic-ai-review-screen .ic-ai-check-review .ic-ai-source-msg p {
+	margin: 0 0 4px;
+}
+
+.ic-ai-review-screen .ic-ai-check-review .ic-ai-source-msg p:last-child {
+	margin: 0;
+}
+
+.ic-ai-review-screen .ic-ai-check-review .ic-ai-source-msg-head {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	font-weight: 600;
+}
+
+.ic-ai-review-screen .ic-ai-check-review .ic-ai-source-msg-icon {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	width: 16px;
+	height: 16px;
+	border-radius: 50%;
+	background: #72aee6;
+	color: #fff;
+	font-size: 11px;
+	font-weight: 700;
+	line-height: 1;
+}
+
+.ic-ai-review-screen .ic-ai-check-review .ic-ai-source-msg-ok {
+	border-left-color: #00a32a;
+}
+
+.ic-ai-review-screen .ic-ai-check-review .ic-ai-source-msg-ok .ic-ai-source-msg-icon {
+	background: #00a32a;
+}
+
+.ic-ai-review-screen .ic-ai-check-review .ic-ai-source-msg-warning {
+	border-left-color: #dba617;
+}
+
+.ic-ai-review-screen .ic-ai-check-review .ic-ai-source-msg-warning .ic-ai-source-msg-icon {
+	background: #dba617;
+}
+
+.ic-ai-review-screen .ic-ai-check-review .ic-ai-source-msg-error {
+	border-left-color: #d63638;
+}
+
+.ic-ai-review-screen .ic-ai-check-review .ic-ai-source-msg-error .ic-ai-source-msg-icon {
+	background: #d63638;
+}
+
+.ic-ai-review-screen .ic-ai-check-skip {
+	margin: 8px 0;
+	padding: 6px 10px;
+	border-left: 4px solid #dba617;
+	background: #fff;
+	font-size: 12px;
+}
+
+@media screen and (max-width: 782px) {
+	.ic-ai-review-screen .ic-ai-check-table,
+	.ic-ai-review-screen .ic-ai-check-table tbody,
+	.ic-ai-review-screen .ic-ai-check-table tr,
+	.ic-ai-review-screen .ic-ai-check-table td {
+		display: block;
+		box-sizing: border-box;
+		width: 100%;
+	}
+
+	.ic-ai-review-screen .ic-ai-check-table thead {
+		display: none;
+	}
+
+	.ic-ai-review-screen .ic-ai-check-table tr {
+		padding: 6px 0;
+		border-top: 1px solid #dcdcde;
+	}
+
+	.ic-ai-review-screen .ic-ai-check-table td {
+		padding: 2px 8px;
+		border: none;
+	}
+
+	.ic-ai-review-screen .ic-ai-check-table td[data-label]:before {
+		content: attr(data-label) ": ";
+		color: #646970;
+	}
+
+	.ic-ai-review-screen .ic-ai-check-table .ic-ai-check-grp {
+		padding: 0;
+	}
+
+	.ic-ai-review-screen .ic-ai-check-table .ic-ai-check-grp td {
+		padding: 5px 8px;
+	}
+}
+
+.ic-ai-site-address-notice {
+	max-width: 760px;
+}
+
+.ic-ai-site-address-notice h4 {
+	margin: 10px 0 6px;
+	font-size: 14px;
+}
+
+.ic-ai-site-address-choices {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+	gap: 12px;
+	margin: 10px 0;
+}
+
+.ic-ai-site-address-choice {
+	padding: 10px 12px;
+	border: 1px solid #dcdcde;
+	border-radius: 4px;
+	background: #fff;
+}
+
+.ic-ai-site-address-choice-title {
+	display: block;
+	margin: 0 0 4px;
+}
+
+.ic-ai-site-address-choice form {
+	margin: 0;
+}
+
+.ic-ai-site-address-choice .ic-ai-site-address-choice-note {
+	margin: 6px 0 0;
+	padding: 0;
+	color: #646970;
+	font-size: 12px;
+}
+
+.ic-ai-site-address-url {
+	word-break: break-all;
+}
+
+@media screen and (max-width: 782px) {
+	.ic-ai-site-address-choices {
+		grid-template-columns: 1fr;
+	}
 }

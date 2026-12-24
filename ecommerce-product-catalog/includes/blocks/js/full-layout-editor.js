@@ -196,7 +196,69 @@
     el('div', {className: 'ic-epc-layout-dialog-actions'}, el(Button, {variant: 'tertiary', onClick: close}, __('Cancel', 'ecommerce-product-catalog')), el(Button, {variant: 'primary', disabled: !checked.length, onClick: () => { addParts(candidates.filter(part => checked.includes(part.id)), nativeRegistry); close(); }}, __('Add parts', 'ecommerce-product-catalog')))));
  }
 
- return {layoutHistory, historyEdit, availableParts, HistoryTracker, insertionPoint, addParts, NewParts};
+ const cleanFields = {size: 'weight', weight: 'size', sku: 'mpn', mpn: 'sku'};
+ const cleanCanvases = new WeakMap();
+ const cleanSlotFlow = '[data-ic-epc-slot-flow="transparent"]';
+ function syncCleanFieldGroups(canvas) {
+  const parents = new Set();
+  canvas.querySelectorAll('[data-ic-epc-clean-field]').forEach(block => {
+   let parent = block.parentElement;
+   while (parent?.matches(cleanSlotFlow)) { parent = parent.parentElement; }
+   if (parent) { parents.add(parent); }
+  });
+  canvas.querySelectorAll('[data-ic-epc-clean-flow]').forEach(parent => {
+   if (!parents.has(parent)) { parent.removeAttribute('data-ic-epc-clean-flow'); }
+  });
+  function* authoredChildren(parent) {
+   for (const child of parent.children) {
+    if (child.matches(cleanSlotFlow)) {
+     yield* authoredChildren(child);
+    } else {
+     yield child;
+    }
+   }
+  }
+  for (const parent of parents) {
+   parent.setAttribute('data-ic-epc-clean-flow', '');
+   let previous = '';
+   for (const block of authoredChildren(parent)) {
+    const field = block.dataset.icEpcCleanField;
+    const table = field && block.querySelector(':scope > .ic-epc-preview-surface .' + field + '-table');
+    if (table) {
+     const paired = cleanFields[previous] === field;
+     block.dataset.icEpcCleanGroup = paired ? 'second' : 'first';
+     previous = paired ? '' : field;
+    } else {
+     block.removeAttribute('data-ic-epc-clean-group');
+     if (block.getClientRects().length && block.ownerDocument.defaultView.getComputedStyle(block).visibility !== 'hidden') { previous = ''; }
+    }
+   }
+  }
+ }
+ function watchCleanCanvas(surface) {
+  const canvas = surface?.closest('.ic-epc-clean-native-canvas');
+  if (!canvas) { return; }
+  let watch = cleanCanvases.get(canvas);
+  if (!watch) {
+   const observer = new MutationObserver(() => syncCleanFieldGroups(canvas));
+   observer.observe(canvas, {subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'hidden', 'style', 'data-ic-epc-slot-flow']});
+   watch = {observer, surfaces: 0};
+   cleanCanvases.set(canvas, watch);
+   syncCleanFieldGroups(canvas);
+  }
+  watch.surfaces++;
+  return () => {
+   if (!--watch.surfaces) {
+    watch.observer.disconnect();
+    cleanCanvases.delete(canvas);
+   }
+  };
+ }
+ function cleanField(part) {
+  const field = part?.id?.startsWith('epc/') ? part.id.slice(4) : '';
+  return config.cleanCanvas && !!cleanFields[field] ? field : undefined;
+ }
+ return {layoutHistory, historyEdit, availableParts, HistoryTracker, insertionPoint, addParts, NewParts, cleanField, watchCleanCanvas};
  };
 })(window.wp);
 (function (wp, config, api) {
@@ -554,7 +616,10 @@
     el(productSlots.IcEpcProductLayoutSource.Slot, {fillProps: {productId: config.id, enabled, custom, savedCustom, missing, descriptor}}),
     !enabled && el(Fragment, null, el(Button, {variant: 'secondary', onClick: enable}, __('Use block layout', 'ecommerce-product-catalog')), el('p', {className: 'ic-epc-layout-help'}, __('The description and product data stay as they are. Takes effect when you click Update.', 'ecommerce-product-catalog'))),
     enabled && el(Fragment, null,
-     el('p', {className: 'ic-epc-layout-help'}, custom ? savedCustom ? copy.saved_help : copy.unsaved_help : missing ? __("The default product layout is missing, so this product uses EPC's built-in layout.", 'ecommerce-product-catalog') : copy.help,
+     el('p', {className: 'ic-epc-layout-help'}, custom ? savedCustom ? copy.saved_help : copy.unsaved_help : missing ? (tabConfig.catalogName ? sprintf(
+      /* translators: %s: catalog plugin name. */
+      __("The default product layout is missing, so this product uses %s's built-in layout.", 'ecommerce-product-catalog'), tabConfig.catalogName
+     ) : __("The default product layout is missing, so this product uses EPC's built-in layout.", 'ecommerce-product-catalog')) : copy.help,
       !custom && !missing && copy.edit_url && el(Fragment, null, ' ', el(ExternalLink, {href: copy.edit_url}, copy.edit_label))),
      el('div', {className: 'ic-epc-layout-actions'},
       el(productSlots.IcEpcProductLayoutActions.Slot, {fillProps: {productId: config.id, enabled, custom, savedCustom, missing, descriptor}}),
@@ -604,7 +669,32 @@
  wp.plugins.registerPlugin('ic-epc-full-layout', {render: Panel});
  // The picker and the core Product Image panel share native featured_media.
  function EmptyPart({label}) { return el('div', {className: 'ic-epc-empty-part'}, el('strong', null, label), ' — ', __('No value for this product yet. It appears on the page once it\'s filled in.', 'ecommerce-product-catalog')); }
- function ChangedMarker() { return el('span', {className: 'ic-epc-inline-data-pending', role: 'status'}, el('span', {className: 'ic-epc-change-dot', 'aria-hidden': true}), el('span', {className: 'ic-epc-change-text'}, __('Changed. Save with Update.', 'ecommerce-product-catalog'))); }
+ function ChangedMarker() {
+  const marker = useRef(null);
+  useEffect(() => {
+   const node = marker.current, root = node.parentElement;
+   if (!root.matches('[data-ic-epc-clean-field], [data-ic-epc-clean-price]')) { return; }
+   const canvas = root.closest('.ic-epc-clean-native-canvas');
+   if (!canvas) { return; }
+   const frame = root.ownerDocument.defaultView;
+   const fit = () => {
+    const bounds = canvas.getBoundingClientRect(), dot = node.getBoundingClientRect();
+    const left = dot.left - Math.max(bounds.left, 0), right = Math.min(bounds.right, frame.innerWidth) - dot.right;
+    node.dataset.icEpcChangeSide = left >= right ? 'left' : 'right';
+    node.style.setProperty('--ic-epc-change-space', Math.max(left, right) - 8 + 'px');
+   };
+   fit();
+   root.addEventListener('pointerenter', fit);
+   root.addEventListener('focusin', fit);
+   frame.addEventListener('resize', fit);
+   return () => {
+    root.removeEventListener('pointerenter', fit);
+    root.removeEventListener('focusin', fit);
+    frame.removeEventListener('resize', fit);
+   };
+  }, []);
+  return el('span', {ref: marker, className: 'ic-epc-inline-data-pending', role: 'status'}, el('span', {className: 'ic-epc-change-dot', 'aria-hidden': true}), el('span', {className: 'ic-epc-change-text'}, __('Changed. Save with Update.', 'ecommerce-product-catalog')));
+ }
  const changedClass = (props, changed) => (changed ? ' is-inline-changed' : '') + (props.isSelected ? ' is-inline-selected' : '');
  function AdornedInput({id, label, value, onChange, unit, after = true, invalid = false, help}) {
   return el('div', {className: 'ic-epc-adorned-field' + (invalid ? ' is-invalid' : '')},
@@ -685,7 +775,11 @@
    let current = true;
    // Refresh the saved callback without discarding its settled output, including
    // an empty-part note. Remounting native SSR loses both during its loading state.
-   wp.apiFetch({path: wp.url.addQueryArgs('/wp/v2/block-renderer/' + props.name, {context: 'edit', attributes: JSON.parse(attributes), post_id: config.id})}).then(result => {
+   const request = {path: wp.url.addQueryArgs('/wp/v2/block-renderer/' + props.name, {context: 'edit', attributes: JSON.parse(attributes), post_id: config.id})};
+   if (config.cleanCanvas && ['ic-epc/size', 'ic-epc/weight', 'ic-epc/sku', 'ic-epc/mpn'].includes(props.name)) {
+    request.headers = {'X-IC-EPC-Native-Preview': '1'};
+   }
+   wp.apiFetch(request).then(result => {
     if (current) { setResponse({html: result?.rendered || '', error: null}); }
    }).catch(error => {
     if (current) { setResponse(previous => ({...previous, error})); }
@@ -698,6 +792,7 @@
  function PreviewSurface({props, part, label}) {
   const [, update] = useState(0);
   const surface = useRef(null);
+  useEffect(() => config.cleanCanvas ? toolkit.watchCleanCanvas(surface.current) : undefined, []);
   useEffect(() => { const listener = () => update(value => value + 1); previewListeners.add(listener); queuePreview(); return () => previewListeners.delete(listener); }, []);
   const html = previewHTML[part?.id];
   useEffect(() => {
@@ -881,14 +976,17 @@
       el(AdornedInput, {id: 'ic-epc-price-' + props.clientId, label: __('Price', 'ecommerce-product-catalog'), value, onChange: value => setField('price', value), unit: context.currency, after: context.position === 'after', invalid: !valid, help: valid ? undefined : sprintf(__('Enter a price like %s.', 'ecommerce-product-catalog'), example)}),
       Object.entries(sections).map(([key, section]) => el(Fragment, {key}, section)),
       el('p', {className: 'ic-epc-layout-help'}, __('Changes save with Update.', 'ecommerce-product-catalog'))))),
-   el('div', {...blockProps, tabIndex: 0, className: blockProps.className + ' ic-epc-inline-price' + changedClass(props, changed)},
+   el('div', {...blockProps, tabIndex: 0, 'data-ic-epc-clean-price': config.cleanCanvas ? '1' : undefined, className: blockProps.className + ' ic-epc-inline-price' + changedClass(props, changed)},
     changed && el(ChangedMarker),
     el(PreviewSurface, {props, part, label: __('Product Price', 'ecommerce-product-catalog')}),
     el(MissingQuoteAction, {selected: props.isSelected})));
  }
  // Saved-data preview attributes exist only in this render call, never in the tree.
  function PartPreview({props, part}) {
-  const blockProps = wp.blockEditor.useBlockProps({className: 'ic-epc-editor-part'});
+  const blockProps = wp.blockEditor.useBlockProps({
+   className: 'ic-epc-editor-part',
+   'data-ic-epc-clean-field': toolkit.cleanField(part)
+  });
   const generation = wp.data.useSelect(select => select(STORE).getRequest().previewGeneration || 0, []);
   const [, updateBox] = useState(0);
   useEffect(() => { const listener = () => updateBox(value => value + 1); previewListeners.add(listener); return () => previewListeners.delete(listener); }, []);

@@ -15,11 +15,19 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 class ic_cart {
 
+	/**
+	 * Storefront add contexts by cart name.
+	 *
+	 * @var array<string,string>
+	 */
+	private $add_request_contexts = array();
+
 	function __construct() {
 		if ( class_exists( 'ic_cached_cart' ) ) {
 			new ic_cached_cart();
 		}
 		add_action( 'ic_cart_products_start', array( $this, 'clear_globals' ) );
+		add_action( 'wp', array( $this, 'set_storefront_form_context' ), 0 );
 
 		add_filter( 'ic_cart_checkout_default_columns', array( $this, 'image_td' ), 5, 4 );
 		add_filter( 'ic_cart_checkout_default_columns', array( $this, 'name_td' ), 6, 5 );
@@ -30,6 +38,38 @@ class ic_cart {
 
 		add_filter( 'admin_product_details', array( $this, 'tax_meta' ), 9, 2 );
 		add_filter( 'product_meta_save', array( $this, 'save_tax' ), 10 );
+	}
+
+	/** Identify add forms at the storefront page entry point. */
+	public function set_storefront_form_context() {
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Inspect the legacy storefront form without processing the mutation here.
+		if ( ! isset( $_POST['current_product'] ) ) {
+			return;
+		}
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Compare the storefront markers against literal values to select the add baseline.
+		if ( isset( $_POST['quote_cart_content'], $_POST['ic_cart_name'] ) && 'quote_cart_content' === $_POST['ic_cart_name'] ) {
+			$this->set_add_request_context( 'quote_cart_content', 'storefront_form' );
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Compare the storefront marker against a literal value to select the add baseline.
+		} elseif ( isset( $_POST['cart_content'], $_POST['ic_storefront_cart_add'] ) && '1' === $_POST['ic_storefront_cart_add'] ) {
+			$this->set_add_request_context( 'cart_content', 'storefront_form' );
+		}
+	}
+
+	/**
+	 * Set a context at a storefront entry point, returning the previous value for restoration.
+	 *
+	 * @param string $cart Cart bucket name.
+	 * @param string $context Request context. An empty value restores the default.
+	 * @return string Previous request context.
+	 */
+	public function set_add_request_context( $cart, $context ) {
+		$previous = $this->add_request_contexts[ $cart ] ?? '';
+		if ( '' === $context ) {
+			unset( $this->add_request_contexts[ $cart ] );
+		} else {
+			$this->add_request_contexts[ $cart ] = $context;
+		}
+		return $previous;
 	}
 
 	function clear_globals() {
@@ -554,13 +594,23 @@ class ic_cart {
 				$current_product_id = $current_product;
 				// phpcs:ignore WordPress.Security.NonceVerification.Missing -- The owning form or AJAX boundary verifies its action-specific nonce before this downstream request value is processed.
 				$current_quantity   = isset( $_POST['current_quantity'] ) ? absint( wp_unslash( $_POST['current_quantity'] ) ) : 1;
-				// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Quote-cart payload is part of the active frontend cart request.
-				// phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- The secure form or AJAX boundary verifies its nonce; the structured cart is unslashed once and normalized by the field-specific parser.
-				$posted_cart_content  = wp_unslash( $_POST[ $cart ] );
-				$session_cart_content = ic_cart_get( $cart );
-				$cart_content         = ic_decode_json_cart( $posted_cart_content );
-				if ( empty( $cart_content ) ) {
-					$cart_content = ic_decode_json_cart( $session_cart_content );
+				$context          = $this->add_request_contexts[ $cart ] ?? 'direct';
+				/**
+				 * Filters whether an initialized session cart takes priority during an add.
+				 *
+				 * @param bool   $use_session_base Whether the storefront entry point opted in.
+				 * @param string $cart Cart bucket name.
+				 * @param string $context One of 'storefront_form', 'storefront_ajax' or 'direct'.
+				 */
+				$use_session_base = apply_filters( 'ic_cart_add_use_session_base', 'direct' !== $context, $cart, $context );
+				if ( $use_session_base && is_ic_cart_initialized( $cart ) ) {
+					$cart_content = ic_decode_json_cart( ic_cart_get( $cart ) );
+				} else {
+					// phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- The posted snapshot is unslashed once and decoded by the cart parser.
+					$cart_content = ic_decode_json_cart( wp_unslash( $_POST[ $cart ] ) );
+					if ( ! $use_session_base && empty( $cart_content ) ) {
+						$cart_content = ic_decode_json_cart( ic_cart_get( $cart ) );
+					}
 				}
 				$product_variations_settings = get_product_variations_settings();
 

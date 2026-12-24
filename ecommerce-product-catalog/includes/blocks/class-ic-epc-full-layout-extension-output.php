@@ -51,7 +51,7 @@ class IC_EPC_Full_Layout_Extension_Output {
 				array(
 					'block_name'      => $name,
 					'label'           => $title,
-					'extension_name'  => __( 'eCommerce Product Catalog', 'ecommerce-product-catalog' ),
+					'extension_name'  => 'ecommerce-product-catalog' === IC_CATALOG_PLUGIN_SLUG ? __( 'eCommerce Product Catalog', 'ecommerce-product-catalog' ) : IC_CATALOG_PLUGIN_NAME,
 					'order'           => 1000 + array_search( $hook, array_keys( self::areas() ), true ),
 					'offer'           => true,
 					'auto_default'    => true,

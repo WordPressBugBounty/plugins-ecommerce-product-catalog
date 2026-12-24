@@ -182,7 +182,7 @@ function ic_save_product_shipping( $product_meta, $post ) {
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.MissingUnslash,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Nonce, 'editpost' action and edit_post capability are verified by IC_Register_Product::implecode_save_products_meta() before the product_meta_save filter runs; the value is sanitized on this line and left slashed on purpose because update_post_meta() unslashes it downstream.
 		if ( isset( $_POST[ '_shipping-label' . $i ] ) ) {
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.MissingUnslash,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Nonce, 'editpost' action and edit_post capability are verified by IC_Register_Product::implecode_save_products_meta() before the product_meta_save filter runs; the value is sanitized on this line and left slashed on purpose because update_post_meta() unslashes it downstream.
-			$product_meta[ '_shipping-label' . $i ] = ! empty( $_POST[ '_shipping-label' . $i ] ) ? ic_sanitize( $_POST[ '_shipping-label' . $i ] ) : '';
+			$product_meta[ '_shipping-label' . $i ] = ( ! empty( $_POST[ '_shipping-label' . $i ] ) || '0' === $_POST[ '_shipping-label' . $i ] ) ? ic_sanitize( $_POST[ '_shipping-label' . $i ] ) : '';
 		}
 	}
 

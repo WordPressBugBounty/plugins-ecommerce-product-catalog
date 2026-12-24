@@ -111,7 +111,8 @@ jQuery( document ).ready(
 					ic_product_list = form_sort_bar.nextAll( '.product-list' ).first();
 				}
 				if ( ! ic_ajax_product_list_on_screen()) {
-
+					// Let the destination URL determine filter values on browser Back.
+					form.filter( '.product_order, .price-filter-form' ).attr( 'autocomplete', 'off' );
 					return true;
 				}
 				e.preventDefault();
@@ -215,6 +216,11 @@ function ic_ajax_update_product_listing(form_data, url_replace, change_only, scr
 		ic_filters_bar = jQuery( '.product-sort-bar' ).first();
 	}
 
+	// Track the latest request for this listing, including while its replacement is animated.
+	var request_listing = ic_product_list;
+	var request_owner   = {};
+	request_listing.data( 'ic_ajax_request_owner', request_owner );
+
 	var query_vars     = ic_ajax.query_vars;
 	var query_vars_sig = ic_ajax.query_vars_sig;
 	var shortcode      = 0;
@@ -267,11 +273,14 @@ function ic_ajax_update_product_listing(form_data, url_replace, change_only, scr
 			}
 		);
 	}
-	ic_product_list.css( 'opacity', '0.5' );
+	request_listing.css( 'opacity', '0.5' );
 	jQuery.post( product_object.ajaxurl, data )
 		.done(
 			function (response) {
 				/* globals modern_grid_font_size, is_element_visible */
+				if (request_listing.data( 'ic_ajax_request_owner' ) !== request_owner) {
+					return;
+				}
 				jQuery( '.reset-filters' ).remove();
 				try {
 					response = JSON.parse( response );
@@ -293,14 +302,19 @@ function ic_ajax_update_product_listing(form_data, url_replace, change_only, scr
 					return false;
 				}
 				var listing = jQuery( response['product-listing'] ).not( 'form, div.product-sort-bar, .reset-filters' );
-				ic_product_list.animate(
+				request_listing.animate(
 					{opacity: 0},
 					'fast',
 					function () {
+						if (request_listing.data( 'ic_ajax_request_owner' ) !== request_owner) {
+							return;
+						}
+						var multiple_listings  = jQuery( '.product-list' ).length > 1;
+						var listing_pagination = request_listing.next( '.product-archive-nav' );
 						listing = listing.hide();
 						jQuery( '.product-list' ).removeClass( 'active-product-listing' );
 						listing.addClass( 'active-product-listing' );
-						ic_product_list.replaceWith( listing );
+						request_listing.replaceWith( listing );
 						ic_product_list = jQuery( '.product-list.active-product-listing' );
 						ic_product_list.fadeIn( 'fast' );
 						setTimeout( modern_grid_font_size(), 0 );
@@ -316,7 +330,13 @@ function ic_ajax_update_product_listing(form_data, url_replace, change_only, scr
 							}
 						}
 
-						if (jQuery( '.product-archive-nav' ).length) {
+						if (multiple_listings) {
+							if (listing_pagination.length) {
+								listing_pagination.replaceWith( response['product-pagination'] );
+							} else {
+								listing.after( response['product-pagination'] );
+							}
+						} else if (jQuery( '.product-archive-nav' ).length) {
 							jQuery( '.product-archive-nav' ).replaceWith( response['product-pagination'] );
 						} else if (jQuery( 'div#product_sidebar' ).length) {
 							jQuery( response['product-pagination'] ).insertAfter( 'div#product_sidebar' );
@@ -393,7 +413,9 @@ function ic_ajax_update_product_listing(form_data, url_replace, change_only, scr
 		)
 		.fail(
 			function () {
-				location.reload();
+				if (request_listing.data( 'ic_ajax_request_owner' ) === request_owner) {
+					location.reload();
+				}
 			}
 		);
 }
@@ -405,14 +427,12 @@ function ic_ajax_back_button_filters() {
 
 function ic_ajax_run_filters(e) {
 	var state = e.originalEvent.state;
-	if (state !== null) {
-		if (state.form_data !== undefined) {
-			var form_data = state.form_data;
-			if (form_data.length) {
-				ic_ajax_update_product_listing( form_data, 'none' );
-			} else {
-				window.location.reload();
-			}
+	if (state !== null && state.form_data !== undefined) {
+		var form_data = state.form_data;
+		if (form_data.length) {
+			ic_ajax_update_product_listing( form_data, 'none' );
+		} else {
+			window.location.reload();
 		}
 	} else if (ic_popstate) {
 		location.reload();

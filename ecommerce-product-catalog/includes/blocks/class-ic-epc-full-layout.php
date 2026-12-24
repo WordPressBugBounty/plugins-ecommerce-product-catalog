@@ -50,6 +50,20 @@ class IC_EPC_Full_Layout {
 	private function __construct() {
 		add_action( 'init', array( $this, 'register_meta' ), 60 );
 		add_action( 'registered_post_type', array( $this, 'register_type_meta' ) );
+		add_filter( 'ic_ai_detected_meta_blocklist', array( $this, 'ai_meta_blocklist' ) );
+	}
+
+	/**
+	 * Exclude internal layout state from AI custom-meta selection.
+	 *
+	 * @param array $blocklist Existing blocklisted meta-key prefixes.
+	 * @return array Blocklisted prefixes including Full-layout state.
+	 */
+	public function ai_meta_blocklist( $blocklist ) {
+		$blocklist[] = self::ENABLED;
+		$blocklist[] = self::OVERRIDE;
+		$blocklist[] = IC_EPC_Full_Layout_Data::COVERAGE;
+		return $blocklist;
 	}
 
 	/**

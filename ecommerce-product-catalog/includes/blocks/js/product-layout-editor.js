@@ -7,6 +7,21 @@
  // Extension slots: IcEpcLayoutSource replaces Used by/Reset on non-default layouts; IcEpcLayoutMore sits between Used by and Reset on the default.
  const slots = window.icEpcLayoutSlots = window.icEpcLayoutSlots || {};
  ['IcEpcLayoutSource', 'IcEpcLayoutMore'].forEach(name => { if (!slots[name]) { slots[name] = wp.components.createSlotFill(name); } });
+ const brandCopy = config.catalogName ? {
+  // translators: %s: catalog plugin name.
+  invalidLayout: sprintf(__('The layout must contain one empty Product Description block. Repair the layout or reset to %s default before saving.', 'ecommerce-product-catalog'), config.catalogName),
+  // translators: %s: catalog plugin name.
+  reset: sprintf(__('Reset to %s default…', 'ecommerce-product-catalog'), config.catalogName),
+  // translators: %s: catalog plugin name.
+  resetTitle: sprintf(__('Reset to %s default?', 'ecommerce-product-catalog'), config.catalogName),
+  // translators: %s: catalog plugin name.
+  resetBody: sprintf(__("The default layout is replaced with %s's built-in layout. Every product that uses the default layout changes when you save. Products with their own layout don't change.", 'ecommerce-product-catalog'), config.catalogName),
+ } : {
+  invalidLayout: __('The layout must contain one empty Product Description block. Repair the layout or reset to EPC default before saving.', 'ecommerce-product-catalog'),
+  reset: __('Reset to EPC default…', 'ecommerce-product-catalog'),
+  resetTitle: __('Reset to EPC default?', 'ecommerce-product-catalog'),
+  resetBody: __("The default layout is replaced with EPC's built-in layout. Every product that uses the default layout changes when you save. Products with their own layout don't change.", 'ecommerce-product-catalog'),
+ };
  const isDefault = config.isDefault !== false;
  const SSR = wp.serverSideRender.default || wp.serverSideRender;
  const STORE = 'ic-epc/layout-preview';
@@ -24,7 +39,9 @@
    return Promise.reject({code: 'ic_epc_layout_read_only', message: __('Product data cannot be edited in the default layout.', 'ecommerce-product-catalog')});
   }
   if (method === 'GET' && path.includes('/wp/v2/block-renderer/')) {
-   options = {...options, headers: {...options.headers, 'X-IC-EPC-Layout-Source': String(config.id)}};
+   const route = path.split('?')[0];
+   const native = config.cleanCanvas && /\/wp\/v2\/block-renderer\/ic-epc\/(size|weight|sku|mpn)$/.test(route);
+   options = {...options, headers: {...options.headers, 'X-IC-EPC-Layout-Source': String(config.id), ...(native ? {'X-IC-EPC-Native-Preview': '1'} : {})}};
   }
   const sourceWrite = method !== 'GET' && path.split('?')[0].endsWith('/wp/v2/ic-epc-layouts/' + config.id);
   if (sourceWrite && resetIntent && options.data?.content === resetIntent.content) { options = {...options, data: {...options.data, content: config.factory, ic_epc_layout_reset: {factory_hash: resetIntent.factory_hash}}}; }
@@ -46,8 +63,9 @@
  });
  function Preview({props, part}) {
   const sample = wp.data.useSelect(select => select(STORE).getSelected(), []);
-  const blockProps = wp.blockEditor.useBlockProps({className: 'ic-epc-editor-part ic-epc-source-part'});
+  const blockProps = wp.blockEditor.useBlockProps({className: 'ic-epc-editor-part ic-epc-source-part', 'data-ic-epc-clean-field': toolkit.cleanField(part)});
   const previewRef = useRef(null);
+  useEffect(() => config.cleanCanvas ? toolkit.watchCleanCanvas(previewRef.current) : undefined, []);
   useEffect(() => {
    const node = previewRef.current;
    if (!node) { return; }
@@ -67,7 +85,7 @@
   return el(wp.element.Fragment, null,
    (part?.id === 'epc/price-table' || part?.replaces?.includes('epc/price-table')) && el(wp.blockEditor.InspectorControls, null, el(wp.components.PanelBody, {title: __('Product Price', 'ecommerce-product-catalog')}, el('p', null, __("Shows each product's own price. Set it in the product editor.", 'ecommerce-product-catalog')))),
    part?.id === 'epc/image-gallery' && el(wp.blockEditor.InspectorControls, null, el(wp.components.PanelBody, {title: __('Product Image', 'ecommerce-product-catalog')}, el('p', null, __("Shows each product's own image. Set it in the product editor.", 'ecommerce-product-catalog')))),
-   el('div', blockProps, el('div', {ref: previewRef, inert: ''}, sample ? el(SSR, {key: sample, block: props.name, attributes: {...props.attributes, ic_context_id: sample}, urlQueryArgs: {post_id: sample}, EmptyResponsePlaceholder: () => el('div', {className: 'ic-epc-empty-part'}, el('strong', null, label), ' — ', __('No value for this product yet. It appears on the page once it\'s filled in.', 'ecommerce-product-catalog'))}) : el('div', {className: 'ic-epc-empty-part'}, label))));
+   el('div', blockProps, el('div', {ref: previewRef, inert: '', className: config.cleanCanvas ? 'ic-epc-preview-surface' : undefined}, sample ? el(SSR, {key: sample, block: props.name, attributes: {...props.attributes, ic_context_id: sample}, urlQueryArgs: {post_id: sample}, EmptyResponsePlaceholder: () => el('div', {className: 'ic-epc-empty-part'}, el('strong', null, label), ' — ', __('No value for this product yet. It appears on the page once it\'s filled in.', 'ecommerce-product-catalog'))}) : el('div', {className: 'ic-epc-empty-part'}, label))));
  }
  wp.hooks.addFilter('editor.BlockEdit', 'ic-epc/layout-source-preview', BlockEdit => function (props) {
   const part = config.partRegistry.find(item => props.name === 'ic-epc/part' ? item.id === props.attributes.partId : item.block_name === props.name);
@@ -110,7 +128,7 @@
    const dispatch = wp.data.dispatch('core/editor');
    if (!validTree(raw)) {
     dispatch.lockPostSaving('ic-epc-layout-source-invalid'); dispatch.lockPostAutosaving('ic-epc-layout-source-invalid');
-    wp.data.dispatch('core/notices').createErrorNotice(__('The layout must contain one empty Product Description block. Repair the layout or reset to EPC default before saving.', 'ecommerce-product-catalog'), {id: 'ic-epc-layout-source-invalid', isDismissible: false});
+    wp.data.dispatch('core/notices').createErrorNotice(brandCopy.invalidLayout, {id: 'ic-epc-layout-source-invalid', isDismissible: false});
    } else {
     dispatch.unlockPostSaving('ic-epc-layout-source-invalid'); dispatch.unlockPostAutosaving('ic-epc-layout-source-invalid');
     wp.data.dispatch('core/notices').removeNotice('ic-epc-layout-source-invalid');
@@ -132,12 +150,12 @@
     isDefault && el('div', {className: 'ic-epc-source-section'}, el('h3', null, __('Used by', 'ecommerce-product-catalog')), el('p', null, sprintf(_n('%d product uses this layout.', '%d products use this layout.', config.counts.inherited, 'ecommerce-product-catalog'), config.counts.inherited)), el('p', {className: 'ic-epc-source-help'}, sprintf(_n("%d product has its own layout and won't change.", "%d products have their own layout and won't change.", config.counts.own, 'ecommerce-product-catalog'), config.counts.own))),
     isDefault && el(slots.IcEpcLayoutMore.Slot, {fillProps: {layoutId: config.id}}),
     isDefault && config.promo?.visible && el('div', {className: 'ic-epc-source-section ic-epc-layout-promo'}, el('h3', null, __('More layouts', 'ecommerce-product-catalog')), el('div', {className: 'ic-epc-layout-promo-box'}, el('p', null, __('All products share this one layout. To create more layouts and choose one for each product or category, use Product Page Customizer.', 'ecommerce-product-catalog')), el(ExternalLink, {href: config.promo.url}, __('See Product Page Customizer', 'ecommerce-product-catalog')))),
-    isDefault && el('div', {className: 'ic-epc-source-actions'}, el(Button, {variant: 'secondary', onClick: event => { trigger.current = event.currentTarget; setReset(true); }}, __('Reset to EPC default…', 'ecommerce-product-catalog')), el(toolkit.NewParts))),
+    isDefault && el('div', {className: 'ic-epc-source-actions'}, el(Button, {variant: 'secondary', onClick: event => { trigger.current = event.currentTarget; setReset(true); }}, brandCopy.reset), el(toolkit.NewParts))),
    // Keep the canvas notice and its dialog alive when the native sidebar closes.
    el(toolkit.NewParts, {pattern: true, noticeOnly: true}),
    el(toolkit.HistoryTracker, {enabled: true}),
-   reset && el(Modal, {className: 'ic-epc-layout-dialog', title: __('Reset to EPC default?', 'ecommerce-product-catalog'), onRequestClose: close},
-    el('p', null, __("The default layout is replaced with EPC's built-in layout. Every product that uses the default layout changes when you save. Products with their own layout don't change.", 'ecommerce-product-catalog')),
+   reset && el(Modal, {className: 'ic-epc-layout-dialog', title: brandCopy.resetTitle, onRequestClose: close},
+    el('p', null, brandCopy.resetBody),
     el('div', {className: 'ic-epc-layout-dialog-actions'}, el(Button, {variant: 'tertiary', onClick: close}, __('Cancel', 'ecommerce-product-catalog')), el(Button, {variant: 'primary', onClick: () => { nativeRegistry.batch(() => wp.data.dispatch('core/block-editor').resetBlocks(wp.blocks.parse(config.factory))); resetIntent = {factory_hash: config.factoryHash, content: wp.data.select('core/editor').getEditedPostContent()}; close(); }}, __('Reset', 'ecommerce-product-catalog')))));
  }
  wp.plugins.registerPlugin('ic-epc-product-layout', {render: Panel});

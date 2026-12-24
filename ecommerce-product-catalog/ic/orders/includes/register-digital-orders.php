@@ -10,42 +10,111 @@ function ic_epc_order_post_text( $key, $field_type = '' ) {
 	return isset( $_POST[ $key ] ) && is_scalar( $_POST[ $key ] ) ? ( $is_multiline ? sanitize_textarea_field( wp_unslash( (string) $_POST[ $key ] ) ) : sanitize_text_field( wp_unslash( (string) $_POST[ $key ] ) ) ) : '';
 }
 
+/**
+ * Return the allow-list for controlled order-row admin markup.
+ *
+ * Covers the inputs, selects and links that order-row filters emit, plus the
+ * shared catalog selector container when the selector field class is loaded.
+ *
+ * @return array
+ */
+function ic_order_product_admin_allowed_html() {
+	$allowed = array(
+		'a'      => array(
+			'class'  => true,
+			'href'   => true,
+			'target' => true,
+		),
+		'br'     => array(),
+		'input'  => array(
+			'class'       => true,
+			'custom'      => true,
+			'id'          => true,
+			'min'         => true,
+			'name'        => true,
+			'placeholder' => true,
+			'readonly'    => true,
+			'step'        => true,
+			'type'        => true,
+			'value'       => true,
+		),
+		'option' => array(
+			'class'    => true,
+			'selected' => true,
+			'value'    => true,
+		),
+		'select' => array(
+			'class'  => true,
+			'custom' => true,
+			'id'     => true,
+			'name'   => true,
+		),
+		'strong' => array(),
+	);
+	if ( class_exists( 'IC_Selector_Field' ) && method_exists( 'IC_Selector_Field', 'allowed_html' ) ) {
+		foreach ( IC_Selector_Field::allowed_html() as $tag => $attrs ) {
+			$allowed[ $tag ] = array_merge( isset( $allowed[ $tag ] ) ? $allowed[ $tag ] : array(), (array) $attrs );
+		}
+	}
+
+	return $allowed;
+}
+
 /** Allow controlled order-row markup while rejecting executable content. */
 function ic_order_product_admin_markup( $markup ) {
-	return wp_kses(
-		(string) $markup,
-		array(
-			'a'      => array(
-				'class'  => true,
-				'href'   => true,
-				'target' => true,
-			),
-			'br'     => array(),
-			'input'  => array(
-				'class'    => true,
-				'custom'   => true,
-				'id'       => true,
-				'min'      => true,
-				'name'     => true,
-				'readonly' => true,
-				'step'     => true,
-				'type'     => true,
-				'value'    => true,
-			),
-			'option' => array(
-				'class'    => true,
-				'selected' => true,
-				'value'    => true,
-			),
-			'select' => array(
-				'class'  => true,
-				'custom' => true,
-				'id'     => true,
-				'name'   => true,
-			),
-			'strong' => array(),
-		)
-	);
+	return wp_kses( (string) $markup, ic_order_product_admin_allowed_html() );
+}
+
+/**
+ * Return the allow-list for product name cell text.
+ *
+ * This is the post allow-list without tags that submit form values: the name
+ * cell sits inside the order edit form, so product names and variation text
+ * must never add fields to it. Images are removed too, so name text cannot load
+ * remote resources on the order screen.
+ *
+ * @return array
+ */
+function ic_order_product_name_text_allowed_html() {
+	$allowed = wp_kses_allowed_html( 'post' );
+	unset( $allowed['button'], $allowed['textarea'], $allowed['form'], $allowed['input'], $allowed['select'], $allowed['option'], $allowed['optgroup'], $allowed['img'] );
+
+	return $allowed;
+}
+
+/**
+ * Escape product name cell text with the form-safe post allow-list.
+ *
+ * @param string $markup Product name text markup.
+ *
+ * @return string
+ */
+function ic_order_product_name_text_markup( $markup ) {
+	return wp_kses( (string) $markup, ic_order_product_name_text_allowed_html() );
+}
+
+/**
+ * Escape the order-row product name cell.
+ *
+ * Text always passes through the form-safe post allow-list. Form controls are
+ * allowed only when a caller that builds them from escaped parts asks for them
+ * via the `ic_order_product_name_allows_controls` filter; text contributors
+ * must not rely on it.
+ *
+ * @param string $markup         Filtered product name cell markup.
+ * @param bool   $allow_controls Whether the order-row admin controls are allowed.
+ *
+ * @return string
+ */
+function ic_order_product_name_admin_markup( $markup, $allow_controls = false ) {
+	$allowed = ic_order_product_name_text_allowed_html();
+	if ( $allow_controls ) {
+		foreach ( ic_order_product_admin_allowed_html() as $tag => $attrs ) {
+			$allowed[ $tag ] = array_merge( isset( $allowed[ $tag ] ) ? $allowed[ $tag ] : array(), $attrs );
+		}
+	}
+
+	return wp_kses( (string) $markup, $allowed );
 }
 
 /** Read a bounded non-negative admin order number. */
@@ -194,6 +263,8 @@ class ic_orders {
 			$payment_details         = isset( $_GET['payment_details'] ) && is_scalar( $_GET['payment_details'] ) ? ic_sanitize_decoded_payload( $_GET['payment_details'] ) : '';
 			$payment_details['date'] = wp_date( 'd-m-Y' );
 		}
+		$shipping_email          = $payment_details['shipping_email'] ?? '';
+		$shipping_email_required = 'auto-draft' === $post->post_status || '' !== $shipping_email;
 		// $req_fields    = get_eo_required_fields();
 		// $disp_fields = get_option( 'disp_fields', unserialize( DEFAULT_DISP_FIELDS ) );
 		// $name_fields = get_option( 'name_fields', unserialize( DEFAULT_NAME_FIELDS ) );
@@ -288,9 +359,16 @@ class ic_orders {
 					<tr>
 						<td colspan=2>
 							<label for="payment_details_shipping_email"><?php esc_html_e( 'Shipping Email', 'ecommerce-product-catalog' ); ?>
-								<span class="star"> *</span></label>
-							<input type="text" required="required" name="payment_details_shipping_email"
-										value="<?php echo esc_attr( $payment_details['shipping_email'] ); ?>"/>
+								<?php if ( $shipping_email_required ) { ?>
+									<span class="star"> *</span>
+								<?php } ?>
+							</label>
+							<input type="text" name="payment_details_shipping_email" id="payment_details_shipping_email"
+										<?php
+										if ( $shipping_email_required ) {
+											?>
+											required="required"<?php } ?>
+										value="<?php echo esc_attr( $shipping_email ); ?>"/>
 						</td>
 					</tr>
 					<?php
@@ -451,10 +529,15 @@ class ic_orders {
 				<td>
 					<?php
 					$product_name_link = $this->linked_name( $order_products['product_id'], false );
-					if ( empty( $product_name_link ) ) {
+					$name_controls     = (bool) apply_filters( 'ic_order_product_name_allows_controls', false, $order_products, null );
+					if ( empty( $product_name_link ) && ! $name_controls ) {
 						echo esc_html( $order_products['product_name'] );
 					} else {
-						echo wp_kses_post( apply_filters( 'ic_order_product_name', $product_name_link, $order_products ) );
+						if ( empty( $product_name_link ) ) {
+							$product_name_link = esc_html( $order_products['product_name'] );
+						}
+						// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- ic_order_product_name_admin_markup() escapes text with the post allow-list minus form controls; controls are allowed only when the editable-order module, which escapes the text it keeps, opts in.
+						echo ic_order_product_name_admin_markup( apply_filters( 'ic_order_product_name', $product_name_link, $order_products ), $name_controls );
 					}
 					?>
 				</td>
@@ -475,16 +558,24 @@ class ic_orders {
 			</tr>
 			<?php
 		} elseif ( is_array( $order_products['product_name'] ) ) {
+			$display_products = apply_filters( 'ic_order_product_display_basis', $order_products, $order_id );
+			unset( $this->display_gross );
+			$display_gross = $this->maybe_display_gross( $display_products );
 			foreach ( $order_products['product_name'] as $i => $product_name ) {
 				?>
 				<tr>
 					<td class="product-name-td">
 						<?php
 						$product_name_link = $this->linked_name( $order_products['product_id'][ $i ], false );
-						if ( empty( $product_name_link ) ) {
+						$name_controls     = (bool) apply_filters( 'ic_order_product_name_allows_controls', false, $order_products, $i );
+						if ( empty( $product_name_link ) && ! $name_controls ) {
 							echo esc_html( $product_name );
 						} else {
-							echo wp_kses_post( apply_filters( 'ic_order_product_name', $product_name_link, $order_products, $i ) );
+							if ( empty( $product_name_link ) ) {
+								$product_name_link = esc_html( $product_name );
+							}
+							// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- ic_order_product_name_admin_markup() escapes text with the post allow-list minus form controls; controls are allowed only when the editable-order module, which escapes the text it keeps, opts in.
+							echo ic_order_product_name_admin_markup( apply_filters( 'ic_order_product_name', $product_name_link, $order_products, $i ), $name_controls );
 						}
 						?>
 					</td>
@@ -495,7 +586,7 @@ class ic_orders {
 					</td>
 					<td class="product-price-td">
 						<?php
-						if ( ! empty( $order_products['product_gross_price'][ $i ] ) && $this->maybe_display_gross( $order_products ) ) {
+						if ( ! empty( $order_products['product_gross_price'][ $i ] ) && $display_gross ) {
 							$order_product_price = $order_products['product_gross_price'][ $i ];
 						} elseif ( ! empty( $order_products['product_net_price'][ $i ] ) ) {
 							$order_product_price = $order_products['product_net_price'][ $i ];
@@ -510,7 +601,7 @@ class ic_orders {
 					<td class="product-summary-td">
 						<?php
 						$product_subtotal_net = $this->order_product_value( $order_products, 'product_subtotal_net', $i, true );
-						if ( '' !== $product_subtotal_net && ! $this->maybe_display_gross( $order_products ) ) {
+						if ( '' !== $product_subtotal_net && ! $display_gross ) {
 							$this_product_summary = $product_subtotal_net;
 						} else {
 							$this_product_summary = $this->order_product_value( $order_products, 'product_summary', $i, true );
@@ -615,7 +706,7 @@ class ic_orders {
 		if ( empty( $order_summary['email'] ) && isset( $_GET['payment_details'] ) ) {
             // phpcs:ignore WordPress.Security.NonceVerification.Recommended,WordPress.Security.ValidatedSanitizedInput.MissingUnslash,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- The structured request value is shape-checked, unslashed once, and normalized by the field-specific downstream parser before use.
 			$payment_details        = isset( $_GET['payment_details'] ) && is_scalar( $_GET['payment_details'] ) ? ic_sanitize_decoded_payload( $_GET['payment_details'] ) : '';
-			$order_summary['email'] = $payment_details['shipping_email'];
+			$order_summary['email'] = $payment_details['shipping_email'] ?? '';
 		}
 		/**
 		 * Filters the presentation of an order's admin Summary.
@@ -627,7 +718,8 @@ class ic_orders {
 		 * @param int   $order_id      Order ID.
 		 * @param array $order_summary Original saved order summary.
 		 */
-		$summary_display = apply_filters(
+		$summary_email_required = 'auto-draft' === $post->post_status || ! empty( $order_summary['email'] );
+		$summary_display        = apply_filters(
 			'ic_order_admin_summary_display',
 			array(
 				'rows'            => array(),
@@ -637,7 +729,7 @@ class ic_orders {
 			$post->ID,
 			$order_summary
 		);
-		$show_zero_total = ! empty( $summary_display['show_zero_total'] ) && is_numeric( $order_summary['price'] ) && 0.0 === (float) $order_summary['price'];
+		$show_zero_total        = ! empty( $summary_display['show_zero_total'] ) && is_numeric( $order_summary['price'] ) && 0.0 === (float) $order_summary['price'];
 		if ( $order_summary['price'] == 0 && ! $show_zero_total ) {
 			$order_summary['price'] = '';
 		}
@@ -693,11 +785,15 @@ class ic_orders {
 		<div class="order_email">
 			<label for="order_summary_email"><?php esc_html_e( 'Email', 'ecommerce-product-catalog' ); ?>:</label>
 			<?php
-			if ( empty( $order_summary['email'] ) ) {
+			if ( $summary_email_required && empty( $order_summary['email'] ) ) {
 				echo '<div class="al-box info">' . esc_html__( 'Email will be set as system user name. This email will be used to send all account credentials to a customer.', 'ecommerce-product-catalog' ) . '</div>';
 			}
 			?>
-			<input type="text" required="required" name="order_summary_email"
+			<input type="text" name="order_summary_email" id="order_summary_email"
+					<?php
+					if ( $summary_email_required ) {
+						?>
+						required="required"<?php } ?>
 					value="<?php echo esc_attr( $order_summary['email'] ); ?>"/>
 		</div>
 		<?php
@@ -794,6 +890,8 @@ class ic_orders {
 				}
 			}
 			$order_summary['price'] = ic_epc_order_post_number( 'order_summary_price' );
+			$stored_summary         = get_post_meta( $post_id, '_order_summary', true );
+			$fallback_price         = null;
 			$manual_order_product   = array();
 			if ( isset( $_POST['manual_products'] ) ) {
 				$order_meta['manual_products'] = ! empty( $_POST['manual_products'] ) ? intval( $_POST['manual_products'] ) : 0;
@@ -802,45 +900,52 @@ class ic_orders {
 					$order_summary['price'] = array_sum( $order_products['product_summary'] );
 				} elseif ( isset( $order_products['product_name'], $order_products['product_summary'] ) && ! is_array( $order_products['product_name'] ) && is_scalar( $order_products['product_summary'] ) && is_numeric( $order_products['product_summary'] ) ) {
 					$order_summary['price'] = $order_products['product_summary'];
-				} elseif ( empty( $order_products['product_summary'] ) ) {
+				} elseif ( empty( $order_products['product_name'] ) ) {
 					// Manual-only order: the posted total already includes the manual lines added below.
 					$order_summary['price'] = 0;
+				} elseif ( isset( $stored_summary['price'] ) && is_numeric( $stored_summary['price'] ) ) {
+					// Incomplete automatic line totals: retain the known total and replace only its manual portion.
+					$fallback_price = (float) $stored_summary['price'];
+					foreach ( ic_get_all_manual_order_products( $post_id ) as $stored_row ) {
+						if ( isset( $stored_row['name'], $stored_row['summary'] ) && is_scalar( $stored_row['name'] ) && '' !== trim( (string) $stored_row['name'] ) && is_numeric( $stored_row['summary'] ) ) {
+							$fallback_price -= (float) $stored_row['summary'];
+						}
+					}
 				}
 				$i = 1;
 				for ( $a = 1; $a <= $order_meta['manual_products']; $a++ ) {
-					$manual_order_product[ $i ]['id'] = ic_epc_order_post_id( 'manual_order_product_id_' . $a );
-					if ( ! empty( $manual_order_product[ $i ]['id'] ) ) {
-						$manual_order_product[ $i ]['name'] = get_the_title( $manual_order_product[ $i ]['id'] );
-						$manual_order_product[ $i ]['c_id'] = $i . '_' . $manual_order_product[ $i ]['id'] . '_t_' . $post_id;
-					} else {
-						$manual_order_product[ $i ]['name'] = ic_epc_order_post_text( 'manual_order_product_name_' . $a );
-						$manual_order_product[ $i ]['c_id'] = 'c_' . $i . '_t_' . $post_id;
+					$product_id = ic_epc_order_post_id( 'manual_order_product_id_' . $a );
+					$name       = $product_id ? get_the_title( $product_id ) : ic_epc_order_post_text( 'manual_order_product_name_' . $a );
+					if ( '' === trim( $name ) ) {
+						continue;
 					}
-					$manual_order_product[ $i ]['name']     = isset( $manual_order_product[ $i ]['name'] ) ? $manual_order_product[ $i ]['name'] : '';
+					$manual_order_product[ $i ]['id']       = $product_id;
+					$manual_order_product[ $i ]['name']     = $name;
+					$manual_order_product[ $i ]['c_id']     = $product_id ? $i . '_' . $product_id . '_t_' . $post_id : 'c_' . $i . '_t_' . $post_id;
 					$manual_order_product[ $i ]['quantity'] = ic_epc_order_post_number( 'manual_order_product_quantity_' . $a );
 					$manual_order_product[ $i ]['price']    = ic_epc_order_post_number( 'manual_order_product_price_' . $a );
 					$manual_order_product[ $i ]['summary']  = ic_epc_order_post_number( 'manual_order_product_summary_' . $a );
 					$order_summary['price']                 = floatval( $order_summary['price'] ) + floatval( $manual_order_product[ $i ]['summary'] );
-					do_action( 'order_save_products', $post_id, $manual_order_product[ $i ]['id'], $manual_order_product[ $i ]['c_id'], $a );
-					if ( $manual_order_product[ $i ]['name'] == '' ) {
-						foreach ( $manual_order_product[ $i ] as $key => $value ) {
-							$manual_order_product[ $i ][ $key ] = '';
-						}
-						$removed_last = 1;
-					} else {
-						++$i;
-						$removed_last = 0;
+					if ( null !== $fallback_price ) {
+						$fallback_price += (float) $manual_order_product[ $i ]['summary'];
 					}
+					do_action( 'order_save_products', $post_id, $manual_order_product[ $i ]['id'], $manual_order_product[ $i ]['c_id'], $a );
+					++$i;
 				}
-				if ( empty( $removed_last ) ) {
-					$i = $i - 1;
-				}
-				$order_meta['manual_products']      = $i;
+				$order_meta['manual_products']      = count( $manual_order_product );
 				$order_meta['manual_order_product'] = $manual_order_product;
 			}
-			$order_summary['email']       = sanitize_email( ic_epc_order_post_text( 'order_summary_email' ) );
+			$summary_email  = sanitize_email( ic_epc_order_post_text( 'order_summary_email' ) );
+			if ( '' !== $summary_email || ( is_array( $stored_summary ) && array_key_exists( 'email', $stored_summary ) ) ) {
+				$order_summary['email'] = isset( $_POST['order_summary_email'] ) ? $summary_email : $stored_summary['email'];
+			}
 			$order_meta['_order_summary'] = apply_filters( 'ic_update_order_summary', $order_summary, $post->ID );
-			$order_meta                   = apply_filters( 'ic_order_meta_save', $order_meta, $post );
+			if ( null !== $fallback_price ) {
+				// The stored total already includes shipping and other additive summary adjustments.
+				$order_meta['_order_summary']['price'] = $fallback_price;
+			}
+			$order_meta           = apply_filters( 'ic_order_meta_save', $order_meta, $post );
+			$manual_order_product = $order_meta['manual_order_product'] ?? $manual_order_product;
 			foreach ( $order_meta as $key => $value ) {
 				$current_value = get_post_meta( $post->ID, $key, true );
 				if ( isset( $value ) && ! isset( $current_value ) ) {
@@ -1309,9 +1414,9 @@ if ( ! function_exists( 'ic_select_product' ) ) {
 			}
 			$pages = array_merge( $non_private_pages, $private_pages );
 
-			$select_box = '<select custom="' . $field_number . '" id="' . $select_name . '" name="' . $select_name . '" class="all-products-dropdown ' . $class . '" ' . $attr . '>';
+			$select_box = '<select custom="' . esc_attr( $field_number ) . '" id="' . esc_attr( $select_name ) . '" name="' . esc_attr( $select_name ) . '" class="all-products-dropdown ' . esc_attr( (string) $class ) . '" ' . $attr . '>';
 			if ( ! empty( $first_option ) ) {
-				$select_box .= '<option value="noid">' . $first_option . '</option>';
+				$select_box .= '<option value="noid">' . esc_html( $first_option ) . '</option>';
 			}
 			foreach ( $pages as $product_id ) {
 				if ( is_array( $selected_value ) ) {
@@ -1325,11 +1430,11 @@ if ( ! function_exists( 'ic_select_product' ) ) {
 				} elseif ( 'private' === get_post_status( $product_id ) ) {
 					$product_label .= ' ' . __( '(Private)', 'ecommerce-product-catalog' );
 				}
-				$select_box .= '<option class="id_' . $product_id . '" value="' . $product_id . '" ' . $selected . '>' . $product_label . '</option>';
+				$select_box .= '<option class="id_' . esc_attr( $product_id ) . '" value="' . esc_attr( $product_id ) . '" ' . $selected . '>' . esc_html( $product_label ) . '</option>';
 			}
 			$select_box .= '</select>';
 		} else {
-			$select_box = '<input type="text" name="' . $select_name . '" placeholder="' . __( 'Set Product ID', 'ecommerce-product-catalog' ) . '" value="' . $selected_value . '"/>';
+			$select_box = '<input type="text" name="' . esc_attr( $select_name ) . '" placeholder="' . esc_attr__( 'Set Product ID', 'ecommerce-product-catalog' ) . '" value="' . esc_attr( is_array( $selected_value ) ? implode( ',', $selected_value ) : (string) $selected_value ) . '"/>';
 		}
 
 		return echo_ic_setting( $select_box, $echo );

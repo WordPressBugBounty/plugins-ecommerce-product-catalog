@@ -125,52 +125,70 @@ class ic_cart_ajax {
 			} else {
 				$cart_name = 'cart_content';
 			}
-			if ( function_exists( 'quote_cart_page_url' ) && 'quote_cart_content' === $cart_name ) {
-				$cart_page = quote_cart_page_url();
-			} else {
-				$cart_page = ic_shopping_cart_page_url();
-			}
-			$return = apply_filters( 'ic_ajax_add_to_cart_return', array() );
-			if ( empty( $return['cart-added-info'] ) && ! empty( $cart_page ) ) {
-				$return['cart-added-info'] = apply_filters( 'ic_cart_added_info_html', ic_product_cart_added_info_html( '', $cart_page ), $cart_page );
-			}
-			$cart_content = false;
-			if ( ! empty( $ajax_post['cart_widget'] ) ) {
-				$cart_content          = true;
-				$label                 = isset( $ajax_post['label'] ) ? sanitize_text_field( $ajax_post['label'] ) : '';
-				if ( function_exists( 'ic_quote_cart_widget_button' ) && 'quote_cart_content' === $cart_name ) {
-					$return['cart-widget'] = ic_quote_cart_widget_button();
-				} else {
-					$return['cart-widget'] = ic_shopping_cart_button( false, $label );
-				}
-			}
-			if ( ! empty( $ajax_post['cart_container'] ) ) {
-				$cart_content             = true;
-				if ( function_exists( 'quote_cart_products' ) && 'quote_cart_content' === $cart_name ) {
-					$return['cart-container'] = quote_cart_products();
-				} else {
-					$return['cart-container'] = shopping_cart_products( false );
-				}
-			}
-			if ( ! empty( $ajax_post['cart_icon'] ) ) {
-				global $ic_sitewide_bar;
-				if ( ! empty( $ic_sitewide_bar ) ) {
-					$cart_content        = true;
-					$return['icons-bar'] = $ic_sitewide_bar->icons();
-				}
-
-			}
-			if ( ! $cart_content ) {
-				if ( function_exists( 'quote_cart_content' ) && 'quote_cart_content' === $cart_name ) {
-					quote_cart_content( true );
-				} else {
-					ic_shopping_cart_content( true );
-				}
+			global $ic_cart;
+			$previous_context = $ic_cart->set_add_request_context( $cart_name, 'storefront_ajax' );
+			try {
+				$return = $this->add_to_cart_response( $cart_name, $ajax_post );
+			} finally {
+				$ic_cart->set_add_request_context( $cart_name, $previous_context );
 			}
 			echo wp_json_encode( $return, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT );
 		}
 
 		wp_die();
+	}
+
+	/**
+	 * Build the response and process the add through its first cart consumer.
+	 *
+	 * @param string $cart_name Cart bucket name.
+	 * @param array  $ajax_post Original AJAX payload before merging form fields.
+	 * @return array Response fragments.
+	 */
+	private function add_to_cart_response( $cart_name, $ajax_post ) {
+		if ( function_exists( 'quote_cart_page_url' ) && 'quote_cart_content' === $cart_name ) {
+			$cart_page = quote_cart_page_url();
+		} else {
+			$cart_page = ic_shopping_cart_page_url();
+		}
+		$return = apply_filters( 'ic_ajax_add_to_cart_return', array() );
+		if ( empty( $return['cart-added-info'] ) && ! empty( $cart_page ) ) {
+			$return['cart-added-info'] = apply_filters( 'ic_cart_added_info_html', ic_product_cart_added_info_html( '', $cart_page ), $cart_page );
+		}
+		$cart_content = false;
+		if ( ! empty( $ajax_post['cart_widget'] ) ) {
+			$cart_content          = true;
+			$label                 = isset( $ajax_post['label'] ) ? sanitize_text_field( $ajax_post['label'] ) : '';
+			if ( function_exists( 'ic_quote_cart_widget_button' ) && 'quote_cart_content' === $cart_name ) {
+				$return['cart-widget'] = ic_quote_cart_widget_button();
+			} else {
+				$return['cart-widget'] = ic_shopping_cart_button( false, $label );
+			}
+		}
+		if ( ! empty( $ajax_post['cart_container'] ) ) {
+			$cart_content             = true;
+			if ( function_exists( 'quote_cart_products' ) && 'quote_cart_content' === $cart_name ) {
+				$return['cart-container'] = quote_cart_products();
+			} else {
+				$return['cart-container'] = shopping_cart_products( false );
+			}
+		}
+		if ( ! empty( $ajax_post['cart_icon'] ) ) {
+			global $ic_sitewide_bar;
+			if ( ! empty( $ic_sitewide_bar ) ) {
+				$cart_content        = true;
+				$return['icons-bar'] = $ic_sitewide_bar->icons();
+			}
+
+		}
+		if ( ! $cart_content ) {
+			if ( function_exists( 'quote_cart_content' ) && 'quote_cart_content' === $cart_name ) {
+				quote_cart_content( true );
+			} else {
+				ic_shopping_cart_content( true );
+			}
+		}
+		return $return;
 	}
 
 	function get_cart_button() {

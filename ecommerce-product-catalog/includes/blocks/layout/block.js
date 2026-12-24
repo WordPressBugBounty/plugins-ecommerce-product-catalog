@@ -70,7 +70,8 @@
    const containsTabs = nodes => nodes.some(node => node.name === 'ic-epc/tabs' || (node.name !== 'ic-epc/description' && containsTabs(node.innerBlocks || [])));
    const raw = config?.tabs?.pageTemplate;
    const template = raw === 'sections' && !containsTabs(tree) ? 'boxed' : raw;
-   const sourceClasses = sample?.ic_epc_full_layout_state?.canvas_classes || config?.canvasClasses;
+   const sampleClasses = sample?.ic_epc_full_layout_state?.canvas_classes;
+   const sourceClasses = sampleClasses ? [...new Set((sampleClasses + ' ' + (config?.cleanCanvasClasses || '')).trim().split(/\s+/))].join(' ') : config?.canvasClasses;
    const classes = template ? (sourceClasses || '').split(/\s+/).filter(name => !['boxed','plain','sections','ic-template-sections'].includes(name)).concat(template, template === 'sections' ? 'ic-template-sections' : '').join(' ') : sourceClasses;
    const blockProps = editor.useBlockProps();
    const innerProps = editor.useInnerBlocksProps({className: config ? 'entry-content product-entry entry' : undefined}, {templateLock: false});
@@ -82,7 +83,9 @@
  blocks.registerBlockType('ic-epc/part-slot', {
   apiVersion: 3, title: i18n.__('Product part slot', 'ecommerce-product-catalog'), category: 'widgets',
   attributes: {slot: {type: 'string'}}, supports: {inserter: false, html: false, reusable: false},
-  edit: function ({clientId}) {
+  edit: function ({clientId, attributes, isSelected}) {
+   const cleanSlot = (window.icEpcFullLayoutConfig || window.icEpcProductLayoutConfig)?.cleanCanvas && ['price-area', 'after-price'].includes(attributes.slot);
+   const dragging = window.wp.data.useSelect(select => cleanSlot && !!select('core/block-editor').getDraggedBlockClientIds?.()?.length, [cleanSlot]);
    const slotClass = window.wp.data.useSelect(select => {
     const store = select('core/block-editor');
     if (store.getBlockCount(clientId)) {
@@ -103,7 +106,11 @@
     const point = store.isBlockInsertionPointVisible?.() && store.getBlockInsertionPoint?.();
     return point?.rootClientId === clientId && point.index === 0 ? available + ' ic-epc-slot-drop-target' : available;
    }, [clientId]);
-   const blockProps = editor.useBlockProps({className: slotClass});
+   const blockProps = editor.useBlockProps({
+    className: slotClass,
+    'data-ic-epc-slot': cleanSlot ? attributes.slot : undefined,
+    'data-ic-epc-slot-flow': cleanSlot && !isSelected && !dragging ? 'transparent' : undefined
+   });
    const options = slotClass ? {templateLock: false, renderAppender: false} : {templateLock: false};
    return element.createElement('div', editor.useInnerBlocksProps(blockProps, options));
   },

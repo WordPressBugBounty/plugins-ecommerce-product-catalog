@@ -87,13 +87,13 @@ class ic_cart_variations_selectors {
 					$new_summary_info .= '<br>';
 				}
 				if ( ! ic_string_contains( $value, $equal_sign ) ) {
-					$new_summary_info .= $label . $equal_sign;
+					$new_summary_info .= esc_html( $label ) . $equal_sign;
 				}
-				$new_summary_info .= $value;
+				$new_summary_info .= esc_html( $value );
 			}
 			$html = $new_summary_info;
 		} else {
-			$html = $this->checkbox_visible_value( $html );
+			$html = str_replace( esc_html( $this->checkbox_separator ), $this->checkbox_separator_visible, $html );
 		}
 
 		return $html;
@@ -112,14 +112,15 @@ class ic_cart_variations_selectors {
 			return $summary_info;
 		}
 		if ( ! empty( $this->separate_qty ) ) {
-			$new_summary_info = '<input name="' . $i . '_variation_' . $cart_id_non_var . '" type="hidden" hidden value="' . sanitize_title( $variation_value ) . '" />';
+			$new_summary_info = '<input name="' . esc_attr( $i . '_variation_' . $cart_id_non_var ) . '" type="hidden" hidden value="' . esc_attr( sanitize_title( $variation_value ) ) . '" />';
 			$values           = $this->explode_checkbox_value( $variation_value );
 			foreach ( $values as $value ) {
-				$new_summary_info .= '<span class="chosen_variation">' . $variation_label . $equal_sign . $value . '</span>';
+				$new_summary_info .= '<span class="chosen_variation">' . esc_html( $variation_label ) . $equal_sign . esc_html( $value ) . '</span>';
 			}
 			$summary_info = $new_summary_info;
 		} else {
-			$summary_info = $this->checkbox_visible_value( str_replace( $this->checkbox_separator . '</', '</', $summary_info ) );
+			$separator    = esc_html( $this->checkbox_separator );
+			$summary_info = str_replace( $separator, $this->checkbox_separator_visible, str_replace( $separator . '</', '</', $summary_info ) );
 		}
 
 		return $summary_info;

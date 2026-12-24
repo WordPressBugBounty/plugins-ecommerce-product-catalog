@@ -732,6 +732,10 @@ class IC_EPC_Full_Layout_Save /* phpcs:ignore Generic.Files.OneObjectStructurePe
 				}
 				$has_inline_data = $inline && null !== $request->get_param( 'featured_media' ) && 0 < $image;
 				$identifiers     = array_intersect_key( $before['data'], array_flip( array( 'sku', 'mpn', 'size_length', 'size_width', 'size_height', 'weight' ) ) );
+				$parent_fields   = array(
+					'sku' => true,
+					'mpn' => true,
+				);
 				if ( $inline ) {
 					foreach ( $identifiers as $field => $value ) {
 						if ( array_key_exists( '_' . $field, $request['meta'] ?? array() ) ) {
@@ -741,8 +745,9 @@ class IC_EPC_Full_Layout_Save /* phpcs:ignore Generic.Files.OneObjectStructurePe
 							$candidate = $request['meta'][ '_' . $field ];
 							if ( ! is_string( $candidate ) ) {
 								return $this->error( 'field', 400 ); }
-							$identifiers[ $field ] = in_array( $field, IC_EPC_Full_Layout_Data::measurement_fields(), true ) ? IC_EPC_Full_Layout_Data::normalize_measurement( $candidate, $field ) : call_user_func( 'ic_normalize_product_' . $field, $candidate );
-							$has_inline_data       = $has_inline_data || '' !== $identifiers[ $field ];
+							$identifiers[ $field ]   = in_array( $field, IC_EPC_Full_Layout_Data::measurement_fields(), true ) ? IC_EPC_Full_Layout_Data::normalize_measurement( $candidate, $field ) : call_user_func( 'ic_normalize_product_' . $field, $candidate );
+							$has_inline_data         = $has_inline_data || '' !== $identifiers[ $field ];
+							$parent_fields[ $field ] = true;
 						}
 					}
 				}
@@ -808,7 +813,7 @@ class IC_EPC_Full_Layout_Save /* phpcs:ignore Generic.Files.OneObjectStructurePe
 							$meta[ '_' . $field ] = $value; }
 						$meta['_price']                            = $price;
 						$meta[ IC_EPC_Full_Layout_Data::COVERAGE ] = IC_EPC_Full_Layout_Data::coverage();
-					} elseif ( ! IC_EPC_Full_Layout_Data::persist_image( $id, $image ) || ! IC_EPC_Full_Layout_Data::persist_identifiers( $id, $identifiers ) || ! IC_EPC_Full_Layout_Data::persist_price( $id, $price ) || ! IC_EPC_Full_Layout_Data::persist_providers( $id, $providers ) ) {
+					} elseif ( ! IC_EPC_Full_Layout_Data::persist_image( $id, $image ) || ! IC_EPC_Full_Layout_Data::persist_identifiers( $id, array_intersect_key( $identifiers, $parent_fields ) ) || ! IC_EPC_Full_Layout_Data::persist_price( $id, $price ) || ! IC_EPC_Full_Layout_Data::persist_providers( $id, $providers ) ) {
 						return $this->error( 'image_write', 500 );
 					}
 				}
@@ -1210,9 +1215,17 @@ class IC_EPC_Full_Layout_Save /* phpcs:ignore Generic.Files.OneObjectStructurePe
 				if ( ! $this->pair( $id, $source['values'] ) ) {
 					return $this->error( 'meta_write', 500 );
 				}
-				$identifiers = array();
+				$identifiers   = array();
+				$parent_fields = array(
+					'sku' => true,
+					'mpn' => true,
+				);
 				foreach ( array( 'sku', 'mpn', 'size_length', 'size_width', 'size_height', 'weight' ) as $field ) {
-					$identifiers[ $field ] = IC_EPC_Full_Layout_Data::covers( $source['data'], $field ) ? $source['data'][ $field ] : $parent['data'][ $field ];
+					$covered               = IC_EPC_Full_Layout_Data::covers( $source['data'], $field );
+					$identifiers[ $field ] = $covered ? $source['data'][ $field ] : $parent['data'][ $field ];
+					if ( $covered ) {
+						$parent_fields[ $field ] = true;
+					}
 				}
 				$price     = IC_EPC_Full_Layout_Data::covers( $source['data'], 'price' ) ? $source['data']['price'] : $parent['data']['price'];
 				$providers = IC_EPC_Full_Layout_Data::prepare_providers(
@@ -1228,7 +1241,7 @@ class IC_EPC_Full_Layout_Save /* phpcs:ignore Generic.Files.OneObjectStructurePe
 				if ( is_wp_error( $providers ) ) {
 					return $providers; }
 				$image = IC_EPC_Full_Layout_Data::covers_image( $source['data'] ) ? $source['data']['image'] : $parent['data']['image'];
-				if ( ! IC_EPC_Full_Layout_Data::persist_image( $id, $image ) || ! IC_EPC_Full_Layout_Data::persist_identifiers( $id, $identifiers ) || ! IC_EPC_Full_Layout_Data::persist_price( $id, $price ) || ! IC_EPC_Full_Layout_Data::persist_providers( $id, $providers ) ) {
+				if ( ! IC_EPC_Full_Layout_Data::persist_image( $id, $image ) || ! IC_EPC_Full_Layout_Data::persist_identifiers( $id, array_intersect_key( $identifiers, $parent_fields ) ) || ! IC_EPC_Full_Layout_Data::persist_price( $id, $price ) || ! IC_EPC_Full_Layout_Data::persist_providers( $id, $providers ) ) {
 					return $this->error( 'image_write', 500 );
 				}
 				$result = IC_EPC_Full_Layout_Data::with_history(

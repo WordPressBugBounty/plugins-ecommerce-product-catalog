@@ -329,6 +329,11 @@ class IC_AI_Client {
 	}
 
 	/**
+	 * Error code of a signed request the service refused because this site's address changed.
+	 */
+	const SITE_ADDRESS_CODE = 'ic_ai_site_address_changed';
+
+	/**
 	 * Registration endpoint path.
 	 */
 	const REGISTER_PATH = '/wp-json/implecode/v1/ai/clients/register';
@@ -380,6 +385,11 @@ class IC_AI_Client {
 	const ENHANCE_PATH = '/wp-json/implecode/v1/ai/content-enhance';
 
 	/**
+	 * Source feedback endpoint path (content-free apply/reject telemetry).
+	 */
+	const SOURCE_FEEDBACK_PATH = '/wp-json/implecode/v1/ai/source-feedback';
+
+	/**
 	 * How long a cached public catalog payload stays fresh before a re-fetch is due.
 	 */
 	const PUBLIC_CATALOG_TTL = HOUR_IN_SECONDS;
@@ -388,6 +398,12 @@ class IC_AI_Client {
 	 * How long cached service-owned display definitions stay fresh.
 	 */
 	const DISPLAY_DEFINITIONS_TTL = WEEK_IN_SECONDS;
+
+	/**
+	 * A confirmed Free purchase whose activation never completed stops counting as pending
+	 * this long after checkout started (same 7-day window as the service's delivery retries).
+	 */
+	const PENDING_ACTIVATION_TTL = WEEK_IN_SECONDS;
 
 	/**
 	 * Returns the default site settings.
@@ -441,6 +457,7 @@ class IC_AI_Client {
 			'field_error_code'                   => '',
 			'field_error_action_url'             => '',
 			'field_error_action_label'           => '',
+			'site_address_refusal'               => array(),
 		);
 	}
 
@@ -956,6 +973,10 @@ class IC_AI_Client {
 			);
 		}
 
+		if ( $this->site_address_paused( $site_settings ) ) {
+			return $this->site_address_error();
+		}
+
 		return true;
 	}
 
@@ -1020,6 +1041,76 @@ class IC_AI_Client {
 		$settings = ! empty( $settings ) && is_array( $settings ) ? $settings : $this->site_settings();
 
 		return ! empty( $settings['client_id'] ) && ! empty( $settings['client_secret'] ) && 'revoked' !== $settings['client_status'];
+	}
+
+	/**
+	 * Returns the stored site address refusal, normalized.
+	 *
+	 * @param array $settings Optional site settings payload.
+	 *
+	 * @return array {registered_url, current_url, refused_at} or an empty array.
+	 */
+	public function site_address_refusal( $settings = array() ) {
+		$settings = ! empty( $settings ) && is_array( $settings ) ? $settings : $this->site_settings();
+		$refusal  = isset( $settings['site_address_refusal'] ) && is_array( $settings['site_address_refusal'] ) ? $settings['site_address_refusal'] : array();
+		if ( empty( $refusal['registered_url'] ) || ! is_string( $refusal['registered_url'] ) ) {
+			return array();
+		}
+
+		return array(
+			'registered_url' => esc_url_raw( $refusal['registered_url'] ),
+			'current_url'    => isset( $refusal['current_url'] ) && is_string( $refusal['current_url'] ) ? esc_url_raw( $refusal['current_url'] ) : '',
+			'refused_at'     => isset( $refusal['refused_at'] ) && is_string( $refusal['refused_at'] ) ? sanitize_text_field( $refusal['refused_at'] ) : '',
+		);
+	}
+
+	/**
+	 * Returns whether AI is paused because the service refused this site's changed address.
+	 *
+	 * Only a recorded refusal pauses AI, and only while this site's address still differs.
+	 *
+	 * @param array $settings Optional site settings payload.
+	 *
+	 * @return bool
+	 */
+	public function site_address_paused( $settings = array() ) {
+		$settings = ! empty( $settings ) && is_array( $settings ) ? $settings : $this->site_settings();
+		if ( ! $this->has_registered_client( $settings ) ) {
+			return false;
+		}
+		$refusal = $this->site_address_refusal( $settings );
+
+		return ! empty( $refusal ) && self::site_address_key( $refusal['registered_url'] ) !== self::site_address_key( home_url() );
+	}
+
+	/**
+	 * Returns the plain-text site address refusal message.
+	 *
+	 * @return string
+	 */
+	public function site_address_message() {
+		return __( "This site's address is different from the one connected to impleCode AI. Open the impleCode AI settings on this site to fix it. No AI Credit was used.", 'ecommerce-product-catalog' );
+	}
+
+	/**
+	 * Returns the site address pause error.
+	 *
+	 * @param array $settings Optional site settings payload.
+	 *
+	 * @return WP_Error
+	 */
+	public function site_address_error( $settings = array() ) {
+		$refusal = $this->site_address_refusal( $settings );
+
+		return new WP_Error(
+			self::SITE_ADDRESS_CODE,
+			$this->site_address_message(),
+			array(
+				'status'         => 403,
+				'registered_url' => isset( $refusal['registered_url'] ) ? $refusal['registered_url'] : '',
+				'current_url'    => esc_url_raw( home_url() ),
+			)
+		);
 	}
 
 	/**
@@ -1445,36 +1536,54 @@ class IC_AI_Client {
 	/**
 	 * Registers the current site with the remote implecode-ai receiver.
 	 *
+	 * With `move` set and a registered client, the request asks the service to move
+	 * this client's connection to the current address: the body adds `move_client_id`
+	 * and the request is signed with the current client secret.
+	 *
 	 * @param IC_AI_Integration $integration Integration.
+	 * @param array             $args        Optional. `move` (bool) re-binds the registered client.
 	 *
 	 * @return array|WP_Error
 	 */
-	public function register_site( $integration ) {
+	public function register_site( $integration, $args = array() ) {
 		$site_settings = $this->site_settings();
+		$move          = is_array( $args ) && ! empty( $args['move'] ) && $this->has_registered_client( $site_settings );
 		$endpoint      = $this->build_endpoint( $this->remote_url(), self::REGISTER_PATH );
-		$body          = wp_json_encode(
-			array(
-				'site_url'           => home_url(),
-				'site_label'         => get_bloginfo( 'name' ),
-				'blog_id'            => get_current_blog_id(),
-				'plugin_slug'        => $integration->plugin_slug(),
-				'enabled_post_types' => $this->enabled_post_types(),
-				'locale'             => $this->validated_site_locale(),
-			)
+		$request_body  = array(
+			'site_url'           => home_url(),
+			'site_label'         => get_bloginfo( 'name' ),
+			'blog_id'            => get_current_blog_id(),
+			'plugin_slug'        => $integration->plugin_slug(),
+			'enabled_post_types' => $this->enabled_post_types(),
+			'locale'             => $this->validated_site_locale(),
 		);
-		$args          = array(
+		if ( $move ) {
+			$request_body['move_client_id'] = (string) $site_settings['client_id'];
+		}
+		$body    = wp_json_encode( $request_body );
+		$headers = array(
+			'Content-Type'         => 'application/json',
+			'Accept'               => 'application/json',
+			'X-IC-AI-Key'          => (string) $site_settings['license_key'],
+			'X-IC-AI-Registration' => $integration->post_type(),
+		);
+		if ( $move ) {
+			$timestamp                    = (string) time();
+			$headers['X-IC-AI-Timestamp'] = $timestamp;
+			$headers['X-IC-AI-Signature'] = hash_hmac( 'sha256', $timestamp . '.' . $body, (string) $site_settings['client_secret'] );
+		}
+		$args     = array(
 			'timeout' => 20,
-			'headers' => array(
-				'Content-Type'         => 'application/json',
-				'Accept'               => 'application/json',
-				'X-IC-AI-Key'          => (string) $site_settings['license_key'],
-				'X-IC-AI-Registration' => $integration->post_type(),
-			),
+			'headers' => $headers,
 			'body'    => $body,
 		);
-		$response      = wp_remote_post( $endpoint, $args );
+		$response = wp_remote_post( $endpoint, $args );
 
 		if ( is_wp_error( $response ) ) {
+			if ( $move ) {
+				// A refused move is shown only in the site address notice; the stored state stays as it was.
+				return $response;
+			}
 			$this->update_site_settings(
 				array_merge(
 					array(
@@ -1489,6 +1598,9 @@ class IC_AI_Client {
 		}
 
 		$decoded = $this->decode_response( $response );
+		if ( is_wp_error( $decoded ) && $move ) {
+			return $decoded;
+		}
 		if ( is_wp_error( $decoded ) ) {
 			$updates = array(
 				'last_error'      => $decoded->get_error_message(),
@@ -1508,26 +1620,27 @@ class IC_AI_Client {
 
 		$payload = array_merge(
 			array(
-				'client_id'                     => isset( $decoded['client_id'] ) ? sanitize_text_field( $decoded['client_id'] ) : '',
-				'client_secret'                 => isset( $decoded['client_secret'] ) ? (string) $decoded['client_secret'] : '',
-				'client_status'                 => isset( $decoded['status'] ) ? sanitize_key( $decoded['status'] ) : 'active',
-				'available_models'              => isset( $decoded['available_models'] ) && is_array( $decoded['available_models'] ) ? $decoded['available_models'] : array(),
-				'plans'                         => isset( $decoded['plans'] ) && is_array( $decoded['plans'] ) ? $decoded['plans'] : array(),
-				'enhancement_packs'             => isset( $decoded['enhancement_packs'] ) && is_array( $decoded['enhancement_packs'] ) ? $decoded['enhancement_packs'] : array(),
-				'field_modes'                   => isset( $decoded['field_modes'] ) && is_array( $decoded['field_modes'] ) ? $decoded['field_modes'] : array(),
-				'active_plan'                   => isset( $decoded['active_plan'] ) && is_array( $decoded['active_plan'] ) ? $decoded['active_plan'] : array(),
-				'quota'                         => isset( $decoded['quota'] ) && is_array( $decoded['quota'] ) ? $decoded['quota'] : array(),
-				'subscription'                  => isset( $decoded['subscription'] ) && is_array( $decoded['subscription'] ) ? $decoded['subscription'] : array(),
-				'license'                       => isset( $decoded['license'] ) && is_array( $decoded['license'] ) ? $decoded['license'] : array(),
-				'upgrade_url'                   => isset( $decoded['upgrade_url'] ) ? esc_url_raw( $decoded['upgrade_url'] ) : '',
-				'buy_enhancements_url'          => isset( $decoded['buy_enhancements_url'] ) ? esc_url_raw( $decoded['buy_enhancements_url'] ) : '',
-				'registration_label'            => isset( $decoded['registration_label'] ) ? sanitize_text_field( $decoded['registration_label'] ) : '',
-				'catalog_available'             => ! empty( $decoded['catalog_available'] ) ? 1 : 0,
-				'catalog_message'               => isset( $decoded['catalog_message'] ) ? sanitize_text_field( $decoded['catalog_message'] ) : '',
-				'request_timeout'               => $this->sanitized_request_timeout( isset( $decoded['request_timeout'] ) ? $decoded['request_timeout'] : 40 ),
-				'last_registration'             => gmdate( 'c' ),
-				'last_error'                    => '',
-				'last_error_code'               => '',
+				'client_id'            => isset( $decoded['client_id'] ) ? sanitize_text_field( $decoded['client_id'] ) : '',
+				'client_secret'        => isset( $decoded['client_secret'] ) ? (string) $decoded['client_secret'] : '',
+				'client_status'        => isset( $decoded['status'] ) ? sanitize_key( $decoded['status'] ) : 'active',
+				'available_models'     => isset( $decoded['available_models'] ) && is_array( $decoded['available_models'] ) ? $decoded['available_models'] : array(),
+				'plans'                => isset( $decoded['plans'] ) && is_array( $decoded['plans'] ) ? $decoded['plans'] : array(),
+				'enhancement_packs'    => isset( $decoded['enhancement_packs'] ) && is_array( $decoded['enhancement_packs'] ) ? $decoded['enhancement_packs'] : array(),
+				'field_modes'          => isset( $decoded['field_modes'] ) && is_array( $decoded['field_modes'] ) ? $decoded['field_modes'] : array(),
+				'active_plan'          => isset( $decoded['active_plan'] ) && is_array( $decoded['active_plan'] ) ? $decoded['active_plan'] : array(),
+				'quota'                => isset( $decoded['quota'] ) && is_array( $decoded['quota'] ) ? $decoded['quota'] : array(),
+				'subscription'         => isset( $decoded['subscription'] ) && is_array( $decoded['subscription'] ) ? $decoded['subscription'] : array(),
+				'license'              => isset( $decoded['license'] ) && is_array( $decoded['license'] ) ? $decoded['license'] : array(),
+				'upgrade_url'          => isset( $decoded['upgrade_url'] ) ? esc_url_raw( $decoded['upgrade_url'] ) : '',
+				'buy_enhancements_url' => isset( $decoded['buy_enhancements_url'] ) ? esc_url_raw( $decoded['buy_enhancements_url'] ) : '',
+				'registration_label'   => isset( $decoded['registration_label'] ) ? sanitize_text_field( $decoded['registration_label'] ) : '',
+				'catalog_available'    => ! empty( $decoded['catalog_available'] ) ? 1 : 0,
+				'catalog_message'      => isset( $decoded['catalog_message'] ) ? sanitize_text_field( $decoded['catalog_message'] ) : '',
+				'request_timeout'      => $this->sanitized_request_timeout( isset( $decoded['request_timeout'] ) ? $decoded['request_timeout'] : 40 ),
+				'last_registration'    => gmdate( 'c' ),
+				'last_error'           => '',
+				'last_error_code'      => '',
+				'site_address_refusal' => array(),
 			),
 			$this->site_field_error_updates( array() ),
 			$this->display_definition_updates( $decoded )
@@ -1559,6 +1672,55 @@ class IC_AI_Client {
 		);
 
 		return $decoded;
+	}
+
+	/**
+	 * Moves this site's paused connection to the current address.
+	 *
+	 * Re-registers through the existing connect flow with the saved key, the registered
+	 * client id and a signature by the current client secret. The service keeps the same
+	 * client, key, plan and AI Credits.
+	 *
+	 * @param IC_AI_Integration $integration Integration.
+	 *
+	 * @return array|WP_Error {old, new} addresses on success.
+	 */
+	public function move_connection( $integration ) {
+		$settings = $this->site_settings();
+		if ( ! $this->site_address_paused( $settings ) ) {
+			return new WP_Error( 'ic_ai_not_paused', '' );
+		}
+		$refusal    = $this->site_address_refusal( $settings );
+		$registered = $this->register_site( $integration, array( 'move' => true ) );
+		if ( is_wp_error( $registered ) ) {
+			return $registered;
+		}
+		$this->refresh_plan_state();
+
+		return array(
+			'old' => $refusal['registered_url'],
+			'new' => esc_url_raw( home_url() ),
+		);
+	}
+
+	/**
+	 * Disconnects AI on this copy only.
+	 *
+	 * Clears the local connection to the not-connected state. No request is sent, so the
+	 * original site's connection, key, plan and AI Credits stay unchanged.
+	 *
+	 * @return string|WP_Error The address that keeps the connection.
+	 */
+	public function disconnect_copy() {
+		$settings = $this->site_settings();
+		if ( ! $this->site_address_paused( $settings ) ) {
+			return new WP_Error( 'ic_ai_not_paused', '' );
+		}
+		$refusal = $this->site_address_refusal( $settings );
+		$this->clear_credentials();
+		$this->clear_pending_purchase();
+
+		return $refusal['registered_url'];
 	}
 
 	/**
@@ -1679,6 +1841,7 @@ class IC_AI_Client {
 		$settings['field_error_code']         = '';
 		$settings['field_error_action_url']   = '';
 		$settings['field_error_action_label'] = '';
+		$settings['site_address_refusal']     = array();
 		$this->clear_all_post_type_activation_state();
 
 		return $this->update_site_settings( $settings );
@@ -1814,10 +1977,12 @@ class IC_AI_Client {
 	 * @param array             $qa_context      Optional clarifying-question answers to refine the fields.
 	 * @param bool              $questions_suppressed Whether to suppress further clarifying questions (refine call).
 	 * @param string            $editor_type     Optional allowlisted editor type for a fresh editor request.
+	 * @param array             $source_request  Optional source document part {context, file: {path, filename}|null} of a fresh request.
+	 * @param int               $object_id       Optional post ID of a fresh post request (content language hint).
 	 *
 	 * @return array|WP_Error
 	 */
-	public function request_enhancement( $integration, $payload, $context_payload = array(), $job_id = '', $batch_total = 1, $queue_only = false, $batch_group_id = '', $qa_context = array(), $questions_suppressed = false, $editor_type = '' ) {
+	public function request_enhancement( $integration, $payload, $context_payload = array(), $job_id = '', $batch_total = 1, $queue_only = false, $batch_group_id = '', $qa_context = array(), $questions_suppressed = false, $editor_type = '', $source_request = array(), $object_id = 0 ) {
 		$target = $integration instanceof IC_AI_Target ? $integration : null;
 		$stats  = $target && $target->is_valid() ? array(
 			'integration' => (string) $target->plugin_slug(),
@@ -1830,7 +1995,7 @@ class IC_AI_Client {
 		if ( $stats ) {
 			$this->record_stats_event( 'ai_request', $stats ); }
 		$started = microtime( true );
-		$result  = $this->enhancement_request( $integration, $payload, $context_payload, $job_id, $batch_total, $queue_only, $batch_group_id, $qa_context, $questions_suppressed, $editor_type );
+		$result  = $this->enhancement_request( $integration, $payload, $context_payload, $job_id, $batch_total, $queue_only, $batch_group_id, $qa_context, $questions_suppressed, $editor_type, $source_request, false, $object_id );
 		if ( ! $stats ) {
 			return $result; }
 		if ( is_wp_error( $result ) ) {
@@ -1849,6 +2014,51 @@ class IC_AI_Client {
 			return $result; }
 		$this->record_stats_event( 'ai_timing', array_merge( $stats, array( 'duration_ms' => (int) round( ( microtime( true ) - $started ) * 1000 ) ) ) );
 		return $result;
+	}
+
+	/**
+	 * Sends a "Check against PDF" request (classify or extract) or polls its job.
+	 *
+	 * The fresh request is the signed envelope plus source_context; no Enhance
+	 * fields, no statistics events.
+	 *
+	 * @param IC_AI_Target $target         Target.
+	 * @param array        $source_request Source part {context, file: {path, filename}|null}; array() when polling.
+	 * @param string       $job_id         Remote job ID to poll, '' for a fresh request.
+	 *
+	 * @return array|WP_Error
+	 */
+	public function request_source_check( $target, array $source_request, $job_id = '' ) {
+		return $this->enhancement_request( $target, array(), array(), $job_id, 1, false, '', array(), false, '', $source_request, true );
+	}
+
+	/**
+	 * Sends one content-free source feedback event.
+	 *
+	 * One attempt only: no retry, no settings write, no statistics.
+	 *
+	 * @param array $feedback Feedback event (approved keys only).
+	 *
+	 * @return bool Whether the service accepted the event (2xx).
+	 */
+	public function send_source_feedback( array $feedback ) {
+		$site_settings = $this->site_settings();
+		if ( empty( $site_settings['client_id'] ) || empty( $site_settings['client_secret'] ) ) {
+			return false;
+		}
+		$payload  = array(
+			'client_id' => $site_settings['client_id'],
+			'site_url'  => home_url(),
+			'blog_id'   => get_current_blog_id(),
+			'feedback'  => $feedback,
+		);
+		$response = $this->signed_request( self::SOURCE_FEEDBACK_PATH, $payload, $site_settings['client_secret'] );
+		if ( is_wp_error( $response ) ) {
+			return false;
+		}
+		$code = (int) wp_remote_retrieve_response_code( $response );
+
+		return $code >= 200 && $code < 300;
 	}
 
 	/**
@@ -1877,10 +2087,13 @@ class IC_AI_Client {
 	 * @param array             $qa_context      Optional clarifying-question answers to refine the fields.
 	 * @param bool              $questions_suppressed Whether to suppress further clarifying questions (refine call).
 	 * @param string            $editor_type     Optional allowlisted editor type for a fresh editor request.
+	 * @param array             $source_request  Optional source document part {context, file: {path, filename}|null} of a fresh request.
+	 * @param bool              $source_operation Whether the fresh request is a source check (classify/extract): only the envelope and source_context.
+	 * @param int               $object_id       Optional post ID of a fresh post request (content language hint).
 	 *
 	 * @return array|WP_Error
 	 */
-	private function enhancement_request( $integration, $payload, $context_payload = array(), $job_id = '', $batch_total = 1, $queue_only = false, $batch_group_id = '', $qa_context = array(), $questions_suppressed = false, $editor_type = '' ) {
+	private function enhancement_request( $integration, $payload, $context_payload = array(), $job_id = '', $batch_total = 1, $queue_only = false, $batch_group_id = '', $qa_context = array(), $questions_suppressed = false, $editor_type = '', $source_request = array(), $source_operation = false, $object_id = 0 ) {
 		$target = $integration instanceof IC_AI_Target ? $integration : null;
 		if ( $target ) {
 			$integration = $target->integration(); }
@@ -1904,7 +2117,12 @@ class IC_AI_Client {
 		$job_id        = sanitize_text_field( (string) $job_id );
 		if ( '' !== $job_id ) {
 			$request['job_id'] = $job_id;
-		} else {
+		} elseif ( ! $source_operation ) {
+			$content_locale = 'post' === $target->kind() && absint( $object_id ) > 0 ? $this->content_locale( absint( $object_id ) ) : '';
+			if ( '' !== $content_locale && $content_locale !== $request['locale'] ) {
+				$at      = array_search( 'locale', array_keys( $request ), true ) + 1;
+				$request = array_slice( $request, 0, $at, true ) + array( 'content_locale' => $content_locale ) + array_slice( $request, $at, null, true );
+			}
 			$editor_type = sanitize_key( (string) $editor_type );
 			if ( in_array( $editor_type, array( 'classic', 'block' ), true ) ) {
 				$request['editor_type'] = $editor_type;
@@ -1932,9 +2150,20 @@ class IC_AI_Client {
 				return $size_error;
 			}
 		}
-		$response = $this->signed_request( self::ENHANCE_PATH, $request, $site_settings['client_secret'] );
+		$is_source   = '' === $job_id && is_array( $source_request ) && ! empty( $source_request['context'] );
+		$source_file = $is_source && ! empty( $source_request['file'] ) && is_array( $source_request['file'] ) ? $source_request['file'] : null;
+		if ( $is_source ) {
+			$request['source_context'] = $source_request['context'];
+		}
+		$response = null !== $source_file ? $this->signed_multipart_request( self::ENHANCE_PATH, $request, $site_settings['client_secret'], $source_file ) : $this->signed_request( self::ENHANCE_PATH, $request, $site_settings['client_secret'] );
 		if ( is_wp_error( $response ) ) {
 			return $response;
+		}
+		if ( $is_source && class_exists( 'IC_AI_Source_Document', false ) ) {
+			$transport_error = IC_AI_Source_Document::transport_error( wp_remote_retrieve_response_code( $response ), wp_remote_retrieve_body( $response ) );
+			if ( is_wp_error( $transport_error ) ) {
+				return $transport_error;
+			}
 		}
 		$decoded = $this->decode_response( $response );
 		$pending = $this->pending_remote_job_error( $decoded );
@@ -2034,6 +2263,30 @@ class IC_AI_Client {
 		}
 
 		return $decoded;
+	}
+
+	/**
+	 * Returns the content language of a post from a multilingual plugin (Polylang, else WPML),
+	 * filtered by `ic_ai_content_locale`; '' when unknown or not a safe locale identifier.
+	 *
+	 * @param int $post_id Post ID.
+	 *
+	 * @return string
+	 */
+	public function content_locale( $post_id ) {
+		$post_id = absint( $post_id );
+		$locale  = '';
+		if ( function_exists( 'pll_get_post_language' ) ) {
+			$locale = pll_get_post_language( $post_id, 'locale' );
+		} else {
+			$details = apply_filters( 'wpml_post_language_details', null, $post_id );
+			if ( is_array( $details ) && isset( $details['locale'] ) ) {
+				$locale = $details['locale'];
+			}
+		}
+		$locale = apply_filters( 'ic_ai_content_locale', is_string( $locale ) ? $locale : '', $post_id );
+
+		return is_string( $locale ) && preg_match( '/^[A-Za-z]{2,3}(?:_[A-Za-z0-9]{2,16}){0,2}$/D', $locale ) ? $locale : '';
 	}
 
 	/**
@@ -2899,6 +3152,59 @@ class IC_AI_Client {
 	}
 
 	/**
+	 * Returns whether a confirmed Free purchase has waited for activation longer than
+	 * {@see PENDING_ACTIVATION_TTL} since checkout started.
+	 *
+	 * An empty, unparseable or future start time never counts as expired.
+	 *
+	 * @param array|null $pending Optional pending purchase payload from {@see pending_purchase()}.
+	 *
+	 * @return bool
+	 */
+	public function pending_activation_expired( $pending = null ) {
+		$pending = is_array( $pending ) ? $pending : $this->pending_purchase();
+		if ( empty( $pending['status'] ) || 'confirmed_pending_activation' !== $pending['status'] ) {
+			return false;
+		}
+		$started = isset( $pending['started_at'] ) ? $pending['started_at'] : '';
+		if ( is_numeric( $started ) ) {
+			$started = absint( $started );
+		} else {
+			$started = strtotime( (string) $started );
+		}
+		if ( empty( $started ) || $started <= 0 ) {
+			return false;
+		}
+
+		return time() - $started > self::PENDING_ACTIVATION_TTL;
+	}
+
+	/**
+	 * Clears a confirmed Free purchase whose activation is past {@see PENDING_ACTIVATION_TTL}.
+	 *
+	 * Local housekeeping only: no remote request and no hooks.
+	 *
+	 * @return bool True when a stale pending activation was cleared.
+	 */
+	public function expire_stale_pending_activation() {
+		if ( ! $this->pending_activation_expired() ) {
+			return false;
+		}
+		$this->clear_pending_purchase();
+		// The clear saves the option with autoload off. When an older record was autoloaded,
+		// some object-cache drop-ins keep the old value in `alloptions` for the rest of the
+		// request, so this request would still render the pending state. Drop the cached
+		// copies so the current request reads the cleared state from the database.
+		$stored = get_option( self::SITE_OPTION, array() );
+		if ( is_array( $stored ) && ! empty( $stored['pending_status'] ) ) {
+			wp_cache_delete( 'alloptions', 'options' );
+			wp_cache_delete( self::SITE_OPTION, 'options' );
+		}
+
+		return true;
+	}
+
+	/**
 	 * Clears the current pending purchase state.
 	 *
 	 * @return array
@@ -2948,6 +3254,103 @@ class IC_AI_Client {
 	}
 
 	/**
+	 * Records or clears the site address refusal from one signed response.
+	 *
+	 * A 403 with the site address code and a registered address records the refusal;
+	 * any 2xx clears a stored one. Nothing else is written.
+	 *
+	 * @param array $response Remote response.
+	 *
+	 * @return void
+	 */
+	private function note_signed_response( $response ) {
+		$status = (int) wp_remote_retrieve_response_code( $response );
+		if ( 403 === $status ) {
+			$data = json_decode( (string) wp_remote_retrieve_body( $response ), true );
+			if ( is_array( $data ) && isset( $data['code'], $data['registered_site_url'] ) && self::SITE_ADDRESS_CODE === $data['code'] && is_string( $data['registered_site_url'] ) ) {
+				$this->update_site_settings(
+					array(
+						'site_address_refusal' => array(
+							'registered_url' => esc_url_raw( $data['registered_site_url'] ),
+							'current_url'    => esc_url_raw( home_url() ),
+							'refused_at'     => gmdate( 'c' ),
+						),
+					)
+				);
+			}
+
+			return;
+		}
+		if ( $status >= 200 && $status < 300 ) {
+			$settings = $this->site_settings();
+			if ( ! empty( $settings['site_address_refusal'] ) ) {
+				$this->update_site_settings( array( 'site_address_refusal' => array() ) );
+			}
+		}
+	}
+
+	/**
+	 * Returns the comparison key of a site address.
+	 *
+	 * Host without a leading `www.`, a non-default port and the untrailingslashed path,
+	 * lowercase. Scheme, query and fragment are ignored (the service uses the same key).
+	 *
+	 * @param string $url Address.
+	 *
+	 * @return string Empty when the address has no host.
+	 */
+	public static function site_address_key( $url ) {
+		$parts = self::site_address_parts( $url, true );
+
+		return '' === $parts['host'] ? '' : $parts['host'] . $parts['path'];
+	}
+
+	/**
+	 * Returns a site address for display: host and path, without the scheme.
+	 *
+	 * @param string $url Address.
+	 *
+	 * @return string
+	 */
+	public static function site_address_display( $url ) {
+		$parts = self::site_address_parts( $url, false );
+
+		return '' === $parts['host'] ? '' : $parts['host'] . $parts['path'];
+	}
+
+	/**
+	 * Splits an address into its normalized host (with a non-default port) and path.
+	 *
+	 * @param string $url       Address.
+	 * @param bool   $strip_www Whether a leading `www.` is removed.
+	 *
+	 * @return array {host, path}
+	 */
+	private static function site_address_parts( $url, $strip_www ) {
+		$url    = is_string( $url ) ? strtolower( trim( $url ) ) : '';
+		$parsed = '' !== $url ? wp_parse_url( $url ) : false;
+		$host   = is_array( $parsed ) && ! empty( $parsed['host'] ) ? (string) $parsed['host'] : '';
+		if ( '' === $host ) {
+			return array(
+				'host' => '',
+				'path' => '',
+			);
+		}
+		if ( $strip_www && 0 === strpos( $host, 'www.' ) ) {
+			$host = substr( $host, 4 );
+		}
+		$port = isset( $parsed['port'] ) ? absint( $parsed['port'] ) : 0;
+		if ( $port && 80 !== $port && 443 !== $port ) {
+			$host .= ':' . $port;
+		}
+
+		return array(
+			'host' => $host,
+			'path' => untrailingslashit( isset( $parsed['path'] ) ? (string) $parsed['path'] : '' ),
+		);
+	}
+
+	/**
 	 * Sends a signed JSON request.
 	 *
 	 * @param string $path     Endpoint path.
@@ -2957,13 +3360,7 @@ class IC_AI_Client {
 	 * @return array|WP_Error
 	 */
 	private function signed_request( $path, $payload, $secret ) {
-		$payload['action'] = $this->signed_action_for_path( $path );
-		if ( ! isset( $payload['locale'] ) ) {
-			// Signed so the service can render the localized display copy (marketing
-			// controls, disclosure, plan detail rows) under this site's locale.
-			$payload['locale'] = $this->validated_site_locale();
-		}
-		$body      = wp_json_encode( $payload );
+		$body      = $this->signed_request_body( $path, $payload );
 		$timestamp = (string) time();
 		$signature = hash_hmac( 'sha256', $timestamp . '.' . $body, $secret );
 
@@ -2986,6 +3383,74 @@ class IC_AI_Client {
 
 			return new WP_Error( $friendly['code'], $friendly['message'], $response->get_error_data() );
 		}
+		$this->note_signed_response( $response );
+
+		return $response;
+	}
+
+	/**
+	 * Returns the signed JSON body of a request.
+	 *
+	 * @param string $path    Endpoint path.
+	 * @param array  $payload JSON payload.
+	 *
+	 * @return string|false
+	 */
+	private function signed_request_body( $path, $payload ) {
+		$payload['action'] = $this->signed_action_for_path( $path );
+		if ( ! isset( $payload['locale'] ) ) {
+			// Signed so the service can render the localized display copy (marketing
+			// controls, disclosure, plan detail rows) under this site's locale.
+			$payload['locale'] = $this->validated_site_locale();
+		}
+
+		return wp_json_encode( $payload );
+	}
+
+	/**
+	 * Sends a signed multipart request: the JSON request part plus one source document part.
+	 *
+	 * The signature covers the request part bytes only.
+	 *
+	 * @param string $path    Endpoint path.
+	 * @param array  $payload JSON payload.
+	 * @param string $secret  Shared secret.
+	 * @param array  $file    Source document {path, filename}.
+	 *
+	 * @return array|WP_Error
+	 */
+	private function signed_multipart_request( $path, $payload, $secret, $file ) {
+		if ( ! class_exists( 'IC_AI_Source_Document', false ) ) {
+			return new WP_Error( 'ic_ai_source_file_missing', '' );
+		}
+		$body      = $this->signed_request_body( $path, $payload );
+		$multipart = IC_AI_Source_Document::multipart_body( (string) $body, isset( $file['path'] ) ? $file['path'] : '', isset( $file['filename'] ) ? $file['filename'] : '' );
+		if ( is_wp_error( $multipart ) ) {
+			return $multipart;
+		}
+		$timestamp = (string) time();
+		$signature = hash_hmac( 'sha256', $timestamp . '.' . $body, $secret );
+
+		$response = wp_remote_post(
+			$this->build_endpoint( $this->remote_url(), $path ),
+			array(
+				'timeout' => $this->signed_request_timeout( $path ),
+				'headers' => array(
+					'Content-Type'      => $multipart['content_type'],
+					'Accept'            => 'application/json',
+					'X-IC-AI-Timestamp' => $timestamp,
+					'X-IC-AI-Signature' => $signature,
+				),
+				'body'    => $multipart['body'],
+			)
+		);
+
+		if ( is_wp_error( $response ) ) {
+			$friendly = $this->friendly_remote_error( 0, array(), $response );
+
+			return new WP_Error( $friendly['code'], $friendly['message'], $response->get_error_data() );
+		}
+		$this->note_signed_response( $response );
 
 		return $response;
 	}
@@ -3018,6 +3483,13 @@ class IC_AI_Client {
 	 */
 	private function friendly_remote_error( $status, $data = array(), $wp_error = null ) {
 		$host = (string) wp_parse_url( $this->remote_url(), PHP_URL_HOST );
+
+		if ( is_array( $data ) && isset( $data['code'] ) && self::SITE_ADDRESS_CODE === $data['code'] ) {
+			return array(
+				'code'    => self::SITE_ADDRESS_CODE,
+				'message' => $this->site_address_message(),
+			);
+		}
 
 		if ( is_array( $data ) && ! empty( $data['message'] ) ) {
 			$message = sanitize_text_field( $data['message'] );
@@ -3202,6 +3674,9 @@ class IC_AI_Client {
 	private function signed_request_timeout( $path ) {
 		if ( self::ENHANCE_PATH === $path ) {
 			return $this->effective_request_timeout();
+		}
+		if ( self::SOURCE_FEEDBACK_PATH === $path ) {
+			return 5;
 		}
 
 		return 40;

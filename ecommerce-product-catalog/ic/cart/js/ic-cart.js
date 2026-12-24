@@ -109,6 +109,7 @@ function ic_cart_initialize() {
 							add_cart_form.submit();
 							return false;
 						}
+						add_cart_form.find( ".cart_info" ).add( add_cart_form.next( ".cart_info" ) ).hide();
 						if (jQuery( '.add_to_cart_added_popup' ).length) {
 							jQuery( '.add_to_cart_added_popup' ).show();
 							jQuery( '.ic-overlay' ).first().show();
@@ -120,7 +121,6 @@ function ic_cart_initialize() {
 							}
 							add_cart_button.hide();
 							add_cart_form.find( "input" ).hide();
-							add_cart_form.next( ".cart_info" ).hide();
 						}
 						// jQuery( "#product_details" ).css( "opacity", "1" );
 						add_cart_form.css( "opacity", "1" );

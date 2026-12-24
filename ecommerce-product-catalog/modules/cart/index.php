@@ -153,7 +153,6 @@ if ( ! class_exists( 'ic_shopping_ecommerce_cart' ) ) {
 			// Premium formbuilder registers its frontend dependency at priority 9.
 			add_action( 'register_catalog_styles', array( $this, 'register_styles' ), 1 );
 			add_action( 'enqueue_catalog_scripts', array( $this, 'enqueue_styles' ) );
-			add_action( 'register_catalog_admin_styles', array( $this, 'register_admin_styles' ) );
 			add_action( 'enqueue_catalog_admin_scripts', array( $this, 'enqueue_admin_styles' ) );
 			add_filter( 'ic_maybe_engueue_all', array( $this, 'enqueue_condition' ) );
 		}
@@ -237,15 +236,6 @@ if ( ! class_exists( 'ic_shopping_ecommerce_cart' ) ) {
 		 * @return void
 		 */
 		public function register_styles() {
-			// Premium formbuilder registers its frontend bundle at priority 9 and
-			// declares ic_chosen as a dependency. Register the shared handle here
-			// at priority 1 so clean frontend requests never enqueue an unknown dep.
-			if ( ! wp_script_is( 'ic_chosen', 'registered' ) ) {
-				wp_register_script( 'ic_chosen', AL_SC_BASE_URL . 'ext/chosen/chosen.jquery.min.js', array( 'jquery' ), IC_EPC_VERSION, true );
-			}
-			if ( ! wp_style_is( 'ic_chosen', 'registered' ) ) {
-				wp_register_style( 'ic_chosen', AL_SC_BASE_URL . 'ext/chosen/chosen.min.css', array(), IC_EPC_VERSION );
-			}
 			wp_register_style(
 				'al_shopping_cart_styles',
 				AL_SC_BASE_URL . 'css/shopping-cart.min.css' . ic_filemtime( AL_SC_BASE_PATH . '/css/shopping-cart.min.css' ),
@@ -284,16 +274,6 @@ if ( ! class_exists( 'ic_shopping_ecommerce_cart' ) ) {
 					'total_label' => __( 'Purchase Total', 'ecommerce-product-catalog' ),
 				)
 			);
-		}
-
-		/**
-		 * Registers shopping cart admin assets.
-		 *
-		 * @return void
-		 */
-		public function register_admin_styles() {
-			wp_register_script( 'ic_chosen', AL_SC_BASE_URL . 'ext/chosen/chosen.jquery.min.js', array( 'jquery' ), IC_EPC_VERSION, true );
-			wp_register_style( 'ic_chosen', AL_SC_BASE_URL . 'ext/chosen/chosen.min.css', array(), IC_EPC_VERSION );
 		}
 
 		/**

@@ -256,7 +256,88 @@ class IC_EPC_Product_Layouts {
 					)
 				)
 			);
-		return self::effective_layout( $raw, $product_id, $shared_factory );
+		$factory      = self::effective_layout( $raw, $product_id, $shared_factory );
+		if ( 'clean-formatted' === $page['template'] && function_exists( 'ic_epc_clean_design_available' ) && ic_epc_clean_design_available() ) {
+			$factory = self::order_clean_factory( $factory );
+		}
+		return $factory;
+	}
+
+	/**
+	 * Place the generated measurement and identifier nodes at the completed factory anchors.
+	 *
+	 * @param string $layout Effective generated layout.
+	 * @return string Serialized factory.
+	 */
+	private static function order_clean_factory( $layout ) {
+		$blocks  = parse_blocks( $layout );
+		$fields  = array();
+		$anchors = array();
+		$scan    = static function ( $nodes, $parent = '' ) use ( &$scan, &$fields, &$anchors ) {
+			foreach ( $nodes as $index => $node ) {
+				$path = $parent . '/' . $index;
+				$name = $node['blockName'];
+				switch ( $name ) {
+					case 'ic-epc/size':
+					case 'ic-epc/weight':
+					case 'ic-epc/sku':
+					case 'ic-epc/mpn':
+						$fields[ $name ] = $node;
+						break;
+					case 'ic-epc/part-slot':
+						$anchors[ $node['attrs']['slot'] ?? '' ] ??= $path;
+						break;
+				}
+				$part = $node['attrs']['partId'] ?? $name;
+				if ( in_array( $part, array( 'ic-price-field/ic-price-table', 'ic-epc/price-table', 'epc/price-table' ), true ) ) {
+					$anchors['price'] ??= $path;
+				} elseif ( in_array( $part, array( 'ic-epc/quote-action', 'epc/quote-action', 'ic-epc/external-button', 'epc/external-button' ), true ) ) {
+					$anchors['action'] ??= $path;
+				}
+				$scan( $node['innerBlocks'], $path );
+			}
+		};
+		$scan( $blocks );
+
+		$measurements = array_intersect_key( $fields, array_flip( array( 'ic-epc/size', 'ic-epc/weight' ) ) );
+		$identifiers  = array_intersect_key( $fields, array_flip( array( 'ic-epc/sku', 'ic-epc/mpn' ) ) );
+		$tiles        = $anchors['price'] ?? $anchors['price-area'] ?? $anchors['after-price'] ?? null;
+		$meta         = $anchors['action'] ?? $anchors['after-price'] ?? $tiles;
+		if ( ! $fields || null === $tiles ) {
+			return $layout;
+		}
+		$insert          = array( $tiles => array_values( $measurements ) );
+		$insert[ $meta ] = array_merge( $insert[ $meta ] ?? array(), array_values( $identifiers ) );
+
+		$reorder = static function ( $node, $path ) use ( &$reorder, $fields, $insert ) {
+			$children = array();
+			$content  = array();
+			$index    = 0;
+			foreach ( $node['innerContent'] as $piece ) {
+				if ( null !== $piece ) {
+					$content[] = $piece;
+					continue;
+				}
+				$child      = $node['innerBlocks'][ $index ];
+				$child_path = $path . '/' . ( $index++ );
+				if ( isset( $fields[ $child['blockName'] ] ) ) {
+					continue;
+				}
+				$children[] = $reorder( $child, $child_path );
+				$content[]  = null;
+				foreach ( $insert[ $child_path ] ?? array() as $field ) {
+					$children[] = $field;
+					$content[]  = null;
+				}
+			}
+			$node['innerBlocks']  = $children;
+			$node['innerContent'] = $content;
+			return $node;
+		};
+		foreach ( $blocks as $index => &$block ) {
+			$block = $reorder( $block, '/' . $index );
+		}
+		return serialize_blocks( $blocks );
 	}
 	/**
 	 * Move freshly generated core nodes according to neutral classic positions.

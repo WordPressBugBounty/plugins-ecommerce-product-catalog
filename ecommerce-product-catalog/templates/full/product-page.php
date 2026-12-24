@@ -26,10 +26,13 @@ if ( $this_product_id && $this_product_id !== $product_id ) {
 
 $current_post_type = get_post_type( $product_id );
 $current_taxonomy  = get_current_screen_tax();
-do_action( 'single_product_begin', $product_id, $current_post_type, $current_taxonomy );
-$single_names   = get_single_names();
-$single_options = get_product_page_settings();
-?>
+$clean             = ic_epc_clean_classic_shell( $product_id );
+ic_epc_clean_shell_context( $product_id, $clean, 'push' );
+try {
+	do_action( 'single_product_begin', $product_id, $current_post_type, $current_taxonomy );
+	$single_names   = get_single_names();
+	$single_options = get_product_page_settings();
+	?>
 
 	<article
 			id="product_page" <?php post_class( 'al_product responsive type-page product-' . $product_id . ' ' . $single_options['template'] . ' ' . apply_filters( 'product-class', '', $product_id ) ); ?>>
@@ -51,5 +54,9 @@ $single_options = get_product_page_settings();
 		do_action( 'after_product_entry', $product, $single_names );
 		?>
 	</article>
-<?php
-do_action( 'single_product_very_end', $product, $single_names );
+<?php // phpcs:ignore Generic.WhiteSpace.ScopeIndent.Incorrect -- Keeps the template PHP boundary flush with rendered markup.
+	do_action( 'single_product_very_end', $product, $single_names );
+
+} finally {
+	ic_epc_clean_shell_context( $product_id, false, 'pop' );
+}

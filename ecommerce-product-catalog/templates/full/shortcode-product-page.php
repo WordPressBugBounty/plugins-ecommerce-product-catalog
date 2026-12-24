@@ -19,9 +19,12 @@ $current_post_type = get_post_type( $product_id );
 $current_taxonomy  = get_current_screen_tax();
 $single_names      = get_single_names();
 $product           = get_post( $product_id );
-do_action( 'single_product_begin', $product_id, $current_post_type, $current_taxonomy );
-do_action( 'before_product_entry', $product, $single_names );
-?>
+$clean             = ic_epc_clean_classic_shell( $product_id );
+ic_epc_clean_shell_context( $product_id, $clean, 'push' );
+try {
+	do_action( 'single_product_begin', $product_id, $current_post_type, $current_taxonomy );
+	do_action( 'before_product_entry', $product, $single_names );
+	?>
 	<div class="product-entry">
 
 		<?php
@@ -34,5 +37,9 @@ do_action( 'before_product_entry', $product, $single_names );
 		}
 		?>
 	</div>
-<?php
-do_action( 'single_product_very_end', $product, $single_names );
+<?php // phpcs:ignore Generic.WhiteSpace.ScopeIndent.Incorrect -- Keeps the template PHP boundary flush with rendered markup.
+	do_action( 'single_product_very_end', $product, $single_names );
+
+} finally {
+	ic_epc_clean_shell_context( $product_id, false, 'pop' );
+}

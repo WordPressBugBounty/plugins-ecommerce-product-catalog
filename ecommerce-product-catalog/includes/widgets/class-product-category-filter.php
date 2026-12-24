@@ -53,7 +53,8 @@ class Product_Category_Filter extends WP_Widget {
 				$class      = apply_filters( 'ic_catalog_category_filter_class', 'product-category-filter-container', $instance );
 				$title      = apply_filters( 'widget_title', empty( $instance['title'] ) ? '' : $instance['title'], $instance, $this->id_base );
 				$child_form = '';
-				global $shortcode_query;
+				global $shortcode_query, $ic_ajax_query_vars;
+				$clean         = function_exists( 'ic_epc_clean_filter_context' ) && ic_epc_clean_filter_context( is_ic_ajax() ? ( $ic_ajax_query_vars['archive_template'] ?? null ) : null );
 				$taxonomy      = get_current_screen_tax();
 				$post_ids      = null;
 				$category_args = array();
@@ -93,14 +94,16 @@ class Product_Category_Filter extends WP_Widget {
 							}
 						}
 					}
-					$post_ids             = ic_get_current_products( array(), $shortcode_tax, array(), $excluded_terms );
+					$eligible_query       = array( array(), $shortcode_tax, array(), $excluded_terms );
+					$post_ids             = ic_get_current_products( ...$eligible_query );
 					$category_args['all'] = 1;
 				} elseif ( null === $post_ids ) {
 					$exclude_tax = array();
 					if ( is_product_filter_active( 'product_category' ) ) {
 						$exclude_tax[] = $taxonomy;
 					}
-					$post_ids = ic_get_current_products( array(), $exclude_tax );
+					$eligible_query = array( array(), $exclude_tax );
+					$post_ids       = ic_get_current_products( ...$eligible_query );
 				}
 					$cache_key = 'ic_catalog_category_filter_' . md5(
 						wp_json_encode(
@@ -113,6 +116,15 @@ class Product_Category_Filter extends WP_Widget {
 							)
 						)
 					);
+				if ( $clean ) {
+					$object           = ic_get_queried_object();
+					$archive          = $object instanceof WP_Term && $taxonomy === $object->taxonomy ? $object : null;
+					$active           = is_product_filter_active( 'product_category' );
+					$current          = $active ? get_product_filter_value( 'product_category' ) : ( $archive ? $archive->term_id : 0 );
+					$clean_show_count = apply_filters( 'ic_catalog_category_filter_show_count', true, $instance );
+					$cache_context    = array( $current, $clean_show_count, get_active_product_filters( true, true ), ic_filter_url( 'product_category', 'clear' ) );
+					$cache_key       .= '_clean_' . md5( wp_json_encode( $cache_context ) );
+				}
 				if ( ! is_product_filter_active( 'product_category' ) ) {
 					$form = ic_get_global( $cache_key );
 				}
@@ -127,66 +139,86 @@ class Product_Category_Filter extends WP_Widget {
 					$dowhile                   = true;
 					$i                         = 0;
 					$parsed_current_categories = array();
-					$show_count_by_default     = apply_filters( 'ic_catalog_category_filter_show_count', true, $instance );
-					while ( $dowhile ) {
-						if ( ! isset( $categories[ $i ] ) ) {
-							$dowhile = false;
-						} else {
-							$category = $categories[ $i ];
-							++$i;
-							if ( ! in_array( $category->term_id, $parsed_current_categories, true ) ) {
-								$parsed_current_categories[] = $category->term_id;
-							}
-							if ( ! empty( $category->parent ) && is_numeric( $category->parent ) ) {
-								if ( in_array( $category->parent, $category_ids, true ) ) {
+					$show_count_by_default     = $clean ? $clean_show_count : apply_filters( 'ic_catalog_category_filter_show_count', true, $instance );
+					$mark_current              = null;
+					if ( $clean ) {
+						$mark_current = ic_epc_clean_category_link_marker( $current );
+						add_filter( 'ic_epc_clean_category_link', $mark_current, 10, 4 );
+					}
+					try {
+						while ( $dowhile ) {
+							if ( ! isset( $categories[ $i ] ) ) {
+								$dowhile = false;
+							} else {
+								$category = $categories[ $i ];
+								++$i;
+								if ( ! in_array( $category->term_id, $parsed_current_categories, true ) ) {
+									$parsed_current_categories[] = $category->term_id;
+								}
+								if ( ! empty( $category->parent ) && is_numeric( $category->parent ) ) {
+									if ( in_array( $category->parent, $category_ids, true ) ) {
+										continue;
+									}
+
+									$parent_category = get_term( $category->parent );
+									if ( ! empty( $parent_category ) && ! is_wp_error( $parent_category ) ) {
+										$categories[]   = $parent_category;
+										$category_ids[] = $category->parent;
+									}
 									continue;
 								}
+								// Category filter elements are built in the final categories loop below.
+							}
+						}
+						foreach ( $categories as $category ) {
+							if ( empty( $category->parent ) && ! empty( $category->name ) ) {
+								$category_elements[ $category->name ] = apply_filters( 'ic_catalog_category_filter_parent', get_product_category_filter_element( $category, $post_ids, true, $show_count_by_default ), $category, $post_ids, $instance, $parsed_current_categories, $category_ids );
+							}
+						}
+						if ( ! empty( $category_elements ) ) {
+							if ( apply_filters( 'ic_catalog_category_filter_sort', true ) ) {
+								ksort( $category_elements );
+							}
+							$form .= apply_filters( 'ic_catalog_category_filter_elements_ready', implode( '', $category_elements ) );
+						}
 
-								$parent_category = get_term( $category->parent );
-								if ( ! empty( $parent_category ) && ! is_wp_error( $parent_category ) ) {
-									$categories[]   = $parent_category;
-									$category_ids[] = $category->parent;
+						if ( is_product_filter_active( 'product_category' ) ) {
+							$class       .= ' filter-active';
+							$filter_value = get_product_filter_value( 'product_category' );
+							if ( is_numeric( $filter_value ) ) {
+								$children    = ic_catalog_get_categories( $filter_value );
+								$parent_term = get_term_by( 'id', $filter_value, $taxonomy );
+								if ( ! empty( $parent_term->parent ) ) {
+									$form .= get_product_category_filter_element( $parent_term, $post_ids, true, ! $clean || $show_count_by_default );
 								}
-								continue;
-							}
-							// Category filter elements are built in the final categories loop below.
-						}
-					}
-					foreach ( $categories as $category ) {
-						if ( empty( $category->parent ) && ! empty( $category->name ) ) {
-							$category_elements[ $category->name ] = apply_filters( 'ic_catalog_category_filter_parent', get_product_category_filter_element( $category, $post_ids, true, $show_count_by_default ), $category, $post_ids, $instance, $parsed_current_categories, $category_ids );
-						}
-					}
-					if ( ! empty( $category_elements ) ) {
-						if ( apply_filters( 'ic_catalog_category_filter_sort', true ) ) {
-							ksort( $category_elements );
-						}
-						$form .= apply_filters( 'ic_catalog_category_filter_elements_ready', implode( '', $category_elements ) );
-					}
-
-					if ( is_product_filter_active( 'product_category' ) ) {
-						$class       .= ' filter-active';
-						$filter_value = get_product_filter_value( 'product_category' );
-						if ( is_numeric( $filter_value ) ) {
-							$children    = ic_catalog_get_categories( $filter_value );
-							$parent_term = get_term_by( 'id', $filter_value, $taxonomy );
-							if ( ! empty( $parent_term->parent ) ) {
-								$form .= get_product_category_filter_element( $parent_term, $post_ids );
-							}
-							if ( is_array( $children ) ) {
-								foreach ( $children as $child ) {
-									$child_form .= get_product_category_filter_element( $child, $post_ids );
+								if ( is_array( $children ) ) {
+									foreach ( $children as $child ) {
+										$child_form .= get_product_category_filter_element( $child, $post_ids, true, ! $clean || $show_count_by_default );
+									}
 								}
 							}
 						}
-					} else {
-						ic_save_global( $cache_key, $form );
+						if ( $clean ) {
+							$has_current = ic_epc_clean_has_current_category_link( $form . $child_form );
+							$form        = ic_epc_clean_all_categories_link( $post_ids, $eligible_query, $archive, $show_count_by_default, ! $has_current ) . $form;
+						}
+						if ( ! is_product_filter_active( 'product_category' ) ) {
+							ic_save_global( $cache_key, $form );
+						}
+					} finally {
+						if ( $mark_current ) {
+							remove_filter( 'ic_epc_clean_category_link', $mark_current, 10 );
+						}
 					}
 				}
 				if ( ! is_ic_ajax() && empty( $form ) && empty( $child_form ) ) {
 					$args['before_widget'] = str_replace( 'class="', 'class="ic-empty-filter ', $args['before_widget'] );
 				}
 				if ( ! is_ic_ajax() || ! empty( $form ) || ! empty( $child_form ) ) {
+					if ( $clean ) {
+						$class .= ' ic-clean-category-chips ' . design_schemes( 'box', 0 );
+						ic_epc_clean_enqueue_assets();
+					}
 					$child_form = apply_filters( 'ic_catalog_category_filter_child_form', $child_form, $instance );
 					if ( isset( $args['before_widget'] ) ) {
 						// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Widget wrapper HTML is provided by WordPress/theme.

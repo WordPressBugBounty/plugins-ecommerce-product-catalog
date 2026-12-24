@@ -20,11 +20,32 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 class IC_Register_Product {
 	/**
+	 * Measurements that use an explicit empty string as a deletion marker.
+	 *
+	 * @var string[]
+	 */
+	private const MEASUREMENT_KEYS = array( '_size_length', '_size_width', '_size_height', '_weight' );
+
+	/**
 	 * Marked main-product schemas emitted in this request.
 	 *
 	 * @var array<int,bool>
 	 */
 	private $full_layout_schemas = array();
+
+	/**
+	 * Product being updated by the verified Classic form.
+	 *
+	 * @var int
+	 */
+	private $classic_save_id = 0;
+
+	/**
+	 * Whether WordPress has rejected this form's empty post.
+	 *
+	 * @var bool
+	 */
+	private $classic_save_rejected = false;
 
 	/**
 	 * Hooks product registration callbacks.
@@ -39,6 +60,7 @@ class IC_Register_Product {
 		add_action( 'transition_post_status', array( $this, 'status_change' ), 10, 3 );
 		add_action( 'current_screen', array( $this, 'edit_screen' ) );
 		add_action( 'load-post.php', array( $this, 'guard_full_thumbnail' ) );
+		add_action( 'load-post.php', array( $this, 'watch_classic_save' ) );
 
 		add_filter( 'generate_rewrite_rules', array( $this, 'rewrite_rules' ) );
 
@@ -51,6 +73,7 @@ class IC_Register_Product {
 		if ( defined( 'IC_COMPRESS_PRIVATE_PRODUCTS_DATA' ) && ! empty( IC_COMPRESS_PRIVATE_PRODUCTS_DATA ) ) {
 			add_filter( 'get_post_metadata', array( $this, 'hidden_product_data' ), 10, 4 );
 		}
+		add_filter( 'ic_ai_source_stored_meta', array( $this, 'ai_source_stored_meta' ), 10, 3 );
 
 		add_action( 'ic_scheduled_hidden_data_processing', array( $this, 'process_hidden_data' ) );
 
@@ -526,6 +549,147 @@ class IC_Register_Product {
 		}
 	}
 
+	/** Listen for the update nonce check on the native post.php endpoint. */
+	public function watch_classic_save() {
+		add_action( 'check_admin_referer', array( $this, 'authorize_classic_save' ), 10, 2 );
+	}
+
+	/**
+	 * Identify the post bound to WordPress's successful native form check.
+	 *
+	 * @param string    $action Nonce action.
+	 * @param int|false $result Nonce verification result.
+	 */
+	public function authorize_classic_save( $action, $result ) {
+		$method = isset( $_SERVER['REQUEST_METHOD'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) : '';
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Verification result for this exact post is provided by check_admin_referer().
+		$posted_action = isset( $_POST['action'] ) && is_string( $_POST['action'] ) ? sanitize_text_field( wp_unslash( $_POST['action'] ) ) : '';
+		if ( ! $result || 'POST' !== $method || 'editpost' !== $posted_action
+			|| wp_doing_ajax() || ( defined( 'REST_REQUEST' ) && REST_REQUEST )
+			|| ( defined( 'DOING_AUTOSAVE' ) && DOING_AUTOSAVE )
+			|| ( defined( 'WP_CLI' ) && WP_CLI ) || ( defined( 'WP_IMPORTING' ) && WP_IMPORTING ) ) {
+			return;
+		}
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only exclusion for the Full editor's native metabox transport.
+		if ( isset( $_GET['meta-box-loader'] ) ) {
+			return;
+		}
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- The verified native action below must bind this submitted ID to the resolved post.php ID.
+		$id = isset( $_POST['post_ID'] ) && is_scalar( $_POST['post_ID'] ) ? (int) $_POST['post_ID'] : 0;
+		if ( $id <= 0 || 'update-post_' . $id !== $action || ! is_ic_valid_post_type( get_post_type( $id ) ) || ! current_user_can( 'edit_post', $id ) ) {
+			return;
+		}
+		$this->classic_save_id = $id;
+		add_filter( 'wp_insert_post_empty_content', array( $this, 'allow_classic_details' ), 10, 2 );
+		add_filter( 'redirect_post_location', array( $this, 'classic_save_redirect' ), 10, 2 );
+		add_action( 'post_updated', array( $this, 'clear_classic_save' ) );
+	}
+
+	/**
+	 * Allow a verified Classic form to save its submitted product details.
+	 *
+	 * @param bool  $maybe_empty Core's empty-content decision.
+	 * @param array $postarr     Normalized post data.
+	 * @return bool
+	 */
+	public function allow_classic_details( $maybe_empty, $postarr ) {
+		if ( ! $maybe_empty || ! $this->classic_save_id || (int) ( $postarr['ID'] ?? 0 ) !== $this->classic_save_id
+			|| ! is_ic_valid_post_type( $postarr['post_type'] ?? '' )
+			|| ( function_exists( 'wp_is_rest_endpoint' ) && wp_is_rest_endpoint() ) ) {
+			return $maybe_empty;
+		}
+		$nonce = isset( $_POST['pricemeta_noncename'] ) && is_string( $_POST['pricemeta_noncename'] ) ? sanitize_text_field( wp_unslash( $_POST['pricemeta_noncename'] ) ) : '';
+		if ( wp_verify_nonce( $nonce, plugin_basename( __FILE__ ) ) && $this->has_classic_details() ) {
+			return false;
+		}
+		$this->classic_save_rejected = true;
+		return $maybe_empty;
+	}
+
+	/**
+	 * Read a submitted scalar detail for the empty-content decision.
+	 *
+	 * @param string $key Product form key.
+	 * @return string
+	 */
+	private function classic_detail( $key ) {
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Both native and product-details nonces are verified before this eligibility-only read.
+		return isset( $_POST[ $key ] ) && is_scalar( $_POST[ $key ] ) ? sanitize_text_field( wp_unslash( (string) $_POST[ $key ] ) ) : '';
+	}
+
+	/** Whether a writable detail was submitted with a value, including zero. */
+	private function has_classic_details() {
+		$price = $this->classic_detail( '_price' );
+		if ( '' !== $price && function_exists( 'is_ic_price_enabled' ) && is_ic_price_enabled() && function_exists( 'ic_normalize_product_price' ) ) {
+			$price = ic_normalize_product_price( $price, 'locale' );
+			if ( ! is_wp_error( $price ) && '' !== $price ) {
+				return true;
+			}
+		}
+
+		if ( ( function_exists( 'is_ic_sku_enabled' ) && is_ic_sku_enabled() && '' !== $this->classic_detail( '_sku' ) )
+			|| ( function_exists( 'is_ic_mpn_enabled' ) && is_ic_mpn_enabled() && '' !== $this->classic_detail( '_mpn' ) )
+			|| ( function_exists( 'is_ic_attributes_weight_enabled' ) && is_ic_attributes_weight_enabled() && '' !== $this->classic_detail( '_weight' ) ) ) {
+			return true;
+		}
+		if ( function_exists( 'is_ic_attributes_size_enabled' ) && is_ic_attributes_size_enabled() && function_exists( 'ic_size_field_names' ) ) {
+			$fields = ic_size_field_names();
+			foreach ( array( '_size_length', '_size_width', '_size_height' ) as $key ) {
+				if ( isset( $fields[ $key ] ) && '' !== $this->classic_detail( $key ) ) {
+					return true;
+				}
+			}
+		}
+
+		if ( function_exists( 'get_shipping_options_number' ) ) {
+			$prices = function_exists( 'ic_product_shipping_prices_per_product' ) && ic_product_shipping_prices_per_product();
+			$labels = function_exists( 'ic_product_shipping_labels_per_product' ) && ic_product_shipping_labels_per_product();
+			$limit  = get_shipping_options_number();
+			for ( $i = 1; $i <= $limit; ++$i ) {
+				if ( ( $prices && '' !== $this->classic_detail( '_shipping' . $i ) ) || ( $labels && '' !== $this->classic_detail( '_shipping-label' . $i ) ) ) {
+					return true;
+				}
+			}
+		}
+
+		if ( function_exists( 'product_attributes_number' ) && function_exists( 'ic_product_attribute_values_per_product' ) && ic_product_attribute_values_per_product() ) {
+			$limit = product_attributes_number();
+			for ( $i = 1; $i <= $limit; ++$i ) {
+				if ( '' !== $this->classic_detail( '_attribute' . $i ) ) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Stop tracking the form after its post was actually updated.
+	 *
+	 * @param int $post_id Updated post ID.
+	 */
+	public function clear_classic_save( $post_id ) {
+		if ( $this->classic_save_id === (int) $post_id ) {
+			$this->classic_save_id       = 0;
+			$this->classic_save_rejected = false;
+		}
+	}
+
+	/**
+	 * Remove the success message from a rejected Classic save's redirect.
+	 *
+	 * @param string $location Native redirect location.
+	 * @param int    $post_id  Redirected post ID.
+	 * @return string
+	 */
+	public function classic_save_redirect( $location, $post_id ) {
+		if ( $this->classic_save_rejected && $this->classic_save_id === (int) $post_id ) {
+			$this->clear_classic_save( $post_id );
+			return remove_query_arg( 'message', $location );
+		}
+		return $location;
+	}
+
 	/**
 	 * Handles product data save
 	 *
@@ -708,10 +872,18 @@ class IC_Register_Product {
 		if ( empty( $hidden_data ) ) {
 			$hidden_data = array();
 		}
-		$hidden_data         = wp_slash( $hidden_data );
-		$hidden_data[ $key ] = $value;
+		$hidden_data       = wp_slash( $hidden_data );
+		$clear_measurement = '' === $value && in_array( $key, self::MEASUREMENT_KEYS, true );
+		if ( $clear_measurement ) {
+			unset( $hidden_data[ $key ] );
+		} else {
+			$hidden_data[ $key ] = $value;
+		}
 		update_post_meta( $product_id, '_ic_hidden_product_data', $hidden_data );
-		if ( '_sku' === $key ) {
+		if ( $clear_measurement ) {
+			delete_post_meta( $product_id, $key );
+			delete_post_meta( $product_id, $key . '_filterable' );
+		} elseif ( '_sku' === $key ) {
 			$this->save_single_meta( $product_id, $key, $value );
 		}
 	}
@@ -767,15 +939,21 @@ class IC_Register_Product {
 				}
 			}
 		}
-			// phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.NonceVerification.Recommended -- Branch-selection read only: it decides whether hidden product meta is merged back and writes nothing. Reachable from status_change() (transition_post_status) where no nonce exists, so it must not carry write authority.
-			$action = isset( $_POST['action'] ) ? sanitize_text_field( wp_unslash( $_POST['action'] ) ) : '';
-		if ( empty( $action ) || 'editpost' !== $action ) {
-			$current_hidden = get_post_meta( $product_id, '_ic_hidden_product_data', true );
-			if ( ! empty( $current_hidden ) ) {
-				foreach ( $current_hidden as $hidden_key => $hidden_value ) {
-					if ( ! isset( $product_meta[ $hidden_key ] ) ) {
-						$product_meta[ $hidden_key ] = $hidden_value;
-					}
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.NonceVerification.Recommended -- Branch-selection read only: it decides whether hidden product meta is merged back and writes nothing. Reachable from status_change() (transition_post_status) where no nonce exists, so it must not carry write authority.
+		$action         = isset( $_POST['action'] ) ? sanitize_text_field( wp_unslash( $_POST['action'] ) ) : '';
+		$current_hidden = get_post_meta( $product_id, '_ic_hidden_product_data', true );
+		$cleared_fields = array();
+		foreach ( self::MEASUREMENT_KEYS as $key ) {
+			if ( isset( $product_meta[ $key ] ) && '' === $product_meta[ $key ] ) {
+				$cleared_fields[ $key ] = true;
+			} elseif ( 'editpost' === $action && ! array_key_exists( $key, $product_meta ) && isset( $current_hidden[ $key ] ) ) {
+				$product_meta[ $key ] = wp_slash( $current_hidden[ $key ] );
+			}
+		}
+		if ( 'editpost' !== $action && ! empty( $current_hidden ) ) {
+			foreach ( $current_hidden as $hidden_key => $hidden_value ) {
+				if ( ! isset( $product_meta[ $hidden_key ] ) ) {
+					$product_meta[ $hidden_key ] = $hidden_value;
 				}
 			}
 		}
@@ -784,7 +962,7 @@ class IC_Register_Product {
 		foreach ( array( '_ic_epc_full_layout', '_ic_epc_full_layout_version', '_ic_epc_full_layout_original', '_ic_epc_full_layout_archives', '_ic_epc_full_layout_enabled', '_ic_epc_product_layout', '_ic_epc_inline_data_coverage' ) as $layout_key ) {
 			unset( $product_meta[ $layout_key ] );
 		}
-		update_post_meta( $product_id, '_ic_hidden_product_data', $product_meta );
+		update_post_meta( $product_id, '_ic_hidden_product_data', array_diff_key( $product_meta, $cleared_fields ) );
 		foreach ( $product_meta as $key => $val ) {
 			// _sku stays public so SKU lookups keep working on a hidden product. _ic_hidden_product_data is
 			// the store this loop is filling -- deleting it here wipes every field of the product. It cannot
@@ -823,6 +1001,27 @@ class IC_Register_Product {
 		}
 
 		return $metadata;
+	}
+
+	/**
+	 * Reads an empty source-document meta value from the compressed meta store.
+	 *
+	 * The get_post_metadata reader is registered only when IC_COMPRESS_PRIVATE_PRODUCTS_DATA
+	 * is defined before this class loads; this reads through the same accessor
+	 * whenever the constant is on at read time.
+	 *
+	 * @param mixed  $value    Plain stored value.
+	 * @param int    $post_id  Post ID.
+	 * @param string $meta_key Meta key.
+	 *
+	 * @return mixed
+	 */
+	public function ai_source_stored_meta( $value, $post_id, $meta_key ) {
+		if ( ! empty( $value ) || is_numeric( $value ) ) {
+			return $value;
+		}
+		$hidden = $this->hidden_product_data( null, $post_id, $meta_key, true );
+		return is_array( $hidden ) && isset( $hidden[0] ) && is_scalar( $hidden[0] ) ? (string) $hidden[0] : $value;
 	}
 
 	/**
@@ -930,6 +1129,12 @@ class IC_Register_Product {
 			// nothing, the keys survive the restore and reappear as public rows on a published product.
 			'_wp_trash_meta_status',
 			'_wp_trash_meta_time',
+			// Source document index: one row per content hash, queried by meta value; compression would collapse it into the blob.
+			'_ic_ai_source_content',
+			// Source document map: read and written whole by IC_AI_Source_Document; compression would swallow it.
+			'_ic_ai_sources',
+			// Saved read results of removed or replaced source documents, keyed by content hash; read and written whole.
+			'_ic_ai_source_retired',
 		);
 	}
 

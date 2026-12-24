@@ -27,6 +27,13 @@ final class IC_Email_Design_Settings {
 		add_filter( 'admin_body_class', array( __CLASS__, 'body_class' ) );
 	}
 
+	/** Whether this catalog can show the Email Design tab. */
+	public static function available() {
+		return 'ecommerce-product-catalog' === IC_CATALOG_PLUGIN_SLUG
+			|| class_exists( 'IC_Email_Template', false )
+			|| ( function_exists( 'ic_mail' ) && function_exists( 'ic_htmlize_email' ) );
+	}
+
 	/** Register the tab with the shared settings screen. */
 	public static function page() {
 		static $page = null;
@@ -81,6 +88,9 @@ final class IC_Email_Design_Settings {
 
 	/** Redirect only the former Catalog settings route. */
 	public static function redirect_legacy() {
+		if ( ! self::available() ) {
+			return;
+		}
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only legacy route redirect.
 		$args = $_GET;
 		if ( 'product-settings.php' === ( $args['page'] ?? null ) && 'al_product' === ( $args['post_type'] ?? null ) && 'email-design' === ( $args['tab'] ?? null ) ) {
@@ -106,7 +116,7 @@ final class IC_Email_Design_Settings {
 	public static function design_screen() {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only screen routing.
 		$args = $_GET;
-		return self::catalog_screen() && 'design-settings' === ( $args['tab'] ?? null ) && 'email-design' === ( $args['submenu'] ?? null );
+		return self::available() && self::catalog_screen() && 'design-settings' === ( $args['tab'] ?? null ) && 'email-design' === ( $args['submenu'] ?? null );
 	}
 
 	/**
@@ -127,7 +137,8 @@ final class IC_Email_Design_Settings {
 		wp_enqueue_media();
 		wp_enqueue_style( 'wp-color-picker' );
 		wp_enqueue_style( 'ic-email-design', plugins_url( 'css/email-design.css', AL_BASE_PATH . '/ecommerce-product-catalog.php' ), array(), IC_EPC_VERSION );
-		wp_enqueue_script( 'ic-email-design', plugins_url( 'js/email-design.js', AL_BASE_PATH . '/ecommerce-product-catalog.php' ), array( 'jquery', 'wp-color-picker', 'media-views' ), IC_EPC_VERSION, true );
+		$script = defined( 'SCRIPT_DEBUG' ) && SCRIPT_DEBUG ? 'js/email-design.js' : 'js/email-design.min.js';
+		wp_enqueue_script( 'ic-email-design', plugins_url( $script, AL_BASE_PATH . '/ecommerce-product-catalog.php' ), array( 'jquery', 'wp-color-picker', 'media-views' ), IC_EPC_VERSION, true );
 		wp_localize_script(
 			'ic-email-design',
 			'icEmailDesign',

@@ -21,12 +21,16 @@ if ( ! defined( 'ABSPATH' ) ) {
 $product_id   = ic_get_product_id();
 $single_names = get_single_names();
 $mpn_value    = get_product_mpn( $product_id );
+$label        = $single_names['product_mpn'];
+if ( function_exists( 'ic_epc_clean_is_product_render' ) && ic_epc_clean_is_product_render( $product_id ) ) {
+	$label = rtrim( rtrim( (string) $label ), ':' );
+}
 if ( is_ic_mpn_enabled() && ! empty( $mpn_value ) ) {
 	?>
 
 	<table class="mpn-table">
 		<tr>
-			<td><?php echo esc_html( $single_names['product_mpn'] ); ?></td>
+			<td><?php echo esc_html( $label ); ?></td>
 			<td class="mpn-value"><?php echo esc_html( $mpn_value ); ?></td>
 		</tr>
 	</table>

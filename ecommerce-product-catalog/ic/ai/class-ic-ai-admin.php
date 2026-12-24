@@ -296,7 +296,7 @@ class IC_AI_Admin {
 	 * @return array
 	 */
 	private function target_saved_preview( $target, $object_id ) {
-		$key = 'taxonomy' === $target->kind() ? get_term_meta( absint( $object_id ), self::SAVED_PREVIEW_META_KEY, true ) : get_post_meta( absint( $object_id ), self::SAVED_PREVIEW_META_KEY, true );
+		$key = 'taxonomy' === $target->kind() ? get_term_meta( absint( $object_id ), self::SAVED_PREVIEW_META_KEY, true ) : IC_AI_Review_Item::from_post_draft( $object_id )->draft();
 		$key = is_array( $key ) ? $key : array();
 		if ( ! empty( $key['target_key'] ) && $key['target_key'] !== $target->key() ) {
 			return array(); }
@@ -403,6 +403,12 @@ class IC_AI_Admin {
 		add_action( 'pre_post_update', array( $this, 'capture_pre_save_signature' ), 100, 2 );
 		add_action( 'wp_after_insert_post', array( $this, 'clear_saved_preview_on_save' ), 100, 4 );
 		add_action( 'wp_ajax_ic_ai_preview_post', array( $this, 'ajax_preview' ) );
+		add_action( 'wp_ajax_ic_ai_source_document_attach', array( $this, 'ajax_source_attach' ) );
+		add_action( 'wp_ajax_ic_ai_source_document_remove', array( $this, 'ajax_source_remove' ) );
+		add_action( 'wp_ajax_ic_ai_source_identity_override', array( $this, 'ajax_source_override' ) );
+		add_action( 'wp_ajax_ic_ai_source_check', array( $this, 'ajax_source_check' ) );
+		add_action( 'wp_ajax_ic_ai_source_check_apply', array( $this, 'ajax_source_check_apply' ) );
+		add_action( 'wp_ajax_ic_ai_source_feedback', array( $this, 'ajax_source_feedback' ) );
 		add_action( 'wp_ajax_ic_ai_submit_answers', array( $this, 'ajax_submit_answers' ) );
 		add_action( 'wp_ajax_ic_ai_save_review_answers', array( $this, 'ajax_save_review_answers' ) );
 		add_action( 'wp_ajax_ic_ai_apply_taxonomy_terms', array( $this, 'ajax_apply_taxonomy_terms' ) );
@@ -575,10 +581,30 @@ class IC_AI_Admin {
 			return;
 		}
 		wp_nonce_field( 'ic_ai_preview_' . ( $target ? $target->key() : $post_type ), 'ic_ai_preview_nonce' );
+		$source_view = $target && 'post' === $target->kind() ? $this->source_view( $target, $post->ID ) : null;
+		$site_paused = $this->manager->client()->site_address_paused();
+		$paused_attr = $site_paused ? ' data-ic-ai-site-paused="1"' : '';
+		$paused_box  = $site_paused ? $this->site_address_box_html( $target ) . "\n\t\t\t" : '';
+		if ( null !== $source_view ) {
+			?>
+		<div class="ic-ai-metabox" data-source="1" data-target-key="<?php echo esc_attr( $target->key() ); ?>" data-post-type="<?php echo esc_attr( $post_type ); ?>"<?php echo $paused_attr; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static attribute. ?>>
+			<p class="ic-ai-source-lead"><?php echo esc_html( $source_view['lead'] ); ?></p>
+			<?php echo $paused_box; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped by site_address_box_html(). ?><div class="ic-ai-source-notice" aria-live="polite"></div>
+			<div class="ic-ai-source-panel"></div>
+			<?php echo null !== $source_view['card'] ? '<div class="ic-ai-source-decision"></div>' . "\n\t\t\t" : ''; ?><div class="ic-ai-source-action">
+				<button type="button" class="button button-primary ic-ai-preview-button ic-ai-source-main"<?php echo $site_paused ? ' disabled="disabled"' : ''; ?>><?php echo esc_html( $source_view['button']['label'] ); ?></button>
+				<p class="ic-ai-source-cost"><span class="ic-ai-credit-usage"><?php echo $this->credit_usage_icon() . esc_html( $source_view['cost'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static icon markup; text escaped. ?></span></p>
+			</div>
+			<div class="ic-ai-source-message" aria-live="polite"></div>
+			<div class="ic-ai-preview-results" aria-live="polite"></div>
+		</div>
+			<?php
+			return;
+		}
 		?>
-		<div class="ic-ai-metabox" data-target-key="<?php echo esc_attr( $target ? $target->key() : '' ); ?>" data-post-type="<?php echo esc_attr( $post_type ); ?>">
+		<div class="ic-ai-metabox" data-target-key="<?php echo esc_attr( $target ? $target->key() : '' ); ?>" data-post-type="<?php echo esc_attr( $post_type ); ?>"<?php echo $paused_attr; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static attribute. ?>>
 			<p><?php esc_html_e( 'Improve this product using its current data as context. Review every suggested change before applying it.', 'ecommerce-product-catalog' ); ?></p>
-			<p class="ic-ai-action-row"><button type="button" class="button button-primary ic-ai-preview-button"><?php esc_html_e( 'Enhance', 'ecommerce-product-catalog' ); ?></button> <?php echo $this->credit_usage_indicator( 1 ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Indicator markup is escaped by credit_usage_indicator(). ?></p>
+			<?php echo $paused_box; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped by site_address_box_html(). ?><p class="ic-ai-action-row"><button type="button" class="button button-primary ic-ai-preview-button"<?php echo $site_paused ? ' disabled="disabled"' : ''; ?>><?php esc_html_e( 'Enhance', 'ecommerce-product-catalog' ); ?></button> <?php echo $this->credit_usage_indicator( 1 ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Indicator markup is escaped by credit_usage_indicator(). ?></p>
 			<div class="ic-ai-preview-results" aria-live="polite"></div>
 		</div>
 		<?php
@@ -610,6 +636,7 @@ class IC_AI_Admin {
 		$field_config  = $this->integration_field_config( $integration, 'taxonomy' === $mode && ! empty( $context['target'] ) ? $context['target'] : null );
 		$list_config   = null;
 		$review_config = null;
+		$review_source = null;
 		$asset_target  = ! empty( $context['target'] ) && $context['target'] instanceof IC_AI_Target ? $context['target'] : $integration->target( 'post' );
 		$settings_url  = $this->manager->settings()->settings_url( $integration, $asset_target );
 
@@ -670,6 +697,10 @@ class IC_AI_Admin {
 				);
 				if ( $review_post_id && current_user_can( 'edit_post', $review_post_id ) ) {
 					$saved_preview = $this->saved_preview_response( $review_post_id, $integration );
+					$review_target = $integration->target( 'post' );
+					if ( $review_target instanceof IC_AI_Target && $this->source_sidebar_available( $review_target, $review_post_id ) && null !== IC_AI_Source_Document::entry( $review_post_id ) ) {
+						$review_source = $this->source_document_config( $review_target, $review_post_id, true, 'review' );
+					}
 				}
 			}
 		}
@@ -710,98 +741,137 @@ class IC_AI_Admin {
 		wp_enqueue_script( 'ic-ai-admin' );
 		$localized_target    = ( ! empty( $context['target'] ) && $context['target'] instanceof IC_AI_Target && 'taxonomy' === $context['target']->kind() ) ? $context['target'] : $integration->target( 'post' );
 		$localized_object_id = ( 'review' === $mode && ! empty( $review_context ) ? $review_context['current_object_id'] : ( 'taxonomy' === $mode ? $this->current_admin_term_id( $screen ) : $post_id ) );
-		wp_localize_script(
-			'ic-ai-admin',
-			'icAIAdmin',
-			array(
-				'ajaxUrl'        => admin_url( 'admin-ajax.php' ),
-				'nonce'          => wp_create_nonce( 'ic-ai-admin' ),
-				'screenMode'     => $mode,
-				'editorType'     => $editor_type,
-				'postType'       => $integration->post_type(),
-				'targetKey'      => $localized_target ? $localized_target->key() : '',
-				'postId'         => $localized_object_id,
-				'fields'         => $field_config,
-				'savedPreview'   => ! empty( $saved_preview ) ? $saved_preview : null,
-				'listScreen'     => $list_config,
-				'reviewScreen'   => $review_config,
-				'settingsUrl'    => $settings_url,
-				'creditIcon'     => $this->credit_usage_icon(),
-				'loadingPalette' => $this->loading_palette(),
-				'loadingWords'   => array(
-					__( 'Drafting', 'ecommerce-product-catalog' ),
-					__( 'Editing', 'ecommerce-product-catalog' ),
-					__( 'Revising', 'ecommerce-product-catalog' ),
-					__( 'Polishing', 'ecommerce-product-catalog' ),
-					__( 'Structuring', 'ecommerce-product-catalog' ),
-					__( 'Refining', 'ecommerce-product-catalog' ),
-					__( 'Clarifying', 'ecommerce-product-catalog' ),
-					__( 'Composing', 'ecommerce-product-catalog' ),
-				),
-				'taskWords'      => array(
-					__( "Assembling the writers' room", 'ecommerce-product-catalog' ),
-					__( 'Briefing the copywriters', 'ecommerce-product-catalog' ),
-					__( 'Drafting in parallel', 'ecommerce-product-catalog' ),
-					__( 'Weaving product stories', 'ecommerce-product-catalog' ),
-					__( 'Curating the catalog voice', 'ecommerce-product-catalog' ),
-					__( 'Harmonizing the brand tone', 'ecommerce-product-catalog' ),
-					__( 'Refining every listing', 'ecommerce-product-catalog' ),
-					__( 'Polishing the collection', 'ecommerce-product-catalog' ),
-				),
-				'messages'       => array(
-					'loading'             => __( 'Generating AI suggestions...', 'ecommerce-product-catalog' ),
-					'apply'               => __( 'Apply selected changes', 'ecommerce-product-catalog' ),
-					'error'               => __( 'The AI service request failed.', 'ecommerce-product-catalog' ),
-					'queueTitle'          => __( 'AI request queued in this tab.', 'ecommerce-product-catalog' ),
-					'queueClient'         => __( 'Another impleCode AI request from this site is still running.', 'ecommerce-product-catalog' ),
-					'queueGlobal'         => __( 'The shared impleCode AI service is busy handling other requests.', 'ecommerce-product-catalog' ),
-					'queueWindow'         => __( 'This site reached its AI request limit for the current time window.', 'ecommerce-product-catalog' ),
-					'queueRetryingIn'     => __( 'Retrying automatically in', 'ecommerce-product-catalog' ),
-					'queueRetryNow'       => __( 'Retry Now', 'ecommerce-product-catalog' ),
-					'upgrade'             => __( 'Upgrade now', 'ecommerce-product-catalog' ),
-					'upgradePlan'         => __( 'Upgrade Plan', 'ecommerce-product-catalog' ),
-					'buyEnhancements'     => __( 'Buy AI Credits', 'ecommerce-product-catalog' ),
-					'openSettings'        => __( 'Open AI Settings', 'ecommerce-product-catalog' ),
-					'haveKey'             => __( 'I already have AI License Key', 'ecommerce-product-catalog' ),
-					'noSuggestions'       => __( 'No suggestions were returned.', 'ecommerce-product-catalog' ),
-					'applied'             => __( 'Applied to the editor form. Save the post to persist the changes.', 'ecommerce-product-catalog' ),
-					'applySaved'          => __( 'Apply selected changes', 'ecommerce-product-catalog' ),
-					'applyingSaved'       => __( 'Applying...', 'ecommerce-product-catalog' ),
-					'selected'            => __( 'Selected', 'ecommerce-product-catalog' ),
-					'enhanceLabel'        => __( 'Enhance', 'ecommerce-product-catalog' ),
-					'enhanceAgainLabel'   => __( 'Enhance Again', 'ecommerce-product-catalog' ),
-					'reviewDraftLabel'    => __( 'Review Suggestion', 'ecommerce-product-catalog' ),
-					'reviewDraftsLabel'   => __( 'Review Suggestions', 'ecommerce-product-catalog' ),
-					'regenerateLabel'     => __( 'Enhance Again', 'ecommerce-product-catalog' ),
-					'noneSelected'        => __( 'Select at least one item first.', 'ecommerce-product-catalog' ),
-					'taskRunning'         => __( 'AI enhance task running...', 'ecommerce-product-catalog' ),
-					'taskQueuedSuffix'    => __( 'queued on AI service', 'ecommerce-product-catalog' ),
-					'taskComplete'        => __( 'AI enhance task completed.', 'ecommerce-product-catalog' ),
-					'taskFailed'          => __( 'AI enhance task failed.', 'ecommerce-product-catalog' ),
-					'taskStopping'        => __( 'Stopping new submissions; accepted jobs are finishing...', 'ecommerce-product-catalog' ),
-					'taskStopped'         => __( 'AI enhance task stopped.', 'ecommerce-product-catalog' ),
-					'stopTask'            => __( 'Stop', 'ecommerce-product-catalog' ),
-					'confirmStopTask'     => __( 'Stop new submissions? Accepted jobs will continue to finish.', 'ecommerce-product-catalog' ),
-					'questionsButton'     => __( 'Answer Questions to Refine', 'ecommerce-product-catalog' ),
-					'questionSubmit'      => __( 'Enhance with answers', 'ecommerce-product-catalog' ),
-					'questionSubmitUsage' => $this->credit_usage_text( 1 ),
-					'questionSave'        => __( 'Save answer', 'ecommerce-product-catalog' ),
-					'windowWait'          => __( 'Waiting for limit reset...', 'ecommerce-product-catalog' ),
-					'windowRateSuffix'    => __( 'to increase this limit and speed up processing.', 'ecommerce-product-catalog' ),
-					'questionCustomLabel' => __( 'Your answer', 'ecommerce-product-catalog' ),
-					'answersReady'        => __( 'Your answers are ready. Select Enhance with answers to update the suggestion.', 'ecommerce-product-catalog' ),
-					'questionsDone'       => __( 'Suggestion updated using your answers.', 'ecommerce-product-catalog' ),
-					'answersSaved'        => __( 'Answers saved.', 'ecommerce-product-catalog' ),
-					'questionsReopen'     => __( 'Show clarifying questions again', 'ecommerce-product-catalog' ),
-					'refineTaskRunning'   => __( 'AI refine task running...', 'ecommerce-product-catalog' ),
-					'refineTaskComplete'  => __( 'AI refine task completed.', 'ecommerce-product-catalog' ),
-					'refineTaskFailed'    => __( 'AI refine task failed.', 'ecommerce-product-catalog' ),
-					/* translators: 1: current question number, 2: total number of questions. */
-					'questionProgress'    => __( 'Question %1$d of %2$d', 'ecommerce-product-catalog' ),
-					'questionSkip'        => __( 'Skip question', 'ecommerce-product-catalog' ),
-					'continueAccepted'    => __( 'Continue checking accepted jobs', 'ecommerce-product-catalog' ),
-				),
-			)
+		$source_document     = 'editor' === $mode && $post_id ? $this->source_document_config( $integration->target( 'post' ), $post_id, ! empty( $saved_preview ) ) : $review_source;
+		$localized           = array(
+			'ajaxUrl'        => admin_url( 'admin-ajax.php' ),
+			'nonce'          => wp_create_nonce( 'ic-ai-admin' ),
+			'screenMode'     => $mode,
+			'editorType'     => $editor_type,
+			'postType'       => $integration->post_type(),
+			'targetKey'      => $localized_target ? $localized_target->key() : '',
+			'postId'         => $localized_object_id,
+			'fields'         => $field_config,
+			'savedPreview'   => ! empty( $saved_preview ) ? $saved_preview : null,
+			'listScreen'     => $list_config,
+			'reviewScreen'   => $review_config,
+			'settingsUrl'    => $settings_url,
+			'creditIcon'     => $this->credit_usage_icon(),
+			'loadingPalette' => $this->loading_palette(),
+			'loadingWords'   => array(
+				__( 'Drafting', 'ecommerce-product-catalog' ),
+				__( 'Editing', 'ecommerce-product-catalog' ),
+				__( 'Revising', 'ecommerce-product-catalog' ),
+				__( 'Polishing', 'ecommerce-product-catalog' ),
+				__( 'Structuring', 'ecommerce-product-catalog' ),
+				__( 'Refining', 'ecommerce-product-catalog' ),
+				__( 'Clarifying', 'ecommerce-product-catalog' ),
+				__( 'Composing', 'ecommerce-product-catalog' ),
+			),
+			'taskWords'      => array(
+				__( "Assembling the writers' room", 'ecommerce-product-catalog' ),
+				__( 'Briefing the copywriters', 'ecommerce-product-catalog' ),
+				__( 'Drafting in parallel', 'ecommerce-product-catalog' ),
+				__( 'Weaving product stories', 'ecommerce-product-catalog' ),
+				__( 'Curating the catalog voice', 'ecommerce-product-catalog' ),
+				__( 'Harmonizing the brand tone', 'ecommerce-product-catalog' ),
+				__( 'Refining every listing', 'ecommerce-product-catalog' ),
+				__( 'Polishing the collection', 'ecommerce-product-catalog' ),
+			),
+			'messages'       => array(
+				'loading'             => __( 'Generating AI suggestions...', 'ecommerce-product-catalog' ),
+				'apply'               => __( 'Apply selected changes', 'ecommerce-product-catalog' ),
+				'error'               => __( 'The AI service request failed.', 'ecommerce-product-catalog' ),
+				'queueTitle'          => __( 'AI request queued in this tab.', 'ecommerce-product-catalog' ),
+				'queueClient'         => __( 'Another impleCode AI request from this site is still running.', 'ecommerce-product-catalog' ),
+				'queueGlobal'         => __( 'The shared impleCode AI service is busy handling other requests.', 'ecommerce-product-catalog' ),
+				'queueWindow'         => __( 'This site reached its AI request limit for the current time window.', 'ecommerce-product-catalog' ),
+				'queueRetryingIn'     => __( 'Retrying automatically in', 'ecommerce-product-catalog' ),
+				'queueRetryNow'       => __( 'Retry Now', 'ecommerce-product-catalog' ),
+				'upgrade'             => __( 'Upgrade now', 'ecommerce-product-catalog' ),
+				'upgradePlan'         => __( 'Upgrade Plan', 'ecommerce-product-catalog' ),
+				'buyEnhancements'     => __( 'Buy AI Credits', 'ecommerce-product-catalog' ),
+				'openSettings'        => __( 'Open AI Settings', 'ecommerce-product-catalog' ),
+				'haveKey'             => __( 'I already have AI License Key', 'ecommerce-product-catalog' ),
+				'noSuggestions'       => __( 'No suggestions were returned.', 'ecommerce-product-catalog' ),
+				'applied'             => __( 'Applied to the editor form. Save the post to persist the changes.', 'ecommerce-product-catalog' ),
+				'applySaved'          => __( 'Apply selected changes', 'ecommerce-product-catalog' ),
+				'applyingSaved'       => __( 'Applying...', 'ecommerce-product-catalog' ),
+				'selected'            => __( 'Selected', 'ecommerce-product-catalog' ),
+				'enhanceLabel'        => __( 'Enhance', 'ecommerce-product-catalog' ),
+				'enhanceAgainLabel'   => __( 'Enhance Again', 'ecommerce-product-catalog' ),
+				'reviewDraftLabel'    => __( 'Review Suggestion', 'ecommerce-product-catalog' ),
+				'reviewDraftsLabel'   => __( 'Review Suggestions', 'ecommerce-product-catalog' ),
+				'regenerateLabel'     => __( 'Enhance Again', 'ecommerce-product-catalog' ),
+				'noneSelected'        => __( 'Select at least one item first.', 'ecommerce-product-catalog' ),
+				'taskRunning'         => __( 'AI enhance task running...', 'ecommerce-product-catalog' ),
+				'taskQueuedSuffix'    => __( 'queued on AI service', 'ecommerce-product-catalog' ),
+				'taskComplete'        => __( 'AI enhance task completed.', 'ecommerce-product-catalog' ),
+				'taskFailed'          => __( 'AI enhance task failed.', 'ecommerce-product-catalog' ),
+				'taskStopping'        => __( 'Stopping new submissions; accepted jobs are finishing...', 'ecommerce-product-catalog' ),
+				'taskStopped'         => __( 'AI enhance task stopped.', 'ecommerce-product-catalog' ),
+				'stopTask'            => __( 'Stop', 'ecommerce-product-catalog' ),
+				'confirmStopTask'     => __( 'Stop new submissions? Accepted jobs will continue to finish.', 'ecommerce-product-catalog' ),
+				'questionsButton'     => __( 'Answer Questions to Refine', 'ecommerce-product-catalog' ),
+				'questionSubmit'      => __( 'Enhance with answers', 'ecommerce-product-catalog' ),
+				'questionSubmitUsage' => $this->credit_usage_text( 1 ),
+				'questionSave'        => __( 'Save answer', 'ecommerce-product-catalog' ),
+				'windowWait'          => __( 'Waiting for limit reset...', 'ecommerce-product-catalog' ),
+				'windowRateSuffix'    => __( 'to increase this limit and speed up processing.', 'ecommerce-product-catalog' ),
+				'questionCustomLabel' => __( 'Your answer', 'ecommerce-product-catalog' ),
+				'answersReady'        => __( 'Your answers are ready. Select Enhance with answers to update the suggestion.', 'ecommerce-product-catalog' ),
+				'questionsDone'       => __( 'Suggestion updated using your answers.', 'ecommerce-product-catalog' ),
+				'answersSaved'        => __( 'Answers saved.', 'ecommerce-product-catalog' ),
+				'questionsReopen'     => __( 'Show clarifying questions again', 'ecommerce-product-catalog' ),
+				'refineTaskRunning'   => __( 'AI refine task running...', 'ecommerce-product-catalog' ),
+				'refineTaskComplete'  => __( 'AI refine task completed.', 'ecommerce-product-catalog' ),
+				'refineTaskFailed'    => __( 'AI refine task failed.', 'ecommerce-product-catalog' ),
+				/* translators: 1: current question number, 2: total number of questions. */
+				'questionProgress'    => __( 'Question %1$d of %2$d', 'ecommerce-product-catalog' ),
+				'questionSkip'        => __( 'Skip question', 'ecommerce-product-catalog' ),
+				'continueAccepted'    => __( 'Continue checking accepted jobs', 'ecommerce-product-catalog' ),
+			),
+		);
+		if ( null !== $source_document ) {
+			wp_enqueue_media();
+			if ( IC_AI_Source_Document::check_available() ) {
+				// The service takes source feedback events (Check against PDF is advertised).
+				$source_document['feedback'] = 1;
+			}
+			$localized['sourceDocument'] = $source_document;
+		}
+		wp_localize_script( 'ic-ai-admin', 'icAIAdmin', $localized );
+	}
+
+	/**
+	 * Returns the localized source document sidebar config, or null when unavailable.
+	 *
+	 * @param IC_AI_Target|false $target  Post target.
+	 * @param int                $post_id Post ID.
+	 * @param bool               $result  Whether the saved suggestions exist (the read result is shown with them).
+	 * @param string             $context '' (edit screen) or review.
+	 * @return array|null {view, messages}.
+	 */
+	private function source_document_config( $target, $post_id, $result, $context = '' ) {
+		if ( ! $target instanceof IC_AI_Target || 'post' !== $target->kind() ) {
+			return null;
+		}
+		$args = array( 'result' => (bool) $result );
+		if ( 'review' === $context ) {
+			$args['context'] = 'review';
+		}
+		$view = $this->source_view( $target, $post_id, $args );
+		if ( null === $view ) {
+			return null;
+		}
+		return array(
+			'view'     => $view,
+			'messages' => array(
+				'addTitle'     => __( 'Add product datasheet (PDF)', 'ecommerce-product-catalog' ),
+				'badgeReading' => __( 'Reading…', 'ecommerce-product-catalog' ),
+				'progress'     => __( 'Reading the PDF and writing suggestions…', 'ecommerce-product-catalog' ),
+				'cancel'       => __( 'Cancel', 'ecommerce-product-catalog' ),
+				'suggestions'  => __( 'Suggestions', 'ecommerce-product-catalog' ),
+			),
 		);
 	}
 
@@ -1556,7 +1626,7 @@ class IC_AI_Admin {
 					<h2>
 						<a href="<?php echo esc_url( get_edit_post_link( $post->ID, 'raw' ) ); ?>"><?php echo esc_html( get_the_title( $post ) ); ?></a>
 					</h2>
-						<div class="ic-ai-question-box" aria-live="polite"></div>
+						<?php echo $this->review_question_box_html( $this->review_source_view( $integration->target( 'post' ), $post->ID ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static markup. ?>
 						<p class="description"><?php echo esc_html( $remaining_text ); ?></p>
 					<?php echo $this->render_saved_preview_form( $post->ID, $integration, 'review' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Shared AI preview form is escaped by helper methods. ?>
 					<p class="ic-ai-review-actions">
@@ -1615,7 +1685,8 @@ class IC_AI_Admin {
 		}
 
 		$saved         = $this->saved_preview_response( $post_id, $integration );
-		$has_preview   = ! empty( $saved['fields'] );
+		$source_view   = $this->review_source_view( $integration->target( 'post' ), $post_id );
+		$has_preview   = ! empty( $saved['fields'] ) || $this->review_source_has_rows( $source_view );
 		$has_questions = ! empty( $saved['questions'] );
 		?>
 		<div class="wrap ic-ai-review-screen">
@@ -1625,7 +1696,14 @@ class IC_AI_Admin {
 				<h2>
 					<a href="<?php echo esc_url( get_edit_post_link( $post_id, 'raw' ) ); ?>"><?php echo esc_html( get_the_title( $post ) ); ?></a>
 				</h2>
-				<?php if ( ! $has_preview ) : ?>
+				<?php
+				// SOURCE-PHASE7B R: with the check available the content below becomes the Suggestions tab; without it nothing changes.
+				$review_check = $this->review_check_data( $integration->target( 'post' ), $post_id );
+				if ( null !== $review_check ) {
+					ob_start();
+				}
+				if ( ! $has_preview ) :
+					?>
 					<?php if ( $has_questions ) : ?>
 						<?php // Question-only draft: the model asked for clarification without proposing fields. Render the box so it can be answered from the single-review URL. ?>
 						<div class="ic-ai-question-box" aria-live="polite"></div>
@@ -1639,14 +1717,19 @@ class IC_AI_Admin {
 					</p>
 					<div class="ic-ai-preview-feedback" aria-live="polite"></div>
 				<?php else : ?>
-					<div class="ic-ai-question-box" aria-live="polite"></div>
+					<?php echo $this->review_question_box_html( $source_view ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static markup. ?>
 					<?php echo $this->render_saved_preview_form( $post_id, $integration, 'review' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Shared AI preview form is escaped by helper methods. ?>
 					<p class="ic-ai-review-actions">
 						<button type="button" class="button button-secondary ic-ai-run-again"><?php esc_html_e( 'Enhance Again', 'ecommerce-product-catalog' ); ?></button>
 						<?php echo $this->credit_usage_indicator( 1 ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Indicator markup is escaped by credit_usage_indicator(). ?>
 						<a class="button ic-ai-cancel-review" href="<?php echo esc_url( $list_url ); ?>"><?php esc_html_e( 'Cancel', 'ecommerce-product-catalog' ); ?></a>
 					</p>
-				<?php endif; ?>
+				<?php
+				endif;
+				if ( null !== $review_check ) {
+					echo $this->render_review_tabs( $review_check, (string) ob_get_clean() ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- The captured Suggestions markup is escaped above; the tabs and R panel are escaped by their helpers.
+				}
+				?>
 			</div>
 		</div>
 		<?php
@@ -1736,7 +1819,7 @@ class IC_AI_Admin {
 	 */
 	private function render_target_saved_preview_form( $target, $object_id, $context ) {
 		$saved = $this->target_saved_preview( $target, $object_id );
-		if ( empty( $saved['fields'] ) ) {
+		if ( ! $this->has_non_empty_suggestion( $saved['fields'] ?? array() ) ) {
 			return '<p class="description">' . esc_html__( 'No suggestion is available for this item.', 'ecommerce-product-catalog' ) . '</p>';
 		}
 		$html        = '<form class="ic-ai-saved-preview-form" data-object-id="' . esc_attr( (string) $object_id ) . '" data-target-key="' . esc_attr( $target->key() ) . '" data-context="' . esc_attr( $context ) . '">';
@@ -1745,6 +1828,11 @@ class IC_AI_Admin {
 			$field = isset( $target->field_map()[ $field_key ] ) ? $target->field_map()[ $field_key ] : array();
 			if ( empty( $field ) ) {
 				continue; }
+			if ( $this->is_empty_suggestion( $value ) ) {
+				// Kept hidden so the refine snapshot still carries the key; never applicable.
+				$html .= '<div class="ic-ai-preview-field ic-ai-hidden" data-field-key="' . esc_attr( $field_key ) . '" data-ic-ai-empty="1"><textarea class="widefat ic-ai-preview-value ic-ai-hidden" rows="4">' . esc_textarea( is_scalar( $value ) ? (string) $value : wp_json_encode( $value ) ) . '</textarea></div>';
+				continue;
+			}
 			$checked = ! isset( $preferences[ $field_key ] ) || ! empty( $preferences[ $field_key ] );
 			$html   .= '<div class="ic-ai-preview-field" data-field-key="' . esc_attr( $field_key ) . '"><label><input type="checkbox" class="ic-ai-apply-toggle"' . ( $checked ? ' checked="checked"' : '' ) . ' /> ' . esc_html( $field['label'] ?? $field_key ) . '</label><textarea class="widefat ic-ai-preview-value" rows="4">' . esc_textarea( is_scalar( $value ) ? (string) $value : wp_json_encode( $value ) ) . '</textarea></div>';
 		}
@@ -2534,19 +2622,33 @@ class IC_AI_Admin {
 	 * @return string
 	 */
 	private function render_saved_preview_form( $post_id, $integration, $context ) {
-		$target = $integration->target( 'post' );
-		$saved  = $target instanceof IC_AI_Target ? $this->target_saved_preview( $target, $post_id ) : array();
-		if ( empty( $saved['fields'] ) ) {
-			return '<p class="description">' . esc_html__( 'No suggestion is available for this item.', 'ecommerce-product-catalog' ) . '</p>';
+		$target      = $integration->target( 'post' );
+		$saved       = $target instanceof IC_AI_Target ? $this->target_saved_preview( $target, $post_id ) : array();
+		$source_view = 'review' === $context ? $this->review_source_view( $target, $post_id ) : null;
+		if ( ! $this->has_non_empty_suggestion( $saved['fields'] ?? array() ) && ! $this->review_source_has_rows( $source_view ) ) {
+			// The caller leaves the question box out when a PDF panel exists, so keep it here.
+			return ( null !== $source_view ? '<div class="ic-ai-question-box" aria-live="polite"></div>' : '' ) . '<p class="description">' . esc_html__( 'No suggestion is available for this item.', 'ecommerce-product-catalog' ) . '</p>';
 		}
+		$saved['fields'] = ! empty( $saved['fields'] ) ? $saved['fields'] : array();
 
 		$field_preferences = $target instanceof IC_AI_Target ? $this->apply_field_preferences( $target->key() ) : array();
 
 		$post_target = $integration->target( 'post' );
 		$html        = '<form class="ic-ai-saved-preview-form" data-post-id="' . esc_attr( (string) $post_id ) . '" data-post-type="' . esc_attr( $integration->post_type() ) . '" data-target-key="' . esc_attr( $post_target ? $post_target->key() : '' ) . '" data-context="' . esc_attr( $context ) . '">';
+		if ( null !== $source_view ) {
+			$html .= '<div class="ic-ai-source-review" data-target-key="' . esc_attr( $post_target ? $post_target->key() : '' ) . '" data-object-id="' . esc_attr( (string) $post_id ) . '" aria-live="polite"></div>';
+			// Datasheet panel on top: with a PDF panel the question box follows it inside the form.
+			$html .= '<div class="ic-ai-question-box" aria-live="polite"></div>';
+			$html .= $this->render_review_source_rows( $source_view );
+		}
 		foreach ( $saved['fields'] as $field_key => $value ) {
 			$field = $this->preview_field_definition( $integration, $field_key );
 			if ( empty( $field ) ) {
+				continue;
+			}
+			if ( $this->is_empty_suggestion( $value ) ) {
+				// Kept hidden so the refine snapshot still carries the key; never applicable.
+				$html .= '<div class="ic-ai-preview-field ic-ai-hidden" data-field-key="' . esc_attr( $field_key ) . '" data-ic-ai-empty="1"><textarea class="widefat ic-ai-preview-value ic-ai-hidden" rows="4">' . esc_textarea( $this->preview_field_text( $value, $field ) ) . '</textarea></div>';
 				continue;
 			}
 
@@ -2562,11 +2664,402 @@ class IC_AI_Admin {
 			$html .= '<textarea class="widefat ic-ai-preview-value ic-ai-hidden" rows="4">' . esc_textarea( $this->preview_field_text( $value, $field ) ) . '</textarea>';
 			$html .= '</div>';
 		}
-		$html .= '<p><button type="button" class="button button-primary ic-ai-apply-saved-preview">' . esc_html__( 'Apply selected changes', 'ecommerce-product-catalog' ) . '</button></p>';
-		$html .= '<div class="ic-ai-preview-feedback" aria-live="polite"></div>';
-		$html .= '</form>';
+		if ( null !== $source_view && ! empty( $source_view['review']['also'] ) ) {
+			$html .= $this->render_review_source_also( $source_view['review']['also'] );
+		}
+		// One blue button per box: with a decision waiting (R2), Apply is white.
+		$apply_class = null !== $source_view && ! empty( $source_view['decision'] ) ? 'button' : 'button button-primary';
+		$html       .= '<p><button type="button" class="' . esc_attr( $apply_class ) . ' ic-ai-apply-saved-preview">' . esc_html__( 'Apply selected changes', 'ecommerce-product-catalog' ) . '</button></p>';
+		$html       .= '<div class="ic-ai-preview-feedback" aria-live="polite"></div>';
+		$html       .= '</form>';
 
 		return $html;
+	}
+
+	/**
+	 * Returns the review card's question box when no PDF panel is shown; with a panel the box renders inside the form below it.
+	 *
+	 * @param array|null $source_view Review source view.
+	 * @return string
+	 */
+	private function review_question_box_html( $source_view ) {
+		return null === $source_view ? '<div class="ic-ai-question-box" aria-live="polite"></div>' . "\n" : '';
+	}
+
+	/**
+	 * Whether a review-page source view has PDF rows or a decision to show.
+	 *
+	 * @param array|null $view Review source view.
+	 * @return bool
+	 */
+	private function review_source_has_rows( $view ) {
+		return is_array( $view ) && ( ! empty( $view['fills'] ) || ! empty( $view['choices'] ) || ! empty( $view['decision'] ) );
+	}
+
+	/**
+	 * Returns the review-page source view of a post with a PDF card (datasheet panel and PDF rows), else null.
+	 *
+	 * PDF rows belong to a pending suggestion: without a saved draft for the target there are none.
+	 *
+	 * @param IC_AI_Target|false $target  Post target.
+	 * @param int                $post_id Post ID.
+	 * @return array|null
+	 */
+	private function review_source_view( $target, $post_id ) {
+		if ( ! $target instanceof IC_AI_Target || 'post' !== $target->kind() || ! $this->source_sidebar_available( $target, $post_id ) ) {
+			return null;
+		}
+		$item  = IC_AI_Review_Item::from_post_draft( $post_id );
+		$draft = $item->draft();
+		if ( empty( $draft ) || ( ! empty( $draft['target_key'] ) && $draft['target_key'] !== $target->key() ) ) {
+			return null;
+		}
+		$view = $this->source_view(
+			$target,
+			$post_id,
+			array(
+				'result'  => true,
+				'context' => 'review',
+				'item'    => $item,
+			)
+		);
+		return is_array( $view ) && ! empty( $view['card'] ) ? $view : null;
+	}
+
+	/**
+	 * Renders the review-page PDF rows: fills (checkbox) then choices (radios, Leave empty preselected).
+	 *
+	 * @param array $view Source view with fills and choices.
+	 * @return string
+	 */
+	private function render_review_source_rows( array $view ) {
+		$html = '';
+		foreach ( isset( $view['fills'] ) ? $view['fills'] : array() as $fill ) {
+			$html .= '<div class="ic-ai-preview-field ic-ai-source-row" data-source-key="' . esc_attr( $fill['key'] ) . '">';
+			$html .= '<label><input type="checkbox" class="ic-ai-apply-toggle" checked="checked" /> ' . esc_html( $fill['label'] ) . ' <span class="ic-ai-source-tag-sm">' . esc_html( $fill['tag'] ) . '</span></label>';
+			$html .= '<div class="ic-ai-preview-display">' . esc_html( $fill['display'] ) . '</div>';
+			$html .= $this->render_source_evidence( $fill['evidence'], 'p' );
+			$html .= '</div>';
+		}
+		foreach ( isset( $view['choices'] ) ? $view['choices'] : array() as $choice ) {
+			$name  = 'ic_ai_source_choice[' . $choice['key'] . ']';
+			$html .= '<div class="ic-ai-preview-field ic-ai-source-choice" data-source-key="' . esc_attr( $choice['key'] ) . '" data-ic-ai-choice="' . esc_attr( $choice['key'] ) . '">';
+			$html .= '<p class="ic-ai-source-choice-label">' . esc_html( $choice['label'] ) . ' <span class="ic-ai-source-tag-sm">' . esc_html( $choice['tag'] ) . '</span></p>';
+			$html .= '<p class="ic-ai-source-evidence">' . esc_html( $choice['line'] ) . '</p>';
+			foreach ( $choice['options'] as $index => $option ) {
+				$html .= '<label class="ic-ai-source-option"><input type="radio" name="' . esc_attr( $name ) . '" value="' . esc_attr( (string) $index ) . '" /> <span><strong>' . esc_html( $option['display'] ) . '</strong> ' . $this->render_source_evidence( $option['evidence'], 'span' ) . '</span></label>';
+			}
+			$html .= '<label class="ic-ai-source-option"><input type="radio" name="' . esc_attr( $name ) . '" value="" checked="checked" /> <span>' . esc_html( $choice['leave'] ) . '</span></label>';
+			$html .= '</div>';
+		}
+		return $html;
+	}
+
+	/**
+	 * Renders the review-page read-only list "Also in the PDF, not filled".
+	 *
+	 * @param array $also Entries {label, text}.
+	 * @return string
+	 */
+	private function render_review_source_also( array $also ) {
+		$html = '<p class="ic-ai-source-section">' . esc_html__( 'Also in the PDF, not filled', 'ecommerce-product-catalog' ) . '</p>';
+		foreach ( $also as $entry ) {
+			$html .= '<p class="ic-ai-source-ro"><b>' . esc_html( $entry['label'] ) . '</b> ' . esc_html( $entry['text'] ) . '</p>';
+		}
+		return $html;
+	}
+
+	/**
+	 * Returns the data of the review page's "Check against the PDF" tab (R), else null.
+	 *
+	 * Display only (OQ-8): the shared classifier compares the stored, trusted facts with the
+	 * product's live stored values; no request and no extract. Applying goes through the same
+	 * re-check as every check apply.
+	 *
+	 * @param IC_AI_Target|false $target  Post target.
+	 * @param int                $post_id Post ID.
+	 * @return array|null {panel, live, filename}.
+	 */
+	private function review_check_data( $target, $post_id ) {
+		if ( ! $target instanceof IC_AI_Target || 'post' !== $target->kind() || ! $this->source_sidebar_available( $target, $post_id ) || ! IC_AI_Source_Document::check_available() ) {
+			return null;
+		}
+		$state  = IC_AI_Source_Document::sidebar_state( $target, $post_id );
+		$source = isset( $state['source'] ) && is_array( $state['source'] ) ? $state['source'] : null;
+		if ( null === $source || empty( $source['bundle_valid'] ) ) {
+			return null;
+		}
+		$live    = IC_AI_Source_Document::current_values( $target, $post_id, IC_AI_Source_Document::stored_values( $target, $post_id ) );
+		$display = IC_AI_Source_Document::display( $target, $post_id, null, $live );
+		if ( ! is_array( $display ) || empty( $display['trusted'] ) ) {
+			return null;
+		}
+		$panel = $this->source_check_panel( $target, $post_id, $display, '' );
+		if ( ! is_array( $panel ) || ! in_array( $panel['kind'], array( 'C', 'E' ), true ) ) {
+			return null;
+		}
+		return array(
+			'panel'    => $panel,
+			'live'     => $live,
+			'filename' => isset( $source['filename'] ) ? (string) $source['filename'] : '',
+		);
+	}
+
+	/**
+	 * Returns the current R panel markup of a post ('' when the tab is not available).
+	 *
+	 * @param IC_AI_Target $target  Post target.
+	 * @param int          $post_id Post ID.
+	 * @return string
+	 */
+	private function review_check_panel_html( $target, $post_id ) {
+		$data = $this->review_check_data( $target, $post_id );
+		return null === $data ? '' : $this->render_review_check_panel( $data );
+	}
+
+	/**
+	 * Renders the review page tabs: Suggestions (the captured Phase 5 markup, unchanged) and Check against the PDF (R).
+	 *
+	 * @param array  $data        review_check_data() result.
+	 * @param string $suggestions Captured Suggestions markup.
+	 * @return string
+	 */
+	private function render_review_tabs( array $data, $suggestions ) {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only tab selection.
+		$check = isset( $_GET['tab'] ) && 'check' === sanitize_key( wp_unslash( $_GET['tab'] ) );
+		$count = $this->review_check_different( $data['panel'] );
+		$tabs  = array(
+			'suggestions' => esc_html__( 'Suggestions', 'ecommerce-product-catalog' ),
+			'check'       => esc_html__( 'Check against the PDF', 'ecommerce-product-catalog' ) . $this->review_check_count_html( $count ),
+		);
+		$html  = '<div class="ic-ai-review-tabs" role="tablist">';
+		foreach ( $tabs as $tab => $label ) {
+			$on    = ( 'check' === $tab ) === $check;
+			$html .= '<button type="button" class="ic-ai-review-tab' . ( $on ? ' is-on' : '' ) . '" role="tab" id="ic-ai-review-tab-' . esc_attr( $tab ) . '" data-tab="' . esc_attr( $tab ) . '" aria-controls="ic-ai-review-panel-' . esc_attr( $tab ) . '" aria-selected="' . ( $on ? 'true' : 'false' ) . '"' . ( $on ? '' : ' tabindex="-1"' ) . '>' . $label . '</button>';
+		}
+		$html .= '</div>';
+		$html .= '<div class="ic-ai-review-panel" data-tab="suggestions" role="tabpanel" id="ic-ai-review-panel-suggestions" aria-labelledby="ic-ai-review-tab-suggestions"' . ( $check ? ' hidden' : '' ) . '>' . $suggestions . '</div>';
+		$html .= '<div class="ic-ai-review-panel" data-tab="check" role="tabpanel" id="ic-ai-review-panel-check" aria-labelledby="ic-ai-review-tab-check"' . ( $check ? '' : ' hidden' ) . '>' . $this->render_review_check_panel( $data ) . '</div>';
+		return $html;
+	}
+
+	/**
+	 * Returns the number of "Different in the PDF" rows of a check panel.
+	 *
+	 * @param array $panel source_check_panel() result.
+	 * @return int
+	 */
+	private function review_check_different( array $panel ) {
+		foreach ( isset( $panel['sections'] ) ? $panel['sections'] : array() as $section ) {
+			if ( 'replace' === $section['type'] ) {
+				return count( $section['items'] );
+			}
+		}
+		return 0;
+	}
+
+	/**
+	 * Returns the tab's "N different" pill (empty when nothing differs).
+	 *
+	 * @param int $count Different rows.
+	 * @return string
+	 */
+	private function review_check_count_html( $count ) {
+		$text = $this->review_check_count_text( $count );
+		return '' === $text ? '' : '<span class="ic-ai-review-tab-count">' . esc_html( $text ) . '</span>';
+	}
+
+	/**
+	 * Returns the "N different" text ('' when nothing differs).
+	 *
+	 * @param int $count Different rows.
+	 * @return string
+	 */
+	private function review_check_count_text( $count ) {
+		return $count < 1 ? '' : sprintf(
+			/* translators: %d: number of fields that differ from the PDF. */
+			_n( '%d different', '%d different', $count, 'ecommerce-product-catalog' ),
+			$count
+		);
+	}
+
+	/**
+	 * Renders the R panel: the PDF card, the match line, the table, the read-only lists and Apply.
+	 *
+	 * Selectable rows carry data-shown, the sha256 of the live stored value the row compared
+	 * against; the apply re-check skips a row whose value changed since.
+	 *
+	 * @param array $data review_check_data() result.
+	 * @return string
+	 */
+	private function render_review_check_panel( array $data ) {
+		$panel = $data['panel'];
+		$live  = $data['live'];
+		$html  = '<div class="ic-ai-check-review" data-basis="' . esc_attr( (string) $panel['basis'] ) . '" data-count-label="' . esc_attr( $this->review_check_count_text( $this->review_check_different( $panel ) ) ) . '">';
+		$html .= '<div class="ic-ai-source-card ic-ai-check-review-card"><div class="ic-ai-source-card-top"><span class="ic-ai-source-tag" aria-hidden="true">' . esc_html__( 'PDF', 'ecommerce-product-catalog' ) . '</span><span class="ic-ai-source-filename">' . esc_html( $data['filename'] ) . '</span><span class="ic-ai-source-badge ic-ai-source-badge-g">' . esc_html__( 'Used', 'ecommerce-product-catalog' ) . '</span></div></div>';
+		if ( 'E' === $panel['kind'] ) {
+			$html .= $this->render_review_check_message( $panel['message'] );
+		} else {
+			$lines = isset( $panel['message']['lines'] ) ? $panel['message']['lines'] : array();
+			// The C message lines are [matched?, counts]; R shows only the matched part, then the table.
+			$matched = count( $lines ) > 1 ? (string) $lines[0] : '';
+			$html   .= '<p class="ic-ai-check-ro">' . esc_html( trim( $matched . ' ' . __( 'Checked without an AI call.', 'ecommerce-product-catalog' ) ) ) . '</p>';
+			$html   .= $this->render_review_check_table( $panel, $live );
+			foreach ( $panel['lists'] as $list ) {
+				$html .= '<p class="ic-ai-check-ro"><b>' . esc_html( $list['title'] . ' (' . $list['count'] . '):' ) . '</b> ' . esc_html( $list['items'] ) . '</p>';
+			}
+		}
+		if ( ! empty( $panel['apply'] ) ) {
+			$html .= '<p class="ic-ai-check-btns"><button type="button" class="button button-primary ic-ai-check-apply">' . esc_html( $panel['apply']['label'] ) . '</button> <span class="ic-ai-credit-usage">' . $this->credit_usage_icon() . esc_html( $panel['apply']['cost'] ) . '</span></p>';
+		}
+		$html .= '<div class="ic-ai-check-feedback" aria-live="polite"></div>';
+		return $html . '</div>';
+	}
+
+	/**
+	 * Renders the R table: one group row per status, then one row per field.
+	 *
+	 * @param array $panel source_check_panel() result (kind C).
+	 * @param array $live  Live stored values keyed by schema key.
+	 * @return string
+	 */
+	private function render_review_check_table( array $panel, array $live ) {
+		$labels = $panel['labels'];
+		$field  = __( 'Field', 'ecommerce-product-catalog' );
+		$html   = '<table class="ic-ai-check-table"><thead><tr><th scope="col">' . esc_html( $field ) . '</th><th scope="col">' . esc_html( $labels['product'] ) . '</th><th scope="col">' . esc_html( $labels['pdf'] ) . '</th><th scope="col"></th></tr></thead><tbody>';
+		$radio  = 0;
+		foreach ( $panel['sections'] as $section ) {
+			$html .= '<tr class="ic-ai-check-grp"><td colspan="4">' . esc_html( $section['title'] . ' (' . $section['count'] . ')' ) . '</td></tr>';
+			foreach ( $section['items'] as $item ) {
+				$type  = $section['type'];
+				$key   = (string) $item['key'];
+				$shown = 'manual' === $type ? '' : ' data-shown="' . esc_attr( hash( 'sha256', isset( $live[ $key ] ) && is_scalar( $live[ $key ] ) ? (string) $live[ $key ] : '' ) ) . '"';
+				$tag   = '' !== (string) $item['tag'] ? ' <span class="ic-ai-source-tag-sm">' . esc_html( $item['tag'] ) . '</span>' : '';
+				if ( 'several' === $type ) {
+					$pdf      = $this->review_check_or_list( wp_list_pluck( $item['options'], 'display' ) );
+					$evidence = $this->review_check_evidence( wp_list_pluck( $item['options'], 'evidence' ) );
+					$name     = 'ic-ai-check-choice-' . ( ++$radio );
+					$action   = '';
+					if ( is_array( $item['keep'] ) ) {
+						$action .= '<label class="ic-ai-check-opt"><input type="radio" name="' . esc_attr( $name ) . '" value="keep" checked="checked" /> <span>' . esc_html(
+							sprintf(
+								/* translators: %s: this product's value. */
+								__( 'Keep %s', 'ecommerce-product-catalog' ),
+								$item['keep']['value']
+							)
+						) . '</span></label>';
+					} elseif ( null !== $item['leave'] ) {
+						$action .= '<label class="ic-ai-check-opt"><input type="radio" name="' . esc_attr( $name ) . '" value="keep" checked="checked" /> <span>' . esc_html( (string) $item['leave'] ) . '</span></label>';
+					}
+					foreach ( $item['options'] as $index => $option ) {
+						if ( ! empty( $option['same'] ) ) {
+							// This product's value is one of the PDF values: that option keeps it (value "keep").
+							$action .= '<label class="ic-ai-check-opt"><input type="radio" name="' . esc_attr( $name ) . '" value="keep" checked="checked" /> <span>' . esc_html( (string) $option['text'] ) . '</span></label>';
+							continue;
+						}
+						$action .= '<label class="ic-ai-check-opt"><input type="radio" name="' . esc_attr( $name ) . '" value="' . esc_attr( (string) $index ) . '" /> <span>' . esc_html( $option['display'] ) . '</span></label>';
+					}
+				} else {
+					$pdf      = (string) $item['pdf'];
+					$evidence = $this->review_check_evidence( array( $item['evidence'] ) );
+					if ( 'manual' === $type ) {
+						// The review page shows only the reason (mockup R); the sidebar card adds "Check it yourself.".
+						$action = '<span class="ic-ai-check-why">' . esc_html( $item['reason'] ) . '</span>';
+					} else {
+						$action = '<label class="ic-ai-check-opt"><input type="checkbox" class="ic-ai-check-toggle"' . ( ! empty( $item['control']['checked'] ) ? ' checked="checked"' : '' ) . ' /> <span>' . esc_html( $item['control']['label'] ) . '</span></label>';
+					}
+				}
+				$html .= '<tr class="ic-ai-check-row" data-key="' . esc_attr( $key ) . '" data-type="' . esc_attr( $type ) . '"' . $shown . '>';
+				$html .= '<td data-label="' . esc_attr( $field ) . '"><b>' . esc_html( $item['label'] ) . '</b>' . $tag . '</td>';
+				$html .= '<td data-label="' . esc_attr( $labels['product'] ) . '">' . esc_html( (string) $item['current'] ) . '</td>';
+				$html .= '<td data-label="' . esc_attr( $labels['pdf'] ) . '"><b>' . esc_html( $pdf ) . '</b>' . $evidence . '</td>';
+				$html .= '<td class="ic-ai-check-act">' . $action . '</td></tr>';
+			}
+		}
+		return $html . '</tbody></table>';
+	}
+
+	/**
+	 * Joins the PDF values of a several-values row: "230 V or 120 V".
+	 *
+	 * @param array $values Display values.
+	 * @return string
+	 */
+	private function review_check_or_list( array $values ) {
+		$values = array_values( array_filter( array_map( 'strval', $values ), 'strlen' ) );
+		$last   = array_pop( $values );
+		return empty( $values ) ? (string) $last : sprintf(
+			/* translators: 1: first values of a field in the PDF, 2: last value. */
+			_x( '%1$s or %2$s', 'values of one field in the PDF', 'ecommerce-product-catalog' ),
+			implode( $this->source_list_separator(), $values ),
+			$last
+		);
+	}
+
+	/**
+	 * Renders the evidence of an R row; quotes from the same page share one "PDF page N:" label, joined by " · ".
+	 *
+	 * @param array $items Evidence entries {label, quote} or null.
+	 * @return string
+	 */
+	private function review_check_evidence( array $items ) {
+		$pages = array();
+		foreach ( $items as $evidence ) {
+			if ( ! is_array( $evidence ) ) {
+				continue;
+			}
+			$pages[ (string) $evidence['label'] ][] = (string) $evidence['quote'];
+		}
+		$parts = array();
+		foreach ( $pages as $label => $quotes ) {
+			$quotes  = array_values( array_filter( $quotes, 'strlen' ) );
+			$parts[] = trim( ( '' !== $label ? esc_html( $label ) : '' ) . ( ! empty( $quotes ) ? ' <q>' . esc_html( implode( ' · ', $quotes ) ) . '</q>' : '' ) );
+		}
+		$parts = array_values( array_filter( $parts, 'strlen' ) );
+		return empty( $parts ) ? '' : '<span class="ic-ai-check-ev">' . implode( ' · ', $parts ) . '</span>';
+	}
+
+	/**
+	 * Renders a source message (head and lines) server-side, with the markup of the editor box.
+	 *
+	 * @param array|null $message source_message() result.
+	 * @return string
+	 */
+	private function render_review_check_message( $message ) {
+		if ( ! is_array( $message ) ) {
+			return '';
+		}
+		$kind = in_array( $message['kind'], array( 'ok', 'warning', 'info', 'error' ), true ) ? $message['kind'] : 'warning';
+		$html = '<div class="ic-ai-source-msg ic-ai-source-msg-' . esc_attr( $kind ) . '">';
+		if ( '' !== (string) $message['head'] ) {
+			$html .= '<p class="ic-ai-source-msg-head"><span class="ic-ai-source-msg-icon" aria-hidden="true">' . esc_html( $message['icon'] ) . '</span>' . esc_html( $message['head'] ) . '</p>';
+		}
+		foreach ( $message['lines'] as $line ) {
+			$html .= '<p>' . esc_html( $line ) . '</p>';
+		}
+		return $html . '</div>';
+	}
+
+	/**
+	 * Renders one evidence line: "PDF page N:" and the quoted snippet.
+	 *
+	 * @param array|null $evidence Evidence {label, quote}.
+	 * @param string     $tag      Wrapper element, p or span.
+	 * @return string
+	 */
+	private function render_source_evidence( $evidence, $tag ) {
+		if ( ! is_array( $evidence ) ) {
+			return '';
+		}
+		$tag   = 'span' === $tag ? 'span' : 'p';
+		$parts = array();
+		if ( '' !== $evidence['label'] ) {
+			$parts[] = esc_html( $evidence['label'] );
+		}
+		if ( '' !== $evidence['quote'] ) {
+			$parts[] = '<q>' . esc_html( $evidence['quote'] ) . '</q>';
+		}
+		return '<' . $tag . ' class="ic-ai-source-evidence">' . implode( ' ', $parts ) . '</' . $tag . '>';
 	}
 
 	/**
@@ -2681,15 +3174,31 @@ class IC_AI_Admin {
 		$payload     = 'taxonomy' === $target->kind() ? $this->collect_target_term_payload( $target, $object_id, $parsed ) : $this->collect_payload( $integration, $object_id, $parsed );
 		$context     = 'taxonomy' === $target->kind() ? array_merge( $this->collect_context_payload( $target, $object_id, $parsed ), is_callable( $target->context_callback() ) ? (array) call_user_func( $target->context_callback(), $object_id, $target ) : array() ) : $this->collect_context_payload( $integration, $object_id, $parsed );
 		$editor_type = 'post' === $target->kind() ? $this->request_editor_type() : '';
-		$result      = $this->manager->client()->request_enhancement( $target, $payload, $context, $job_id, 1, false, '', array(), false, $editor_type );
+		$source_mode     = isset( $_POST['source_mode'] ) ? sanitize_key( wp_unslash( $_POST['source_mode'] ) ) : '';
+		$has_source      = 'post' === $target->kind() && $this->source_sidebar_available( $target, $object_id ) && null !== IC_AI_Source_Document::entry( $object_id );
+		$source_run      = '' === $job_id && isset( $_POST['source_expected_credits'] ) && 'skip' !== $source_mode && $has_source;
+		$source_expected = 0;
+		if ( $source_run ) {
+			$intent          = isset( $_POST['source_intent'] ) ? sanitize_key( wp_unslash( $_POST['source_intent'] ) ) : 'enhance';
+			$source_expected = isset( $_POST['source_expected_credits'] ) ? absint( wp_unslash( $_POST['source_expected_credits'] ) ) : 0;
+			$result          = $this->source_enhancement( $target, $object_id, $payload, $context, $job_id, $editor_type, array(), false, $parsed, 'analyze_again' === $intent ? 'analyze_again' : 'enhance', $source_expected );
+		} else {
+			$result = $this->manager->client()->request_enhancement( $target, $payload, $context, $job_id, 1, false, '', array(), false, $editor_type, array(), $object_id );
+		}
 		if ( is_wp_error( $result ) ) {
+			$this->maybe_send_source_request_error( $target, $object_id, $result, $source_run, $has_source && '' !== $job_id, $source_expected );
 			$error_payload = $this->enhancement_error_payload( $integration, $result, $site_settings, $target );
 			$status        = ! empty( $error_payload['license_flow'] ) ? 409 : 400;
 			if ( ! empty( $error_payload['queueable'] ) ) {
 				$status = 429;
 			}
+			if ( $source_run ) {
+				$error_payload['source'] = $this->source_view( $target, $object_id );
+			}
 			wp_send_json_error( $error_payload, $status );
 		}
+		$source_view = $this->store_source_result( $target, $object_id, $result, $parsed, $has_source );
+		unset( $result['source'] );
 		$this->save_target_preview( $target, $object_id, $result );
 		$this->record_stats_event(
 			'ai_preview',
@@ -2701,18 +3210,2931 @@ class IC_AI_Admin {
 			)
 		);
 
-		wp_send_json_success(
-			array(
-				'fields'               => isset( $result['fields'] ) && is_array( $result['fields'] ) ? $result['fields'] : array(),
-				'meta'                 => isset( $result['meta'] ) && is_array( $result['meta'] ) ? $result['meta'] : array(),
-				'questions'            => isset( $result['questions'] ) && is_array( $result['questions'] ) ? $this->normalize_preview_questions( $result['questions'] ) : array(),
-				'plans'                => isset( $result['plans'] ) ? $result['plans'] : array(),
-				'quota'                => isset( $result['quota'] ) ? $result['quota'] : array(),
-				'active_plan'          => isset( $result['active_plan'] ) ? $result['active_plan'] : array(),
-				'upgrade_url'          => isset( $result['upgrade_url'] ) ? $result['upgrade_url'] : '',
-				'buy_enhancements_url' => isset( $result['buy_enhancements_url'] ) ? $result['buy_enhancements_url'] : '',
+		$response = array(
+			'fields'               => isset( $result['fields'] ) && is_array( $result['fields'] ) ? $result['fields'] : array(),
+			'meta'                 => isset( $result['meta'] ) && is_array( $result['meta'] ) ? $result['meta'] : array(),
+			'questions'            => isset( $result['questions'] ) && is_array( $result['questions'] ) ? $this->normalize_preview_questions( $result['questions'] ) : array(),
+			'plans'                => isset( $result['plans'] ) ? $result['plans'] : array(),
+			'quota'                => isset( $result['quota'] ) ? $result['quota'] : array(),
+			'active_plan'          => isset( $result['active_plan'] ) ? $result['active_plan'] : array(),
+			'upgrade_url'          => isset( $result['upgrade_url'] ) ? $result['upgrade_url'] : '',
+			'buy_enhancements_url' => isset( $result['buy_enhancements_url'] ) ? $result['buy_enhancements_url'] : '',
+		);
+		if ( null !== $source_view ) {
+			$response['source'] = $source_view;
+		}
+		wp_send_json_success( $response );
+	}
+
+	/**
+	 * Attaches or changes the source document of a post (no remote call).
+	 *
+	 * @return void
+	 */
+	public function ajax_source_attach() {
+		check_ajax_referer( 'ic-ai-admin', 'nonce' );
+		list( $target, $object_id ) = $this->source_request_object();
+		if ( ! $this->can_edit_target( $target, $object_id ) ) {
+			wp_send_json_error( array( 'message' => __( 'You cannot edit this post.', 'ecommerce-product-catalog' ) ), 403 );
+		}
+		$attachment_id = isset( $_POST['attachment_id'] ) ? absint( wp_unslash( $_POST['attachment_id'] ) ) : 0;
+		$entry         = IC_AI_Source_Document::attach( $target, $object_id, $attachment_id );
+		if ( is_wp_error( $entry ) ) {
+			$notice = $this->source_error_view( $entry );
+			wp_send_json_error(
+				array(
+					'source'        => $this->source_view( $target, $object_id, array( 'notice' => $notice ) ),
+					'source_notice' => $notice,
+				),
+				400
+			);
+		}
+		wp_send_json_success( array( 'source' => $this->source_view( $target, $object_id ) ) );
+	}
+
+	/**
+	 * Removes the source document of a post (no remote call).
+	 *
+	 * @return void
+	 */
+	public function ajax_source_remove() {
+		check_ajax_referer( 'ic-ai-admin', 'nonce' );
+		list( $target, $object_id ) = $this->source_request_object();
+		if ( ! $this->can_edit_target( $target, $object_id ) ) {
+			wp_send_json_error( array( 'message' => __( 'You cannot edit this post.', 'ecommerce-product-catalog' ) ), 403 );
+		}
+		if ( ! $this->source_sidebar_available( $target, $object_id ) ) {
+			wp_send_json_error(
+				array(
+					'source'        => $this->source_view( $target, $object_id ),
+					'source_notice' => $this->source_error_view( new WP_Error( 'ic_ai_source_not_in_plan', '' ) ),
+				),
+				400
+			);
+		}
+		IC_AI_Source_Document::remove( $object_id, $target );
+		wp_send_json_success( array( 'source' => $this->source_view( $target, $object_id ) ) );
+	}
+
+	/**
+	 * Uses the PDF anyway / a picked product (I3 override), or undoes it. No remote call, no credit.
+	 *
+	 * @return void
+	 */
+	public function ajax_source_override() {
+		check_ajax_referer( 'ic-ai-admin', 'nonce' );
+		list( $target, $object_id ) = $this->source_request_object();
+		$context                    = isset( $_POST['context'] ) ? sanitize_key( wp_unslash( $_POST['context'] ) ) : '';
+		$context                    = in_array( $context, array( 'review', 'check' ), true ) ? $context : '';
+		$action                     = isset( $_POST['override_action'] ) ? sanitize_key( wp_unslash( $_POST['override_action'] ) ) : '';
+		$group                      = isset( $_POST['group_id'] ) ? sanitize_text_field( wp_unslash( $_POST['group_id'] ) ) : '';
+		$args                       = 'check' === $context ? array( 'check' => 'result' ) : array(
+			'result'  => 'review' === $context || ! empty( $this->saved_preview_response( $object_id, $target->integration() ) ),
+			'context' => $context,
+		);
+		if ( ! $this->source_sidebar_available( $target, $object_id ) ) {
+			wp_send_json_error(
+				array(
+					'source'        => $this->source_view( $target, $object_id, $args ),
+					'source_notice' => $this->source_error_view( new WP_Error( 'ic_ai_source_not_in_plan', '' ) ),
+				),
+				400
+			);
+		}
+		if ( ! in_array( $action, array( 'use', 'undo' ), true ) || strlen( $group ) > 128 ) {
+			wp_send_json_error( array( 'source' => $this->source_view( $target, $object_id, $args ) ), 400 );
+		}
+		$stored = 'use' === $action ? IC_AI_Source_Document::set_override( $target, $object_id, $group, get_current_user_id() ) : true;
+		if ( 'undo' === $action ) {
+			IC_AI_Source_Document::clear_override( $object_id );
+		}
+		if ( is_wp_error( $stored ) ) {
+			wp_send_json_error( array( 'source' => $this->source_view( $target, $object_id, $args ) ), 400 );
+		}
+		wp_send_json_success( array( 'source' => $this->source_view( $target, $object_id, $args ) ) );
+	}
+
+	/**
+	 * Checks the product against its PDF: classify with the stored facts (0 credits) or extract (reads the PDF).
+	 *
+	 * Never retries and never reads the PDF unless the clicked credits cover it.
+	 *
+	 * @return void
+	 */
+	public function ajax_source_check() {
+		check_ajax_referer( 'ic-ai-admin', 'nonce' );
+		list( $target, $object_id ) = $this->source_request_object();
+		if ( ! $this->source_sidebar_available( $target, $object_id ) || ! IC_AI_Source_Document::check_available() ) {
+			wp_send_json_error( array( 'source' => $this->source_view( $target, $object_id ) ), 400 );
+		}
+		$integration   = $target->integration();
+		$client        = $this->manager->client();
+		$site_settings = $client->site_settings();
+		$readiness     = $client->enhancement_readiness( $target );
+		if ( is_wp_error( $readiness ) ) {
+			wp_send_json_error( $this->enhancement_error_payload( $integration, $readiness, $site_settings, $target ), 409 );
+		}
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Query-string payload is parsed and normalized before use.
+		$form_data = isset( $_POST['form_data'] ) ? (string) wp_unslash( $_POST['form_data'] ) : '';
+		$job_id    = isset( $_POST['job_id'] ) ? sanitize_text_field( wp_unslash( $_POST['job_id'] ) ) : '';
+		$expected  = isset( $_POST['expected_credits'] ) ? absint( wp_unslash( $_POST['expected_credits'] ) ) : 0;
+		$parsed    = array();
+		wp_parse_str( $form_data, $parsed );
+		$values    = $this->source_request_values( $target, $object_id, $parsed );
+		$operation = '';
+		if ( '' === $job_id ) {
+			$prepared = IC_AI_Source_Document::prepare_check( $target, $object_id, $expected, $values, $values );
+			if ( is_wp_error( $prepared ) ) {
+				$result = $prepared;
+			} else {
+				$operation = $prepared['operation'];
+				if ( 'extract' === $operation ) {
+					IC_AI_Source_Document::record_consent( $object_id, get_current_user_id() );
+				}
+				$result = $client->request_source_check(
+					$target,
+					array(
+						'context' => $prepared['context'],
+						'file'    => $prepared['file'],
+					)
+				);
+			}
+		} else {
+			$result = $client->request_source_check( $target, array(), $job_id );
+		}
+		if ( is_wp_error( $result ) ) {
+			$this->send_source_check_error( $target, $object_id, $result, $expected, $site_settings );
+		}
+		if ( ! is_array( $result ) || ! isset( $result['source'] ) || ! is_array( $result['source'] ) ) {
+			$this->send_source_check_error( $target, $object_id, new WP_Error( 'ic_ai_source_check_failed', __( 'impleCode AI is temporarily unavailable. Please try again in a moment.', 'ecommerce-product-catalog' ) ), $expected, $site_settings );
+		}
+		if ( isset( $result['operation'] ) && in_array( $result['operation'], array( 'classify', 'extract' ), true ) ) {
+			$operation = $result['operation'];
+		}
+		IC_AI_Source_Document::store_result( $target, $object_id, $result['source'], IC_AI_Source_Schema::product_identity( $target, $object_id, $values ), IC_AI_Source_Document::current_values( $target, $object_id, $values ), $operation );
+		wp_send_json_success( array( 'source' => $this->source_view( $target, $object_id, array( 'check' => 'result' ) ) ) );
+	}
+
+	/**
+	 * Sends one content-free feedback event after a successful Apply click that showed PDF facts.
+	 *
+	 * A separate request after the apply, so it never blocks it; one attempt, never resent.
+	 * The status of each decision comes from the stored facts (display()); the request names
+	 * field keys and decisions only, and the event carries enums only (no keys, labels or values).
+	 *
+	 * @return void
+	 */
+	public function ajax_source_feedback() {
+		check_ajax_referer( 'ic-ai-admin', 'nonce' );
+		list( $target, $object_id ) = $this->source_request_object();
+		if ( ! $this->source_sidebar_available( $target, $object_id ) || ! IC_AI_Source_Document::check_available() ) {
+			wp_send_json_success( array( 'sent' => false ) );
+		}
+		$operation = isset( $_POST['operation'] ) ? sanitize_key( wp_unslash( $_POST['operation'] ) ) : '';
+		$surface   = isset( $_POST['surface'] ) ? sanitize_key( wp_unslash( $_POST['surface'] ) ) : '';
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Keys are sanitized and values reduced to enums below.
+		$posted = isset( $_POST['decisions'] ) && is_array( $_POST['decisions'] ) ? wp_unslash( $_POST['decisions'] ) : array();
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Values are reduced to enums below.
+		$claimed = isset( $_POST['statuses'] ) && is_array( $_POST['statuses'] ) ? wp_unslash( $_POST['statuses'] ) : array();
+		$event   = $this->source_feedback_event( $target, $object_id, $operation, $surface, $posted, $claimed );
+		if ( null === $event ) {
+			wp_send_json_success( array( 'sent' => false ) );
+		}
+		wp_send_json_success( array( 'sent' => $this->manager->client()->send_source_feedback( $event ) ) );
+	}
+
+	/**
+	 * Builds the source feedback event of one Apply click, or null when there is nothing to send.
+	 *
+	 * Status per key: Enhance fills -> fill, choices -> ambiguous; check conflicts -> conflict,
+	 * fills -> fill, choices and several values -> ambiguous. A check field that was applied no
+	 * longer differs (it now matches), so for an applied key that now matches the status shown
+	 * in the panel is taken, limited to the three statuses. Unknown keys are dropped.
+	 *
+	 * @param IC_AI_Target $target    Target.
+	 * @param int          $object_id Post ID.
+	 * @param string       $operation enhance|classify.
+	 * @param string       $surface   sidebar|review.
+	 * @param array        $posted    Key => applied|rejected|kept|skipped.
+	 * @param array        $claimed   Key => status shown in the panel (applied check keys only).
+	 * @return array|null
+	 */
+	private function source_feedback_event( $target, $object_id, $operation, $surface, array $posted, array $claimed ) {
+		if ( ! in_array( $operation, array( 'enhance', 'classify' ), true ) || ! in_array( $surface, array( 'sidebar', 'review' ), true ) || empty( $posted ) ) {
+			return null;
+		}
+		$current = null;
+		if ( 'classify' === $operation && 'review' === $surface ) {
+			// The review tab classifies against the stored values (OQ-8).
+			$current = IC_AI_Source_Document::current_values( $target, $object_id, IC_AI_Source_Document::stored_values( $target, $object_id ) );
+		}
+		$display = IC_AI_Source_Document::display( $target, $object_id, null, $current );
+		if ( ! is_array( $display ) || empty( $display['trusted'] ) ) {
+			return null;
+		}
+		$result = strtolower( (string) $display['result'] );
+		if ( ! in_array( $result, array( 'match', 'mismatch', 'ambiguous', 'insufficient' ), true ) ) {
+			return null;
+		}
+		$lists  = 'classify' === $operation ? array(
+			'conflicts' => 'conflict',
+			'fills'     => 'fill',
+			'choices'   => 'ambiguous',
+			'several'   => 'ambiguous',
+		) : array(
+			'fills'   => 'fill',
+			'choices' => 'ambiguous',
+		);
+		$status = array();
+		foreach ( $lists as $list => $kind ) {
+			foreach ( isset( $display[ $list ] ) && is_array( $display[ $list ] ) ? $display[ $list ] : array() as $item ) {
+				if ( is_array( $item ) && isset( $item['key'] ) && ! isset( $status[ (string) $item['key'] ] ) ) {
+					$status[ (string) $item['key'] ] = $kind;
+				}
+			}
+		}
+		$matches = 'classify' === $operation && isset( $display['matches'] ) && is_array( $display['matches'] ) ? array_map( 'strval', $display['matches'] ) : array();
+		$types   = array();
+		foreach ( IC_AI_Source_Schema::schema_for( $target, $object_id ) as $entry ) {
+			if ( is_array( $entry ) && isset( $entry['key'], $entry['type'] ) ) {
+				$types[ (string) $entry['key'] ] = (string) $entry['type'];
+			}
+		}
+		$decisions = array();
+		foreach ( $posted as $key => $decision ) {
+			$key      = sanitize_text_field( (string) $key );
+			$decision = is_string( $decision ) ? sanitize_key( $decision ) : '';
+			if ( ! in_array( $decision, array( 'applied', 'rejected', 'kept', 'skipped' ), true ) || ! isset( $types[ $key ] ) ) {
+				continue;
+			}
+			$kind = isset( $status[ $key ] ) ? $status[ $key ] : '';
+			if ( '' === $kind && 'applied' === $decision && in_array( $key, $matches, true ) && isset( $claimed[ $key ] ) && is_string( $claimed[ $key ] ) && in_array( $claimed[ $key ], array( 'conflict', 'fill', 'ambiguous' ), true ) ) {
+				$kind = $claimed[ $key ];
+			}
+			if ( '' === $kind ) {
+				continue;
+			}
+			$decisions[] = array(
+				'status'     => $kind,
+				'decision'   => $decision,
+				'identifier' => in_array( $types[ $key ], array( 'mpn', 'gtin' ), true ) ? '1' : '0',
+			);
+			if ( count( $decisions ) >= 60 ) {
+				break;
+			}
+		}
+		if ( empty( $decisions ) ) {
+			return null;
+		}
+		$basis = isset( $display['identity']['basis'] ) && is_array( $display['identity']['basis'] ) ? array_values( array_intersect( array( 'gtin', 'mpn', 'sku' ), array_map( 'strval', $display['identity']['basis'] ) ) ) : array();
+
+		return array(
+			'v'               => 1,
+			'operation'       => $operation,
+			'surface'         => $surface,
+			'identity_result' => $result,
+			'identity_basis'  => empty( $basis ) ? 'none' : implode( '+', $basis ),
+			'overridden'      => ! empty( $display['overridden'] ) ? '1' : '0',
+			'decisions'       => $decisions,
+		);
+	}
+
+	/**
+	 * Applies the ticked "Check against PDF" results (0 credits, no remote call).
+	 *
+	 * Values come from the stored classification, never from the request. Each field is
+	 * re-checked against the value that was shown: the sidebar compares the posted form with
+	 * the stored snapshot, the review page the sha256 of the shown value with the stored value.
+	 * An edited field is skipped and named. Every applied field gets an audit entry.
+	 *
+	 * @return void
+	 */
+	public function ajax_source_check_apply() {
+		check_ajax_referer( 'ic-ai-admin', 'nonce' );
+		list( $target, $object_id ) = $this->source_request_object();
+		$context                    = isset( $_POST['context'] ) && 'review' === sanitize_key( wp_unslash( $_POST['context'] ) ) ? 'review' : 'sidebar';
+		if ( 'review' === $context ) {
+			$this->reject_locked_review_action( $target );
+		}
+		if ( ! $this->source_sidebar_available( $target, $object_id ) || ! IC_AI_Source_Document::check_available() ) {
+			wp_send_json_error( array( 'source' => $this->source_view( $target, $object_id ) ), 400 );
+		}
+		$entry   = IC_AI_Source_Document::entry( $object_id );
+		$stored  = isset( $entry['analysis']['result']['at'] ) && is_string( $entry['analysis']['result']['at'] ) ? $entry['analysis']['result']['at'] : '';
+		$basis   = isset( $_POST['basis'] ) ? sanitize_text_field( wp_unslash( $_POST['basis'] ) ) : '';
+		$display = IC_AI_Source_Document::display( $target, $object_id );
+		if ( '' === $stored || $basis !== $stored || ! is_array( $display ) || empty( $display['trusted'] ) ) {
+			// The facts changed since the panel was shown: show the current ones, apply nothing.
+			$stale = array( 'source' => $this->source_view( $target, $object_id, array( 'check' => 'result' ) ) );
+			if ( 'review' === $context ) {
+				$stale['html'] = $this->review_check_panel_html( $target, $object_id );
+			}
+			wp_send_json_error( $stale, 409 );
+		}
+		$keys      = static function ( $name ) {
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Verified above; the values are unslashed and sanitized as text.
+			$list = isset( $_POST[ $name ] ) && is_array( $_POST[ $name ] ) ? array_map( 'sanitize_text_field', array_filter( wp_unslash( $_POST[ $name ] ), 'is_string' ) ) : array();
+			return array_values( array_unique( $list ) );
+		};
+		$selection = array(
+			'replace' => $keys( 'replace' ),
+			'fill'    => $keys( 'fill' ),
+			'choice'  => array(),
+		);
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Keys and values are sanitized below.
+		$choices = isset( $_POST['choice'] ) && is_array( $_POST['choice'] ) ? wp_unslash( $_POST['choice'] ) : array();
+		foreach ( $choices as $key => $choice ) {
+			if ( is_string( $choice ) && 'keep' !== $choice && '' !== $choice && ctype_digit( $choice ) ) {
+				$selection['choice'][ sanitize_text_field( (string) $key ) ] = absint( $choice );
+			}
+		}
+		if ( 'review' === $context ) {
+			$raw  = IC_AI_Source_Document::stored_values( $target, $object_id );
+			$live = IC_AI_Source_Document::current_values( $target, $object_id, $raw );
+			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Only 64-character hex values are used.
+			$shown = isset( $_POST['shown'] ) && is_array( $_POST['shown'] ) ? wp_unslash( $_POST['shown'] ) : array();
+		} else {
+			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Query-string payload is parsed and normalized before use.
+			$form_data = isset( $_POST['form_data'] ) ? (string) wp_unslash( $_POST['form_data'] ) : '';
+			$parsed    = array();
+			wp_parse_str( $form_data, $parsed );
+			$raw  = $this->source_request_values( $target, $object_id, $parsed );
+			$live = IC_AI_Source_Document::current_values( $target, $object_id, $raw );
+		}
+		// The review page classifies against the stored values (OQ-8), the sidebar against the check-time snapshot.
+		$values = IC_AI_Source_Document::check_values( $target, $object_id, $selection, 'review' === $context ? $live : null );
+		if ( empty( $values ) ) {
+			wp_send_json_error( array( 'message' => __( 'Select at least one suggested change to apply.', 'ecommerce-product-catalog' ) ), 400 );
+		}
+		$labels   = $this->source_schema_labels( $target, $object_id );
+		$snapshot = isset( $display['current'] ) && is_array( $display['current'] ) ? $display['current'] : array();
+		$apply    = array();
+		$skipped  = array();
+		$sk_keys  = array();
+		foreach ( $values as $value ) {
+			$key   = $value['key'];
+			$label = isset( $labels[ $key ] ) ? $labels[ $key ] : $key;
+			$now   = isset( $live[ $key ] ) ? (string) $live[ $key ] : '';
+			if ( 'review' === $context ) {
+				$hash    = isset( $shown[ $key ] ) && is_string( $shown[ $key ] ) ? strtolower( $shown[ $key ] ) : '';
+				$changed = 1 !== preg_match( '/^[0-9a-f]{64}$/', $hash ) || ! hash_equals( $hash, hash( 'sha256', $now ) );
+			} else {
+				$changed = ( isset( $snapshot[ $key ] ) && is_scalar( $snapshot[ $key ] ) ? (string) $snapshot[ $key ] : '' ) !== $now;
+			}
+			$config = isset( $labels[ $key ] ) ? $this->source_field_config( $target, $key, $labels[ $key ] ) : null;
+			if ( null === $config ) {
+				continue;
+			}
+			if ( $changed ) {
+				// Apply re-check: the field was edited after the check, so its value stays.
+				$skipped[] = $label;
+				$sk_keys[] = $key;
+				continue;
+			}
+			$value['label']  = $label;
+			$value['config'] = $config;
+			$value['raw']    = isset( $raw[ $key ] ) && is_scalar( $raw[ $key ] ) ? (string) $raw[ $key ] : '';
+			$apply[]         = $value;
+		}
+		$written = array();
+		$error   = null;
+		if ( 'review' === $context && ! empty( $apply ) ) {
+			$post_update = array( 'ID' => $object_id );
+			$post_dirty  = false;
+			$enhanced    = false;
+			$this->start_managed_write( $object_id );
+			foreach ( $apply as $value ) {
+				$parts  = explode( '.', $value['key'], 2 );
+				$field  = $this->source_field_definition( $target, $value['key'] );
+				$result = null === $field ? null : $this->apply_saved_preview_field_to_post( $object_id, isset( $parts[1] ) ? $parts[1] : $parts[0], $field, $value['value'], $post_update, $post_dirty, $enhanced );
+				if ( is_wp_error( $result ) ) {
+					$error = $result;
+					break;
+				}
+				if ( null !== $field ) {
+					$written[] = $value;
+				}
+			}
+			if ( $post_dirty ) {
+				wp_update_post( $post_update );
+			}
+			// The draft is kept and the post is not marked enhanced: these values come from the PDF, not from AI.
+			$this->refresh_post_read_caches( $object_id );
+			$this->finish_managed_write( $object_id );
+		} else {
+			$written = $apply;
+		}
+		$audit = array();
+		$user  = get_current_user_id();
+		$time  = gmdate( 'c' );
+		foreach ( $written as $value ) {
+			$row = array(
+				'target'    => $value['key'],
+				'old'       => $value['raw'],
+				'new'       => $value['value'],
+				'bundle_id' => $value['bundle_id'],
+				'loc'       => $value['loc'],
+				'user'      => $user,
+				'time'      => $time,
+			);
+			if ( 'sidebar' === $context ) {
+				$row['stage'] = 'form';
+			}
+			$audit[] = $row;
+		}
+		IC_AI_Source_Document::record_applied( $object_id, $audit );
+		IC_AI_Source_Document::mark_applied_current( $target, $object_id, $written );
+		if ( null !== $error ) {
+			wp_send_json_error( array( 'message' => $error->get_error_message() ), 400 );
+		}
+		$panel = $this->source_check_applied_panel( $written, $skipped, $context );
+		if ( 'review' === $context ) {
+			// The re-rendered R panel; the page shows the D message and the skipped lines in it.
+			$done = array(
+				'html'    => $this->review_check_panel_html( $target, $object_id ),
+				'message' => $panel['message'],
+				'notes'   => $panel['notes'],
+			);
+			if ( ! empty( $sk_keys ) ) {
+				// Field keys of the skipped values, for the feedback event.
+				$done['skipped_keys'] = $sk_keys;
+			}
+			wp_send_json_success( $done );
+		}
+		$items = array();
+		foreach ( $written as $value ) {
+			$items[] = array(
+				'key'    => $value['key'],
+				'config' => $value['config'],
+				'value'  => $value['value'],
+			);
+		}
+		$view = $this->source_view( $target, $object_id );
+		if ( is_array( $view ) && isset( $view['check'] ) ) {
+			$view['check']['panel'] = $panel;
+		}
+		$done = array(
+			'apply'   => $items,
+			'skipped' => $skipped,
+			'source'  => $view,
+		);
+		if ( ! empty( $sk_keys ) ) {
+			// Field keys of the skipped values, for the feedback event.
+			$done['skipped_keys'] = $sk_keys;
+		}
+		wp_send_json_success( $done );
+	}
+
+	/**
+	 * Returns the "Applied" check panel (D): the applied changes and one line per skipped field.
+	 *
+	 * @param array  $applied List of applied values {label, old, value, unit}.
+	 * @param array  $skipped Labels of the skipped fields.
+	 * @param string $context sidebar or review (no "Save the post" line).
+	 * @return array {kind, message, decision, sections, lists, labels, apply, notes}.
+	 */
+	private function source_check_applied_panel( array $applied, array $skipped, $context ) {
+		$count = count( $applied );
+		$parts = array();
+		foreach ( $applied as $value ) {
+			$new     = $this->source_display_value( $value['value'], $value['unit'] );
+			$parts[] = '' !== $value['old'] ? sprintf(
+				/* translators: 1: field label, 2: this product's value before, 3: the applied PDF value. */
+				__( '%1$s: %2$s → %3$s.', 'ecommerce-product-catalog' ),
+				$value['label'],
+				$value['old'],
+				$new
+			) : sprintf(
+				/* translators: 1: field label, 2: the applied PDF value. */
+				__( '%1$s: %2$s.', 'ecommerce-product-catalog' ),
+				$value['label'],
+				$new
+			);
+		}
+		$message = null;
+		if ( $count > 0 ) {
+			$message = $this->source_message(
+				'D',
+				'',
+				'ok',
+				sprintf(
+					/* translators: %d: number of applied changes. */
+					_n( '%d change applied', '%d changes applied', $count, 'ecommerce-product-catalog' ),
+					$count
+				),
+				array(
+					implode( ' ', $parts ),
+					'sidebar' === $context ? _n( 'Save the post to keep it.', 'Save the post to keep them.', $count, 'ecommerce-product-catalog' ) : '',
+				)
+			);
+		}
+		$notes = array();
+		foreach ( $skipped as $label ) {
+			$notes[] = sprintf(
+				/* translators: %s: field label. */
+				__( "%s wasn't changed: it was edited after the check.", 'ecommerce-product-catalog' ),
+				$label
+			);
+		}
+		return array(
+			'kind'     => 'D',
+			'message'  => $message,
+			'decision' => null,
+			'sections' => array(),
+			'lists'    => array(),
+			'labels'   => array(),
+			'apply'    => null,
+			'notes'    => $notes,
+		);
+	}
+
+	/**
+	 * Sends the response of a refused or pending check request.
+	 *
+	 * @param IC_AI_Target $target        Target.
+	 * @param int          $post_id       Post ID.
+	 * @param WP_Error     $error         Request error.
+	 * @param int          $expected      Credits the user clicked.
+	 * @param array        $site_settings Site settings before the request.
+	 * @return void
+	 */
+	private function send_source_check_error( $target, $post_id, $error, $expected, $site_settings ) {
+		$data = $error->get_error_data();
+		$data = is_array( $data ) ? $data : array();
+		$body = isset( $data['body'] ) && is_array( $data['body'] ) ? $data['body'] : array();
+		if ( 'ic_ai_job_pending' === $error->get_error_code() ) {
+			wp_send_json_success(
+				array(
+					'pending'    => true,
+					'job_id'     => isset( $body['job_id'] ) && is_scalar( $body['job_id'] ) ? sanitize_text_field( (string) $body['job_id'] ) : '',
+					'poll_after' => isset( $body['poll_after'] ) && absint( $body['poll_after'] ) > 0 ? absint( $body['poll_after'] ) : 2,
+				)
+			);
+		}
+		$code  = $this->source_error_code( $error );
+		$costs = IC_AI_Source_Document::credit_costs();
+		$args  = array();
+		switch ( $code ) {
+			case 'ic_ai_source_extract_required':
+				// The stored facts can't be used: offer reading the PDF (A2 cost), never read it automatically.
+				IC_AI_Source_Document::drop_bundle( $post_id );
+				$required               = (int) $costs['source_analysis'];
+				$message                = $this->source_notice_message(
+					'ic_ai_credit_cost_changed',
+					array(
+						'required'        => $required,
+						'clicked_reading' => false,
+					),
+					$costs
+				);
+				$args['check_required'] = $required;
+				break;
+			case 'ic_ai_source_check_rate_limited':
+				$message                = $this->source_message( 'G', $code, 'error', __( 'Too many checks right now', 'ecommerce-product-catalog' ), array( __( 'Try again in a minute.', 'ecommerce-product-catalog' ) ) );
+				$args['check_retry_ms'] = isset( $body['retry_after_ms'] ) ? absint( $body['retry_after_ms'] ) : ( isset( $body['retry_after'] ) ? absint( $body['retry_after'] ) * 1000 : 0 );
+				break;
+			case 'ic_ai_credit_cost_changed':
+				$required               = isset( $data['required'] ) ? absint( $data['required'] ) : ( isset( $body['required'] ) ? absint( $body['required'] ) : 0 );
+				$message                = $this->source_notice_message(
+					$code,
+					array(
+						'required'        => $required,
+						'clicked_reading' => (int) $expected > 0,
+					),
+					$costs
+				);
+				$args['check_required'] = $required;
+				break;
+			default:
+				$mapped  = in_array( $code, array( 'ic_ai_source_not_allowed', 'ic_ai_source_not_in_plan', 'ic_ai_source_context_invalid' ), true ) ? null : $this->source_request_error( $target, $post_id, $error, $expected );
+				$message = null;
+				if ( null !== $mapped ) {
+					$message = $mapped['message'];
+					$args    = $mapped['args'];
+					unset( $args['required'] );
+				}
+		}
+		if ( ! is_array( $message ) ) {
+			// Anything else: today's error payload; the view is recomputed, so a refreshed plan hides the check.
+			$integration       = $target->integration();
+			$payload           = $this->enhancement_error_payload( $integration, $error, $site_settings, $target );
+			$status            = ! empty( $payload['license_flow'] ) ? 409 : 400;
+			$payload['source'] = $this->source_view( $target, $post_id );
+			wp_send_json_error( $payload, $status );
+		}
+		$message['code']    = $code;
+		$message['actions'] = array_values(
+			array_filter(
+				$message['actions'],
+				static function ( $action ) {
+					// The check context has no Enhance-without-the-PDF runs.
+					return ! isset( $action['type'] ) || ! in_array( $action['type'], array( 'without', 'withoutPdf' ), true );
+				}
 			)
 		);
+		$args[ 'L' === $message['state'] ? 'notice' : 'message' ] = $message;
+		wp_send_json_error(
+			array(
+				'message'      => $message['head'],
+				'code'         => $code,
+				'source'       => $this->source_view( $target, $post_id, $args ),
+				'source_error' => $message,
+			),
+			400
+		);
+	}
+
+	/**
+	 * Resolves the target and post of a source document request or sends today's errors.
+	 *
+	 * @return array {0: IC_AI_Target, 1: int}.
+	 */
+	private function source_request_object() {
+		$target = $this->request_target();
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Callers verify the shared nonce first.
+		$object_id = isset( $_POST['object_id'] ) ? absint( wp_unslash( $_POST['object_id'] ) ) : 0;
+		if ( ! $target instanceof IC_AI_Target || 'post' !== $target->kind() || ! $target->integration() || ! $this->request_target_object( $target, $object_id ) || ! class_exists( 'IC_AI_Source_Document', false ) ) {
+			wp_send_json_error( array( 'message' => __( 'Unknown AI integration.', 'ecommerce-product-catalog' ) ), 400 );
+		}
+		if ( ! $this->can_edit_target( $target, $object_id ) ) {
+			wp_send_json_error( array( 'message' => __( 'You cannot edit this post.', 'ecommerce-product-catalog' ) ), 403 );
+		}
+		return array( $target, $object_id );
+	}
+
+	/**
+	 * Whether the source document sidebar is available for a post.
+	 *
+	 * @param IC_AI_Target $target  Target.
+	 * @param int          $post_id Post ID.
+	 * @return bool
+	 */
+	private function source_sidebar_available( $target, $post_id ) {
+		return class_exists( 'IC_AI_Source_Document', false ) && IC_AI_Source_Document::available_for( $target, $post_id );
+	}
+
+	/**
+	 * Returns the privacy details of the source document card (link label, hide label and the detail lines).
+	 *
+	 * @param bool $check Whether "Check against PDF" is offered (it sends the PDF too).
+	 * @return array
+	 */
+	private function source_privacy_details( $check = false ) {
+		return array(
+			'label' => __( 'How the PDF is handled', 'ecommerce-product-catalog' ),
+			'hide'  => __( 'Hide details', 'ecommerce-product-catalog' ),
+			'lines' => array(
+				$check ? __( 'Your PDF is processed by the impleCode AI service when you click Enhance with PDF, Check against PDF or Read again. The file is not stored.', 'ecommerce-product-catalog' ) : __( 'Your PDF is processed by the impleCode AI service when you click Enhance with PDF or Read again. The file is not stored.', 'ecommerce-product-catalog' ),
+				__( 'Its extracted text is kept encrypted for up to 24 hours for retries, then deleted.', 'ecommerce-product-catalog' ),
+				__( 'Only the text is sent to the AI provider, with storage turned off.', 'ecommerce-product-catalog' ),
+			),
+		);
+	}
+
+	/**
+	 * Returns the source document view of a post for the sidebar.
+	 *
+	 * @param IC_AI_Target $target  Target.
+	 * @param int          $post_id Post ID.
+	 * @param array        $args    View options.
+	 * @return array|null Null when the sidebar is unavailable.
+	 */
+	private function source_view( $target, $post_id, $args = array() ) {
+		if ( ! $this->source_sidebar_available( $target, $post_id ) ) {
+			return null;
+		}
+		$args    = is_array( $args ) ? $args : array();
+		$state   = IC_AI_Source_Document::sidebar_state( $target, $post_id );
+		$costs   = $state['costs'];
+		$enhance = (int) $costs['enhance'];
+		$reading = (int) $costs['source_analysis'];
+		$source  = $state['source'];
+		$view    = array(
+			'state'     => 'B',
+			'lead'      => __( "AI suggests changes from this product's data. You review each one before it's applied.", 'ecommerce-product-catalog' ),
+			'drop'      => null,
+			'card'      => null,
+			'button'    => array(
+				'label'     => __( 'Enhance', 'ecommerce-product-catalog' ),
+				'predicted' => $enhance,
+			),
+			'cost'      => $this->credit_usage_text( $enhance ),
+			'readAgain' => null,
+			'notice'    => isset( $args['notice'] ) && is_array( $args['notice'] ) ? $args['notice'] : null,
+			'message'   => null,
+			'fills'     => array(),
+			'freeText'  => __( 'No AI Credit was used.', 'ecommerce-product-catalog' ),
+			'costs'     => $costs,
+		);
+		if ( null === $source ) {
+			$view['drop'] = array(
+				'title' => __( 'Add product datasheet (PDF)', 'ecommerce-product-catalog' ),
+				'hint'  => __( 'Optional. Specifications are filled from it.', 'ecommerce-product-catalog' ),
+			);
+			return $view;
+		}
+		$entry    = IC_AI_Source_Document::entry( $post_id );
+		$result   = isset( $entry['analysis']['result'] ) && is_array( $entry['analysis']['result'] ) ? $entry['analysis']['result'] : array();
+		$verdict  = is_array( $source['identity'] ) && isset( $source['identity']['result'] ) ? (string) $source['identity']['result'] : '';
+		$reason   = is_array( $source['identity'] ) && isset( $source['identity']['reason'] ) ? (string) $source['identity']['reason'] : '';
+		$status   = $source['status'];
+		$predict  = (int) $state['predicted']['enhance'];
+		$badges   = array(
+			'not_read'  => array( __( 'Not read yet', 'ecommerce-product-catalog' ), 'n' ),
+			'used'      => array( __( 'Used', 'ecommerce-product-catalog' ), 'g' ),
+			'not_used'  => array( __( 'Not used', 'ecommerce-product-catalog' ), 'y' ),
+			'changed'   => array( __( 'Changed', 'ecommerce-product-catalog' ), 'bl' ),
+			'cant_read' => array( __( "Can't read", 'ecommerce-product-catalog' ), 'r' ),
+		);
+		$badge    = isset( $badges[ $status ] ) ? $badges[ $status ] : $badges['not_read'];
+		$links    = array(
+			array(
+				'action' => 'choose',
+				'label'  => __( 'Change', 'ecommerce-product-catalog' ),
+			),
+			array(
+				'action' => 'remove',
+				'label'  => __( 'Remove', 'ecommerce-product-catalog' ),
+			),
+		);
+		$hint     = null;
+		$valid    = ! empty( $source['bundle_valid'] );
+		$override = ! empty( $source['overridden'] );
+		$review   = isset( $args['context'] ) && 'review' === $args['context'];
+		$check_on = ! $review && IC_AI_Source_Document::check_available();
+		$read_one = 'cant_read' !== $status && $valid && ( $override || in_array( $verdict, array( 'MATCH', 'MISMATCH', 'INSUFFICIENT', 'AMBIGUOUS' ), true ) );
+		if ( $read_one ) {
+			$links[] = array(
+				'action' => 'readAgain',
+				'label'  => __( 'Read again', 'ecommerce-product-catalog' ),
+			);
+		}
+		if ( 'not_read' === $status ) {
+			$view['state'] = 'C';
+			$hint          = $check_on ? __( "Sent to impleCode AI only when you click a button. The file isn't stored.", 'ecommerce-product-catalog' ) : __( "Sent to impleCode AI only when you click the button. The file isn't stored.", 'ecommerce-product-catalog' );
+		} elseif ( 'changed' === $status ) {
+			$view['state'] = 'K';
+			$hint          = __( "The file or this product's fields changed since it was read.", 'ecommerce-product-catalog' );
+		} elseif ( 'cant_read' === $status ) {
+			$view['state'] = 'M';
+		} elseif ( 'MISMATCH' === $verdict ) {
+			$view['state'] = $override ? 'G2' : 'G';
+		} elseif ( 'AMBIGUOUS' === $verdict ) {
+			$view['state'] = ( 'contradiction' === $reason ? 'I' : 'H' ) . ( $override ? '2' : '' );
+		} elseif ( 'INSUFFICIENT' === $verdict ) {
+			$view['state'] = 'J';
+		} else {
+			$view['state'] = 'E';
+		}
+		$view['card'] = array(
+			'tag'      => __( 'PDF', 'ecommerce-product-catalog' ),
+			'filename' => $source['filename'],
+			'badge'    => array(
+				'text' => $badge[0],
+				'tone' => $badge[1],
+			),
+			'links'    => $links,
+			'hint'     => $hint,
+			// SOURCE-PHASE6: "How the PDF is handled" while the next click sends the PDF (C, K, M; N and O below), never on the review page.
+			'privacy'  => ( ! $review && in_array( $view['state'], array( 'C', 'K', 'M' ), true ) ) ? $this->source_privacy_details( $check_on ) : null,
+		);
+		$reason_read = sprintf(
+			/* translators: %d: AI Credits used to read the PDF. */
+			__( '%d to read the PDF', 'ecommerce-product-catalog' ),
+			$reading
+		);
+		$view['button'] = array(
+			'label'     => in_array( $view['state'], array( 'C', 'K', 'M' ), true ) ? __( 'Enhance with PDF', 'ecommerce-product-catalog' ) : __( 'Enhance Again', 'ecommerce-product-catalog' ),
+			'predicted' => $predict,
+		);
+		if ( 'M' === $view['state'] && $valid ) {
+			// M after a failed read with earlier facts still valid: the next click reads the PDF again.
+			$predict                     = (int) $state['predicted']['analyze_again'];
+			$view['button']['intent']    = 'analyze_again';
+			$view['button']['predicted'] = $predict;
+		}
+		$view['cost']          = $this->credit_usage_text( $predict );
+		$view['button']['why'] = '';
+		if ( $predict > $enhance ) {
+			$view['button']['why'] = $reason_read;
+		} elseif ( ( $valid && ( 'MATCH' === $verdict || $override ) ) || ! empty( $source['facts_reused'] ) ) {
+			// Facts saved here, or read from this file on another product and still kept by impleCode AI.
+			$view['button']['why'] = __( 'saved facts reused', 'ecommerce-product-catalog' );
+		}
+		if ( '' !== $view['button']['why'] ) {
+			$view['cost'] = $this->source_cost_with_reason( $predict, $view['button']['why'] );
+		}
+		if ( $read_one ) {
+			$again             = (int) $state['predicted']['analyze_again'];
+			$view['readAgain'] = array(
+				'label'     => __( 'Read PDF Again & Enhance', 'ecommerce-product-catalog' ),
+				'predicted' => $again,
+				'cost'      => $this->source_cost_with_reason( $again, $reason_read ),
+			);
+		}
+		if ( isset( $args['required'] ) && (int) $args['required'] > $view['button']['predicted'] ) {
+			// State N: the saved facts can't be reused, so the next click must cover reading the PDF.
+			$required          = (int) $args['required'];
+			$view['button']    = array(
+				'label'     => __( 'Enhance with PDF', 'ecommerce-product-catalog' ),
+				'predicted' => $required,
+				'why'       => $required > $enhance ? $reason_read : '',
+			);
+			$view['cost']      = '' !== $view['button']['why'] ? $this->source_cost_with_reason( $required, $view['button']['why'] ) : $this->credit_usage_text( $required );
+			$view['readAgain'] = null;
+			if ( ! empty( $source['read_before'] ) ) {
+				$view['card']['badge'] = array(
+					'text' => $badges['changed'][0],
+					'tone' => $badges['changed'][1],
+				);
+			}
+			$view['card']['links']   = array_slice( $links, 0, 2 );
+			$view['card']['privacy'] = $review ? null : $this->source_privacy_details( $check_on );
+		}
+		$view['override']   = $override;
+		$view['decision']   = null;
+		$view['regenerate'] = $valid && (int) $view['button']['predicted'] === $enhance && ! isset( $view['button']['intent'] ) ? array(
+			'intent'   => 'enhance',
+			'expected' => $enhance,
+		) : null;
+		if ( 'M' === $view['state'] ) {
+			$error           = isset( $entry['read_error'] ) ? (string) $entry['read_error'] : '';
+			$view['message'] = $this->source_notice_message( $error, array( 'max_pages' => $state['limits']['max_pages'] ), $costs );
+		} elseif ( ! empty( $args['result'] ) && ! empty( $result ) ) {
+			$item            = isset( $args['item'] ) && $args['item'] instanceof IC_AI_Review_Item ? $args['item'] : IC_AI_Review_Item::from_post_draft( $post_id );
+			$display         = $item->source( $target );
+			$display         = is_array( $display ) ? $display : array();
+			$review_display  = $display;
+			$view['fills']   = $this->source_view_fills( $target, $post_id, $display );
+			$view['choices'] = $this->source_view_choices( $target, $post_id, $display );
+			if ( $override ) {
+				$view['message'] = $this->source_override_message( $target, $view['state'], $result, $entry, $view['fills'], $display );
+			} else {
+				$view['message'] = $this->source_result_message( $target, $post_id, $view['state'], $result, $entry, $view['fills'], $view['choices'], $review );
+				$differ          = $check_on && is_array( $view['message'] ) && 'E' === $view['message']['state'] && ! empty( $display['conflicts'] ) && is_array( $display['conflicts'] ) ? count( $display['conflicts'] ) : 0;
+				if ( $differ > 0 ) {
+					// E3: the PDF disagrees with the product; "Check differences" opens C without a request.
+					$view['message']['lines'][] = sprintf(
+						/* translators: %d: number of product values that differ from the PDF. */
+						_n( '%d value differs from the PDF and was left as it is.', '%d values differ from the PDF and were left as they are.', $differ, 'ecommerce-product-catalog' ),
+						$differ
+					);
+					$view['message']['actions'][] = array(
+						'type'  => 'checkDiff',
+						'label' => __( 'Check differences', 'ecommerce-product-catalog' ),
+					);
+					$check_diff                   = $this->source_check_panel( $target, $post_id, $display, 'E' );
+				}
+				if ( $valid && in_array( $view['state'], array( 'G', 'H', 'I' ), true ) && ! isset( $args['required'] ) ) {
+					$view['decision'] = $this->source_decision( $target, $post_id, $view['state'], $result, $entry, $costs );
+				}
+			}
+		}
+		if ( isset( $args['message'] ) && is_array( $args['message'] ) ) {
+			$view['message'] = $args['message'];
+		}
+		if ( $check_on ) {
+			$check_credits = isset( $state['predicted']['check'] ) ? (int) $state['predicted']['check'] : IC_AI_Source_Document::check_credits( $target, $post_id );
+			if ( isset( $args['check_required'] ) ) {
+				// N for the check: the stored facts can't be used, so the next check reads the PDF.
+				$check_credits = (int) $args['check_required'];
+			}
+			$check_read    = ! $valid || $check_credits > 0;
+			$view['check'] = array(
+				'label'        => __( 'Check against PDF', 'ecommerce-product-catalog' ),
+				'predicted'    => $check_credits,
+				'operation'    => $check_read ? 'extract' : 'classify',
+				'cost'         => 0 === $check_credits ? __( 'No AI Credit · uses what was already read from the PDF', 'ecommerce-product-catalog' ) : sprintf(
+					/* translators: %s: AI Credit usage text, for example "Uses 1 AI Credit". */
+					__( '%s · to read the PDF', 'ecommerce-product-catalog' ),
+					$this->credit_usage_text( $check_credits )
+				),
+				'progress'     => __( 'Checking this product against the PDF…', 'ecommerce-product-catalog' ),
+				'reading'      => $check_read ? __( 'Reading the PDF first takes up to a minute.', 'ecommerce-product-catalog' ) : '',
+				'retryAfterMs' => isset( $args['check_retry_ms'] ) ? absint( $args['check_retry_ms'] ) : 0,
+				'panel'        => null,
+				'diff'         => isset( $check_diff ) ? $check_diff : null,
+			);
+			if ( isset( $args['check'] ) && 'result' === $args['check'] ) {
+				$checked = IC_AI_Source_Document::display( $target, $post_id );
+				if ( is_array( $checked ) ) {
+					$view['check']['panel'] = $this->source_check_panel( $target, $post_id, $checked, $view['state'] );
+				}
+			}
+		}
+		if ( $review ) {
+			$view['card']['links'] = array();
+			if ( is_array( $view['message'] ) && ! empty( $view['message']['actions'] ) ) {
+				$view['message']['actions'] = array_values(
+					array_filter(
+						$view['message']['actions'],
+						static function ( $action ) {
+							// C1-F1: the review page has no handler for 'without'/'withoutPdf'; its own Enhance Again makes that request.
+							return ! isset( $action['type'] ) || ! in_array( $action['type'], array( 'goField', 'chooseValue', 'without', 'withoutPdf' ), true );
+						}
+					)
+				);
+			}
+			// OQ-F: a new PDF is attached and read on the edit screen, so the review page links "Choose another PDF" there.
+			$edit_link = (string) get_edit_post_link( $post_id, 'raw' );
+			foreach ( array( 'message', 'decision' ) as $part ) {
+				if ( empty( $view[ $part ]['actions'] ) || ! is_array( $view[ $part ]['actions'] ) ) {
+					continue;
+				}
+				$actions = array();
+				foreach ( $view[ $part ]['actions'] as $action ) {
+					if ( isset( $action['type'] ) && 'choose' === $action['type'] ) {
+						if ( '' === $edit_link ) {
+							continue;
+						}
+						$action['href'] = esc_url_raw( $edit_link );
+					}
+					$actions[] = $action;
+				}
+				$view[ $part ]['actions'] = $actions;
+			}
+			$view['review'] = array(
+				'title' => __( 'Product datasheet', 'ecommerce-product-catalog' ),
+				'table' => null,
+				'line'  => null,
+				'also'  => array(),
+			);
+			if ( isset( $review_display ) && ! empty( $review_display['trusted'] ) ) {
+				$view['review']['also'] = $this->source_review_also( $target, $post_id, $review_display );
+				if ( 'E' === $view['state'] && 'MATCH' === $verdict && ! $override ) {
+					$view['review'] = array_merge( $view['review'], $this->source_review_match( $target, $post_id, $result, $review_display ) );
+					// R1: the panel shows the identifier table and the matched line instead of the sidebar's E message.
+					$view['message'] = null;
+				}
+			}
+		}
+		return $view;
+	}
+
+	/**
+	 * Returns the "Check against PDF" result panel of a display classification (states C, E, F; H/I use the Phase 5 cards).
+	 *
+	 * Replacements are never preselected, fills are ticked, several values keep this product's value,
+	 * check-yourself items are read-only. Values come from the stored classification only.
+	 *
+	 * @param IC_AI_Target $target  Target.
+	 * @param int          $post_id Post ID.
+	 * @param array        $display IC_AI_Source_Document::display() result.
+	 * @param string       $state   Sidebar state letter (H or I for several products in the PDF).
+	 * @return array|null {kind, message, decision, sections, lists, labels, apply, basis, operation}.
+	 */
+	private function source_check_panel( $target, $post_id, array $display, $state ) {
+		$entry  = IC_AI_Source_Document::entry( $post_id );
+		$entry  = is_array( $entry ) ? $entry : array();
+		$result = isset( $entry['analysis']['result'] ) && is_array( $entry['analysis']['result'] ) ? $entry['analysis']['result'] : array();
+		$costs  = IC_AI_Source_Document::credit_costs();
+		$panel  = array(
+			'kind'      => 'C',
+			'message'   => null,
+			'decision'  => null,
+			'sections'  => array(),
+			'lists'     => array(),
+			'labels'    => array(
+				'product' => __( 'This product', 'ecommerce-product-catalog' ),
+				'pdf'     => __( 'In the PDF', 'ecommerce-product-catalog' ),
+				'empty'   => __( 'empty', 'ecommerce-product-catalog' ),
+			),
+			'apply'     => null,
+			'basis'     => isset( $display['basis'] ) ? (string) $display['basis'] : '',
+			'operation' => 'classify',
+		);
+		if ( empty( $display['trusted'] ) ) {
+			$verdict = isset( $display['result'] ) ? (string) $display['result'] : '';
+			if ( 'MISMATCH' === $verdict ) {
+				$identity = isset( $result['identity'] ) && is_array( $result['identity'] ) ? $result['identity'] : array();
+				$product  = isset( $result['product_identity'] ) && is_array( $result['product_identity'] ) ? $result['product_identity'] : array();
+				$compared = isset( $identity['details']['comparable'] ) && is_array( $identity['details']['comparable'] ) ? array_values( $identity['details']['comparable'] ) : array();
+				$type     = isset( $compared[0] ) ? (string) $compared[0] : 'mpn';
+				$text     = sprintf(
+					/* translators: 1: identifier type, for example MPN, 2: identifiers in the PDF, 3: this product's identifier. */
+					__( 'This PDF is for %1$s %2$s; this product is %3$s.', 'ecommerce-product-catalog' ),
+					$this->source_type_label( $target, $type ),
+					$this->source_list( $this->source_groups_values( $this->source_entry_groups( $entry ), $type ) ),
+					$this->source_product_value( $product, $type )
+				);
+				$decision = $this->source_decision( $target, $post_id, 'G', $result, $entry, $costs );
+				$reading  = (int) $costs['source_analysis'];
+				foreach ( $decision['actions'] as $index => $action ) {
+					if ( 'choose' === $action['type'] ) {
+						$decision['actions'][ $index ]['cost'] = sprintf(
+							/* translators: %d: AI Credits reading a new PDF uses. */
+							_n( 'Reading the new PDF uses %d AI Credit when you click Check against PDF.', 'Reading the new PDF uses %d AI Credits when you click Check against PDF.', $reading, 'ecommerce-product-catalog' ),
+							$reading
+						);
+					} elseif ( 'useAnyway' === $action['type'] ) {
+						// The same stored I3 choice as "Use this PDF anyway"; then C is shown without a request.
+						$decision['actions'][ $index ] = array(
+							'type'  => 'checkAnyway',
+							'label' => __( 'Check with this PDF anyway', 'ecommerce-product-catalog' ),
+							'cost'  => __( 'No AI Credit', 'ecommerce-product-catalog' ),
+						);
+					}
+				}
+				$panel['kind']     = 'F';
+				$panel['message']  = $this->source_message( 'F', '', 'warning', __( 'Not checked: different product', 'ecommerce-product-catalog' ), array( $text ) );
+				$panel['decision'] = $decision;
+				return $panel;
+			}
+			if ( 'AMBIGUOUS' === $verdict ) {
+				$letter                      = 0 === strpos( (string) $state, 'I' ) ? 'I' : 'H';
+				$panel['kind']               = $letter;
+				$panel['message']            = $this->source_result_message( $target, $post_id, $letter, $result, $entry, array() );
+				$panel['decision']           = $this->source_decision( $target, $post_id, $letter, $result, $entry, $costs );
+				$panel['decision']['action'] = 'checkPick';
+				return $panel;
+			}
+			return null;
+		}
+
+		$labels     = $this->source_schema_labels( $target, $post_id );
+		$units      = IC_AI_Source_Schema::store_units( $target, $post_id );
+		$tag        = __( 'PDF', 'ecommerce-product-catalog' );
+		$sections   = array(
+			'replace' => array(),
+			'fill'    => array(),
+			'several' => array(),
+			'manual'  => array(),
+		);
+		$configured = function ( $key ) use ( $target, $labels ) {
+			return isset( $labels[ $key ] ) ? $this->source_field_config( $target, $key, $labels[ $key ] ) : null;
+		};
+		foreach ( isset( $display['conflicts'] ) && is_array( $display['conflicts'] ) ? $display['conflicts'] : array() as $conflict ) {
+			$config = isset( $conflict['key'] ) ? $configured( (string) $conflict['key'] ) : null;
+			if ( null === $config ) {
+				continue;
+			}
+			$key                   = (string) $conflict['key'];
+			$current               = '' !== (string) $conflict['current'] ? (string) $conflict['current'] : $panel['labels']['empty'];
+			$pdf                   = $this->source_display_value( $conflict['value'], $conflict['unit'] );
+			$sections['replace'][] = array(
+				'type'     => 'replace',
+				'key'      => $key,
+				'label'    => $labels[ $key ],
+				'config'   => $config,
+				'tag'      => $tag,
+				'current'  => $current,
+				'pdf'      => $pdf,
+				'value'    => (string) $conflict['value'],
+				'evidence' => $this->source_evidence( $conflict['evidence'] ),
+				'loc'      => $conflict['loc'],
+				'bundleId' => (string) $conflict['bundle_id'],
+				'control'  => array(
+					'label'   => __( 'Replace with the PDF value', 'ecommerce-product-catalog' ),
+					'checked' => false,
+				),
+				'will'     => sprintf(
+					/* translators: 1: this product's value, 2: the PDF value. */
+					__( 'Will replace %1$s with %2$s.', 'ecommerce-product-catalog' ),
+					$current,
+					$pdf
+				),
+			);
+		}
+		$bundle_id = isset( $entry['analysis']['bundle']['bundle_id'] ) && is_string( $entry['analysis']['bundle']['bundle_id'] ) ? $entry['analysis']['bundle']['bundle_id'] : '';
+		foreach ( isset( $display['fills'] ) && is_array( $display['fills'] ) ? $display['fills'] : array() as $fill ) {
+			$config = isset( $fill['key'] ) ? $configured( (string) $fill['key'] ) : null;
+			if ( null === $config ) {
+				continue;
+			}
+			$key                = (string) $fill['key'];
+			$sections['fill'][] = array(
+				'type'     => 'fill',
+				'key'      => $key,
+				'label'    => $labels[ $key ],
+				'config'   => $config,
+				'tag'      => $tag,
+				'current'  => $panel['labels']['empty'],
+				'pdf'      => $this->source_display_value( $fill['value'], isset( $fill['unit'] ) ? $fill['unit'] : '' ),
+				'value'    => (string) $fill['value'],
+				'evidence' => $this->source_evidence( isset( $fill['evidence'] ) ? $fill['evidence'] : null ),
+				'loc'      => isset( $display['locs'][ $key ] ) ? $display['locs'][ $key ] : null,
+				'bundleId' => $bundle_id,
+				'control'  => array(
+					'label'   => __( 'Fill with the PDF value', 'ecommerce-product-catalog' ),
+					'checked' => true,
+				),
+			);
+		}
+		foreach ( isset( $display['several'] ) && is_array( $display['several'] ) ? $display['several'] : array() as $several ) {
+			$config = isset( $several['key'] ) ? $configured( (string) $several['key'] ) : null;
+			if ( null === $config || empty( $several['options'] ) || ! is_array( $several['options'] ) ) {
+				continue;
+			}
+			$key     = (string) $several['key'];
+			$unit    = isset( $several['unit'] ) ? $several['unit'] : '';
+			$current = (string) $several['current'];
+			$options = array();
+			foreach ( $several['options'] as $option ) {
+				$options[] = array(
+					'value'    => (string) $option['value'],
+					'display'  => $this->source_display_value( $option['value'], $unit ),
+					'evidence' => $this->source_evidence( isset( $option['evidence'] ) ? $option['evidence'] : null ),
+					'loc'      => isset( $option['loc'] ) ? $option['loc'] : null,
+				);
+			}
+			if ( 1 === count( $options ) ) {
+				// One distinct value once converted: it simply differs from this product's value.
+				if ( $options[0]['display'] === $current ) {
+					continue;
+				}
+				$sections['replace'][] = array(
+					'type'     => 'replace',
+					'key'      => $key,
+					'label'    => $labels[ $key ],
+					'config'   => $config,
+					'tag'      => $tag,
+					'current'  => $current,
+					'pdf'      => $options[0]['display'],
+					'value'    => $options[0]['value'],
+					'evidence' => $options[0]['evidence'],
+					'loc'      => $options[0]['loc'],
+					'bundleId' => $bundle_id,
+					'control'  => array(
+						'label'   => __( 'Replace with the PDF value', 'ecommerce-product-catalog' ),
+						'checked' => false,
+					),
+					'will'     => sprintf(
+						/* translators: 1: this product's value, 2: the PDF value. */
+						__( 'Will replace %1$s with %2$s.', 'ecommerce-product-catalog' ),
+						$current,
+						$options[0]['display']
+					),
+				);
+				continue;
+			}
+			$count = count( $options );
+			$same  = isset( $several['same'] ) && is_int( $several['same'] ) && isset( $options[ $several['same'] ] ) ? $several['same'] : null;
+			$keep  = array(
+				'text'  => sprintf(
+					/* translators: %s: this product's value. */
+					__( 'Keep %s (this product)', 'ecommerce-product-catalog' ),
+					$current
+				),
+				'value' => $current,
+			);
+			if ( null !== $same ) {
+				// This product's value is one of the PDF values: no separate Keep option; that value is marked and preselected.
+				$keep                     = null;
+				$options[ $same ]['same'] = true;
+				$options[ $same ]['text'] = sprintf(
+					/* translators: %s: a PDF value that is this product's value. */
+					__( '%s (this product)', 'ecommerce-product-catalog' ),
+					$options[ $same ]['display']
+				);
+			}
+			$sections['several'][] = array(
+				'type'     => 'several',
+				'key'      => $key,
+				'label'    => $labels[ $key ],
+				'config'   => $config,
+				'tag'      => $tag,
+				'current'  => $current,
+				'line'     => sprintf(
+					/* translators: %d: number of different values the PDF lists for the field. */
+					__( "The PDF lists %d values. Keep this product's value or choose one.", 'ecommerce-product-catalog' ),
+					$count
+				),
+				'keep'     => $keep,
+				'leave'    => null,
+				'selected' => null !== $same ? (string) $same : 'keep',
+				'bundleId' => $bundle_id,
+				'options'  => $options,
+			);
+		}
+		foreach ( $this->source_view_choices( $target, $post_id, $display ) as $choice ) {
+			$key = $choice['key'];
+			foreach ( $choice['options'] as $index => $option ) {
+				$choice['options'][ $index ]['loc'] = isset( $display['option_locs'][ $key ][ $index ] ) ? $display['option_locs'][ $key ][ $index ] : null;
+			}
+			$sections['several'][] = array(
+				'type'     => 'several',
+				'key'      => $key,
+				'label'    => $choice['label'],
+				'config'   => $choice['config'],
+				'tag'      => $tag,
+				'current'  => $panel['labels']['empty'],
+				'line'     => $choice['line'],
+				'keep'     => null,
+				'leave'    => $choice['leave'],
+				'selected' => 'leave',
+				'bundleId' => $bundle_id,
+				'options'  => $choice['options'],
+			);
+		}
+		foreach ( isset( $display['check_yourself'] ) && is_array( $display['check_yourself'] ) ? $display['check_yourself'] : array() as $manual ) {
+			$config = isset( $manual['key'] ) ? $configured( (string) $manual['key'] ) : null;
+			if ( null === $config ) {
+				continue;
+			}
+			$key = (string) $manual['key'];
+			$why = 'unit' === $manual['reason'] && isset( $units[ $key ] ) ? sprintf(
+				/* translators: %s: the field's store unit, for example m/s. */
+				__( "Can't be converted to this field's unit (%s).", 'ecommerce-product-catalog' ),
+				$units[ $key ]
+			) : __( "Can't be compared automatically.", 'ecommerce-product-catalog' );
+			$sections['manual'][] = array(
+				'type'     => 'manual',
+				'key'      => $key,
+				'label'    => $labels[ $key ],
+				'config'   => $config,
+				'tag'      => '',
+				'current'  => '' !== (string) $manual['current'] ? (string) $manual['current'] : $panel['labels']['empty'],
+				'pdf'      => $this->source_display_value( $manual['value'], $manual['unit'] ),
+				'evidence' => $this->source_evidence( $manual['evidence'] ),
+				'why'      => $why . ' ' . __( 'Check it yourself.', 'ecommerce-product-catalog' ),
+				'reason'   => $why,
+			);
+		}
+		$same    = array();
+		$missing = array();
+		foreach ( isset( $display['matches'] ) && is_array( $display['matches'] ) ? $display['matches'] : array() as $key ) {
+			if ( isset( $labels[ $key ] ) ) {
+				$same[] = $labels[ $key ];
+			}
+		}
+		foreach ( isset( $display['not_found'] ) && is_array( $display['not_found'] ) ? $display['not_found'] : array() as $key ) {
+			if ( isset( $labels[ $key ] ) ) {
+				$missing[] = $labels[ $key ];
+			}
+		}
+
+		$matched   = $this->source_check_identity_line( $target, $result, $entry, $display );
+		$separator = $this->source_list_separator();
+		$attention = count( $sections['replace'] ) + count( $sections['fill'] ) + count( $sections['several'] ) + count( $sections['manual'] );
+		if ( 0 === $attention ) {
+			$count = count( $same );
+			$line  = sprintf(
+				/* translators: %d: number of fields that are the same as in the PDF. */
+				_n( '%d field is the same as in the PDF.', '%d fields are the same as in the PDF.', $count, 'ecommerce-product-catalog' ),
+				$count
+			);
+			$lines   = array( '' !== $matched ? $matched . ' ' . $line : $line );
+			$lines[] = empty( $missing ) ? '' : sprintf(
+				/* translators: %s: field labels not found in the PDF. */
+				__( 'Not in the PDF: %s.', 'ecommerce-product-catalog' ),
+				implode( $separator, $missing )
+			);
+			$panel['kind']    = 'E';
+			$panel['message'] = $this->source_message( 'E', '', 'ok', __( 'Nothing to change', 'ecommerce-product-catalog' ), $lines );
+			return $panel;
+		}
+
+		$parts = array();
+		$tally = array(
+			/* translators: %d: number of values that differ from the PDF. */
+			array( count( $sections['replace'] ), _n_noop( '%d different', '%d different', 'ecommerce-product-catalog' ) ),
+			/* translators: %d: number of empty fields the PDF can fill. */
+			array( count( $sections['fill'] ), _n_noop( '%d empty here', '%d empty here', 'ecommerce-product-catalog' ) ),
+			/* translators: %d: number of fields where the PDF lists several values. */
+			array( count( $sections['several'] ), _n_noop( '%d with several values', '%d with several values', 'ecommerce-product-catalog' ) ),
+			/* translators: %d: number of fields to check by hand. */
+			array( count( $sections['manual'] ), _n_noop( '%d to check yourself', '%d to check yourself', 'ecommerce-product-catalog' ) ),
+			/* translators: %d: number of values that match the PDF. */
+			array( count( $same ), _n_noop( '%d the same', '%d the same', 'ecommerce-product-catalog' ) ),
+		);
+		foreach ( $tally as $part ) {
+			if ( $part[0] > 0 ) {
+				$parts[] = sprintf( translate_nooped_plural( $part[1], $part[0], 'ecommerce-product-catalog' ), $part[0] );
+			}
+		}
+		$panel['message'] = $this->source_message( 'C', '', 'info', __( 'Checked against the PDF', 'ecommerce-product-catalog' ), array( $matched, implode( ' · ', $parts ) . '.' ) );
+		$titles           = array(
+			'replace' => __( 'Different in the PDF', 'ecommerce-product-catalog' ),
+			'fill'    => __( 'Empty here, found in the PDF', 'ecommerce-product-catalog' ),
+			'several' => __( 'Several values in the PDF', 'ecommerce-product-catalog' ),
+			'manual'  => __( 'Check yourself', 'ecommerce-product-catalog' ),
+		);
+		foreach ( $sections as $type => $items ) {
+			if ( ! empty( $items ) ) {
+				$panel['sections'][] = array(
+					'type'  => $type,
+					'title' => $titles[ $type ],
+					'count' => count( $items ),
+					'items' => $items,
+				);
+			}
+		}
+		if ( ! empty( $same ) ) {
+			$panel['lists'][] = array(
+				'title' => __( 'Same as in the PDF', 'ecommerce-product-catalog' ),
+				'count' => count( $same ),
+				'items' => implode( $separator, $same ),
+			);
+		}
+		if ( ! empty( $missing ) ) {
+			$panel['lists'][] = array(
+				'title' => __( 'Not in the PDF', 'ecommerce-product-catalog' ),
+				'count' => count( $missing ),
+				'items' => implode( $separator, $missing ),
+			);
+		}
+		if ( count( $sections['replace'] ) + count( $sections['fill'] ) + count( $sections['several'] ) > 0 ) {
+			$panel['apply'] = array(
+				'label' => __( 'Apply selected changes', 'ecommerce-product-catalog' ),
+				'cost'  => __( 'No AI Credit', 'ecommerce-product-catalog' ),
+			);
+		}
+		return $panel;
+	}
+
+
+	/**
+	 * Returns the review-page identifier table and line of a matched PDF (R1).
+	 *
+	 * @param IC_AI_Target $target  Target.
+	 * @param int          $post_id Post ID.
+	 * @param array        $result  Stored analysis result.
+	 * @param array        $display IC_AI_Source_Document::display() result.
+	 * @return array {head, table: rows|null, line: string|null}.
+	 */
+	private function source_review_match( $target, $post_id, array $result, array $display ) {
+		$identity = isset( $result['identity'] ) && is_array( $result['identity'] ) ? $result['identity'] : array();
+		$product  = isset( $result['product_identity'] ) && is_array( $result['product_identity'] ) ? $result['product_identity'] : array();
+		$group    = isset( $display['selected']['group'] ) && is_array( $display['selected']['group'] ) ? $display['selected']['group'] : array();
+		$rows     = array();
+		foreach ( $this->source_strong_types( $target ) as $type ) {
+			$mine   = $this->source_product_value( $product, $type );
+			$theirs = $this->source_group_values( $group, $type );
+			if ( '' === $mine && empty( $theirs ) ) {
+				continue;
+			}
+			$mark   = '' !== $mine && ! empty( $theirs ) ? ( $this->source_value_in( $type, $mine, $theirs ) ? 'same' : 'different' ) : '';
+			$rows[] = array(
+				'label'    => $this->source_type_label( $target, $type ),
+				'product'  => '' !== $mine ? $mine : '—',
+				'pdf'      => $this->source_list( $theirs ),
+				'mark'     => $mark,
+				'markText' => $this->source_mark_text( $mark ),
+			);
+		}
+		$basis = array();
+		foreach ( isset( $identity['basis'] ) && is_array( $identity['basis'] ) ? $identity['basis'] : array() as $type ) {
+			$value = $this->source_product_value( $product, $type );
+			if ( '' !== $value ) {
+				$basis[] = $this->source_type_label( $target, $type ) . ' ' . $value;
+			}
+		}
+		$parts = array();
+		if ( ! empty( $basis ) ) {
+			$parts[] = sprintf(
+				/* translators: %s: identifiers the PDF was matched by, for example "MPN XL13". */
+				__( 'Matched by %s.', 'ecommerce-product-catalog' ),
+				$this->source_list( $basis )
+			);
+		}
+		$labels = $this->source_schema_labels( $target, $post_id );
+		$shown  = array();
+		foreach ( IC_AI_Source_Schema::identifier_fields( $target ) as $field ) {
+			if ( isset( $field['strength'], $field['field'] ) && 'strong' === $field['strength'] ) {
+				// Strong identifiers are in the table (and "Matched by"), not in this list.
+				$shown[] = (string) $field['field'];
+			}
+		}
+		$same = array();
+		foreach ( isset( $display['matches'] ) && is_array( $display['matches'] ) ? $display['matches'] : array() as $key ) {
+			if ( is_scalar( $key ) && isset( $labels[ (string) $key ] ) && ! in_array( (string) $key, $shown, true ) ) {
+				$same[] = $labels[ (string) $key ];
+			}
+		}
+		if ( ! empty( $same ) ) {
+			$parts[] = sprintf(
+				/* translators: %s: field labels whose values already equal the PDF, for example "Length, Power". */
+				__( 'Already the same as in the PDF: %s.', 'ecommerce-product-catalog' ),
+				implode( $this->source_list_separator(), $same )
+			);
+		}
+		return array(
+			'head'  => array( '', __( 'This product', 'ecommerce-product-catalog' ), __( 'In the PDF', 'ecommerce-product-catalog' ) ),
+			'table' => ! empty( $rows ) ? $rows : null,
+			'line'  => ! empty( $parts ) ? implode( ' ', $parts ) : null,
+		);
+	}
+
+	/**
+	 * Returns the identity line of a check result: how the PDF was matched, or the user's override.
+	 *
+	 * After "Check with this PDF anyway" / "Use this PDF anyway" (no group): "You chose to use this PDF
+	 * although its MPN is XL20." After a picked product: "You picked XL15 in the PDF." Otherwise
+	 * "Matched by MPN XL13." ('' without a basis).
+	 *
+	 * @param IC_AI_Target $target  Target.
+	 * @param array        $result  Stored analysis result.
+	 * @param array        $entry   Source entry.
+	 * @param array        $display IC_AI_Source_Document::display() result.
+	 * @return string
+	 */
+	private function source_check_identity_line( $target, array $result, array $entry, array $display ) {
+		$identity = isset( $result['identity'] ) && is_array( $result['identity'] ) ? $result['identity'] : array();
+		if ( ! empty( $display['overridden'] ) ) {
+			$groups   = $this->source_entry_groups( $entry );
+			$override = isset( $display['override'] ) && is_array( $display['override'] ) ? $display['override'] : ( isset( $entry['identity_override'] ) && is_array( $entry['identity_override'] ) ? $entry['identity_override'] : array() );
+			$picked   = isset( $override['group_id'] ) && is_string( $override['group_id'] ) ? $override['group_id'] : '';
+			$name     = '';
+			foreach ( '' !== $picked ? $groups : array() as $group ) {
+				if ( isset( $group['group_id'] ) && $group['group_id'] === $picked ) {
+					$name = $this->source_group_name( $group );
+					break;
+				}
+			}
+			if ( '' !== $name ) {
+				return sprintf(
+					/* translators: %s: product picked in the PDF, for example XL15. */
+					__( 'You picked %s in the PDF.', 'ecommerce-product-catalog' ),
+					$name
+				);
+			}
+			$compared = isset( $identity['details']['comparable'] ) && is_array( $identity['details']['comparable'] ) ? array_values( $identity['details']['comparable'] ) : array();
+			$type     = isset( $compared[0] ) ? (string) $compared[0] : 'mpn';
+			return sprintf(
+				/* translators: 1: identifier type, for example MPN, 2: identifiers in the PDF. */
+				__( 'You chose to use this PDF although its %1$s is %2$s.', 'ecommerce-product-catalog' ),
+				$this->source_type_label( $target, $type ),
+				$this->source_list( $this->source_groups_values( $groups, $type ) )
+			);
+		}
+		$product = isset( $result['product_identity'] ) && is_array( $result['product_identity'] ) ? $result['product_identity'] : array();
+		$basis   = array();
+		foreach ( isset( $identity['basis'] ) && is_array( $identity['basis'] ) ? $identity['basis'] : array() as $type ) {
+			$value = $this->source_product_value( $product, $type );
+			if ( '' !== $value ) {
+				$basis[] = $this->source_type_label( $target, $type ) . ' ' . $value;
+			}
+		}
+		return empty( $basis ) ? '' : sprintf(
+			/* translators: %s: identifiers the PDF was matched by, for example "MPN XL13". */
+			__( 'Matched by %s.', 'ecommerce-product-catalog' ),
+			$this->source_list( $basis )
+		);
+	}
+
+	/**
+	 * Returns the review-page "Also in the PDF, not filled" entries of trusted facts.
+	 *
+	 * Unmapped facts first, then facts that couldn't be converted to a field's store unit
+	 * (facts of a field without a store unit are left out).
+	 *
+	 * @param IC_AI_Target $target  Target.
+	 * @param int          $post_id Post ID.
+	 * @param array        $display IC_AI_Source_Document::display() result.
+	 * @return array List of {label, text}.
+	 */
+	private function source_review_also( $target, $post_id, array $display ) {
+		$also = array();
+		foreach ( isset( $display['unmapped'] ) && is_array( $display['unmapped'] ) ? $display['unmapped'] : array() as $fact ) {
+			if ( ! is_array( $fact ) || ! isset( $fact['label'], $fact['value'] ) || ! is_scalar( $fact['label'] ) || ! is_scalar( $fact['value'] ) || '' === trim( (string) $fact['label'] ) ) {
+				continue;
+			}
+			$also[] = array(
+				'label' => (string) $fact['label'],
+				'text'  => $this->source_display_value( $fact['value'], isset( $fact['unit'] ) ? $fact['unit'] : '' ) . ' · ' . __( 'this product has no field for it.', 'ecommerce-product-catalog' ),
+			);
+		}
+		$labels = $this->source_schema_labels( $target, $post_id );
+		$units  = IC_AI_Source_Schema::store_units( $target, $post_id );
+		foreach ( isset( $display['uncomparable'] ) && is_array( $display['uncomparable'] ) ? $display['uncomparable'] : array() as $fact ) {
+			if ( ! is_array( $fact ) || ! isset( $fact['key'], $fact['value'] ) || ! is_scalar( $fact['value'] ) ) {
+				continue;
+			}
+			$key = (string) $fact['key'];
+			if ( ! isset( $labels[ $key ] ) || empty( $units[ $key ] ) || ! is_scalar( $units[ $key ] ) ) {
+				continue;
+			}
+			$also[] = array(
+				'label' => $labels[ $key ],
+				'text'  => $this->source_display_value( $fact['value'], isset( $fact['unit'] ) ? $fact['unit'] : '' ) . ' · ' . sprintf(
+					/* translators: %s: the field's store unit, for example m/s. */
+					__( "couldn't be converted to this field's unit (%s).", 'ecommerce-product-catalog' ),
+					(string) $units[ $key ]
+				),
+			);
+		}
+		return array_values( array_unique( $also, SORT_REGULAR ) );
+	}
+
+	/**
+	 * Returns the cost line of a source run with its reason.
+	 *
+	 * @param int    $credits Predicted credits.
+	 * @param string $reason  Reason text.
+	 * @return string
+	 */
+	private function source_cost_with_reason( $credits, $reason ) {
+		return sprintf(
+			/* translators: 1: AI Credit usage text, for example "Uses 2 AI Credits", 2: reason, for example "1 to read the PDF". */
+			__( '%1$s · %2$s', 'ecommerce-product-catalog' ),
+			$this->credit_usage_text( $credits ),
+			$reason
+		);
+	}
+
+	/**
+	 * Builds one sidebar message.
+	 *
+	 * @param string $state   Mockup state letter.
+	 * @param string $code    Error code or ''.
+	 * @param string $kind    ok, warning, info or error.
+	 * @param string $head    Headline.
+	 * @param array  $lines   Paragraphs.
+	 * @param bool   $free    Whether "No AI Credit was used." follows.
+	 * @param array  $actions Actions {type, label, selector?, url?}.
+	 * @return array
+	 */
+	private function source_message( $state, $code, $kind, $head, array $lines, $free = false, array $actions = array() ) {
+		$icons = array(
+			'ok'      => '✓',
+			'warning' => '!',
+			'info'    => 'i',
+			'error'   => '×',
+		);
+		return array(
+			'state'   => $state,
+			'code'    => $code,
+			'kind'    => $kind,
+			'icon'    => isset( $icons[ $kind ] ) ? $icons[ $kind ] : '!',
+			'head'    => $head,
+			'lines'   => array_values( array_filter( $lines, 'strlen' ) ),
+			'free'    => (bool) $free,
+			'actions' => $actions,
+		);
+	}
+
+	/**
+	 * Returns the message of a refusal or read failure (states L, M, N, O).
+	 *
+	 * P4 maps error codes to these calls; this method only builds the copy.
+	 *
+	 * @param string $code  Code: ic_ai_source_too_large, ic_ai_source_not_pdf, ic_ai_source_file_missing,
+	 *                      a read error code, ic_ai_source_rate_limited, ic_ai_credit_cost_changed or ic_ai_quota_insufficient.
+	 * @param array  $data  Values: filename, size, limit, server (bool), max_pages, required, clicked_reading (bool),
+	 *                      available, buy_url, state (overrides the state letter).
+	 * @param array  $costs Credit costs {enhance, source_analysis}.
+	 * @return array|null Null for an unknown code.
+	 */
+	private function source_notice_message( $code, array $data = array(), array $costs = array() ) {
+		$enhance = isset( $costs['enhance'] ) ? max( 1, (int) $costs['enhance'] ) : 1;
+		$server  = ! empty( $data['server'] );
+		$choose  = array(
+			'type'  => 'choose',
+			'label' => __( 'Choose another PDF', 'ecommerce-product-catalog' ),
+		);
+		$without = array(
+			'type'  => 'without',
+			'label' => sprintf(
+				/* translators: %d: AI Credits used by an Enhance run without the PDF. */
+				_n( 'Enhance without it (%d AI Credit)', 'Enhance without it (%d AI Credits)', $enhance, 'ecommerce-product-catalog' ),
+				$enhance
+			),
+		);
+		$read    = array(
+			'ic_ai_source_image_only'        => array( __( "Can't read this PDF", 'ecommerce-product-catalog' ), __( 'It looks like a scan with no selectable text.', 'ecommerce-product-catalog' ) ),
+			'ic_ai_source_encrypted'         => array( __( 'PDF is password-protected', 'ecommerce-product-catalog' ), __( 'Remove the password from the PDF and add it again.', 'ecommerce-product-catalog' ) ),
+			'ic_ai_source_malformed'         => array( __( "Can't read this PDF", 'ecommerce-product-catalog' ), __( "The file is damaged or isn't a valid PDF.", 'ecommerce-product-catalog' ) ),
+			'ic_ai_source_too_many_pages'    => array(
+				__( 'PDF is too long', 'ecommerce-product-catalog' ),
+				sprintf(
+					/* translators: %d: page limit of the plan. */
+					_n( 'Your plan accepts PDFs up to %d page.', 'Your plan accepts PDFs up to %d pages.', isset( $data['max_pages'] ) ? (int) $data['max_pages'] : 0, 'ecommerce-product-catalog' ),
+					isset( $data['max_pages'] ) ? (int) $data['max_pages'] : 0
+				),
+			),
+			'ic_ai_source_too_many_tokens'   => array( __( 'PDF is too long', 'ecommerce-product-catalog' ), __( 'It has more text than your plan can read.', 'ecommerce-product-catalog' ) ),
+			'ic_ai_source_cost_limit'        => array( __( 'PDF is too long', 'ecommerce-product-catalog' ), __( 'It has more text than your plan can read.', 'ecommerce-product-catalog' ) ),
+			'ic_ai_source_extraction_failed' => array( __( "Couldn't read this PDF", 'ecommerce-product-catalog' ), __( 'Reading it failed. Try again.', 'ecommerce-product-catalog' ) ),
+		);
+		$state   = isset( $data['state'] ) && is_string( $data['state'] ) ? $data['state'] : '';
+		if ( isset( $read[ $code ] ) ) {
+			return $this->source_message( $state ? $state : 'M', $code, 'error', $read[ $code ][0], array( $read[ $code ][1] ), true, array( $choose, $without ) );
+		}
+		switch ( $code ) {
+			case 'ic_ai_source_too_large':
+				$limit = isset( $data['limit'] ) ? absint( $data['limit'] ) : 0;
+				$size  = isset( $data['size'] ) ? absint( $data['size'] ) : 0;
+				$shown = size_format( $size, 0 );
+				$max   = size_format( $limit, 0 );
+				if ( $shown === $max ) {
+					$shown = size_format( $size, 1 );
+					$max   = size_format( $limit, 1 );
+				}
+				/* translators: 1: file name, 2: file size, 3: plan file size limit. */
+				$text = sprintf( __( '%1$s is %2$s. Your plan accepts PDFs up to %3$s.', 'ecommerce-product-catalog' ), isset( $data['filename'] ) ? (string) $data['filename'] : '', (string) $shown, (string) $max );
+				if ( $server && ( $size < 1 || $limit < 1 || $size <= $limit ) ) {
+					// The web server refused a file the plan accepts: the plan limit sentence would contradict it.
+					$text = __( "impleCode AI couldn't accept a file this large. Try a smaller PDF.", 'ecommerce-product-catalog' );
+				}
+				return $this->source_message( $state ? $state : 'L', $code, 'error', __( 'PDF too large', 'ecommerce-product-catalog' ), array( $text ), $server, array( $choose ) );
+			case 'ic_ai_source_not_pdf':
+			case 'ic_ai_source_type_mismatch':
+				return $this->source_message( $state ? $state : 'L', $code, 'error', __( 'Not a PDF', 'ecommerce-product-catalog' ), array( __( 'Only PDF files can be used.', 'ecommerce-product-catalog' ) ), $server, array( $choose ) );
+			case 'ic_ai_source_file_missing':
+			case 'ic_ai_source_attachment_invalid':
+				return $this->source_message( $state ? $state : 'M', $code, 'error', __( "Can't read this PDF", 'ecommerce-product-catalog' ), array( __( 'The file is no longer in the media library.', 'ecommerce-product-catalog' ) ), false, array( $choose ) );
+			case 'ic_ai_source_attachment_forbidden':
+				return $this->source_message( $state ? $state : 'M', $code, 'error', __( "Can't read this PDF", 'ecommerce-product-catalog' ), array( __( 'You cannot edit this PDF.', 'ecommerce-product-catalog' ) ), false, array( $choose ) );
+			case 'ic_ai_source_rate_limited':
+				return $this->source_message( $state ? $state : 'M', $code, 'error', __( 'Too many PDFs being read', 'ecommerce-product-catalog' ), array( __( 'Try again in a few minutes.', 'ecommerce-product-catalog' ) ), true, array( $without ) );
+			case 'ic_ai_credit_cost_changed':
+				$required = isset( $data['required'] ) ? (int) $data['required'] : 0;
+				$head     = sprintf(
+					/* translators: %d: AI Credits the run needs now. */
+					_n( 'Now %d AI Credit', 'Now %d AI Credits', $required, 'ecommerce-product-catalog' ),
+					$required
+				);
+				$text = ! empty( $data['clicked_reading'] ) ? __( 'Click the button to continue.', 'ecommerce-product-catalog' ) : __( "The saved facts can't be reused, so the PDF must be read again. Click the button to continue.", 'ecommerce-product-catalog' );
+				return $this->source_message( $state ? $state : 'N', $code, 'warning', $head, array( $text ), true );
+			case 'ic_ai_quota_insufficient':
+				$required  = isset( $data['required'] ) ? (int) $data['required'] : 0;
+				$available = isset( $data['available'] ) ? (int) $data['available'] : 0;
+				$actions   = array();
+				if ( $available >= $enhance ) {
+					$actions[] = array(
+						'type'  => 'withoutPdf',
+						'label' => sprintf(
+							/* translators: %d: AI Credits used by an Enhance run without the PDF. */
+							_n( 'Enhance without the PDF (%d AI Credit)', 'Enhance without the PDF (%d AI Credits)', $enhance, 'ecommerce-product-catalog' ),
+							$enhance
+						),
+					);
+				}
+				if ( ! empty( $data['buy_url'] ) && is_string( $data['buy_url'] ) ) {
+					$actions[] = array(
+						'type'  => 'buy',
+						'label' => __( 'Buy AI Credits', 'ecommerce-product-catalog' ),
+						'url'   => esc_url_raw( $data['buy_url'] ),
+					);
+				}
+				/* translators: 1: AI Credits the run needs, 2: AI Credits left. */
+				$text = sprintf( __( 'This needs %1$d; you have %2$d left.', 'ecommerce-product-catalog' ), $required, $available );
+				return $this->source_message( $state ? $state : 'O', $code, 'error', __( 'Not enough AI Credits', 'ecommerce-product-catalog' ), array( $text ), true, $actions );
+		}
+		return null;
+	}
+
+	/**
+	 * Returns the fill suggestions of the displayed PDF facts.
+	 *
+	 * @param IC_AI_Target $target  Target.
+	 * @param int          $post_id Post ID.
+	 * @param array        $display IC_AI_Source_Document::display() result (array() when none).
+	 * @return array List of {key, label, value, display, config, tag, evidence: {label, quote}|null}.
+	 */
+	private function source_view_fills( $target, $post_id, array $display ) {
+		$labels = $this->source_schema_labels( $target, $post_id );
+		$fills  = array();
+		foreach ( isset( $display['fills'] ) && is_array( $display['fills'] ) ? $display['fills'] : array() as $fill ) {
+			if ( ! is_array( $fill ) || ! isset( $fill['key'], $fill['value'] ) || ! isset( $labels[ $fill['key'] ] ) ) {
+				continue;
+			}
+			$key    = (string) $fill['key'];
+			$config = $this->source_field_config( $target, $key, $labels[ $key ] );
+			if ( null === $config ) {
+				continue;
+			}
+			$fills[] = array(
+				'key'      => $key,
+				'label'    => $labels[ $key ],
+				'value'    => (string) $fill['value'],
+				'display'  => $this->source_display_value( $fill['value'], isset( $fill['unit'] ) ? $fill['unit'] : '' ),
+				'config'   => $config,
+				'tag'      => __( 'PDF', 'ecommerce-product-catalog' ),
+				'evidence' => $this->source_evidence( isset( $fill['evidence'] ) ? $fill['evidence'] : null ),
+			);
+		}
+		return $fills;
+	}
+
+	/**
+	 * Returns the choose-one suggestions of the displayed PDF facts.
+	 *
+	 * @param IC_AI_Target $target  Target.
+	 * @param int          $post_id Post ID.
+	 * @param array        $display IC_AI_Source_Document::display() result (array() when none).
+	 * @return array List of {key, label, config, tag, line, leave, options: [{value, display, evidence}]}.
+	 */
+	private function source_view_choices( $target, $post_id, array $display ) {
+		$labels  = $this->source_schema_labels( $target, $post_id );
+		$choices = array();
+		foreach ( isset( $display['choices'] ) && is_array( $display['choices'] ) ? $display['choices'] : array() as $choice ) {
+			if ( ! is_array( $choice ) || ! isset( $choice['key'] ) || ! isset( $labels[ $choice['key'] ] ) || empty( $choice['options'] ) || ! is_array( $choice['options'] ) ) {
+				continue;
+			}
+			$key    = (string) $choice['key'];
+			$config = $this->source_field_config( $target, $key, $labels[ $key ] );
+			if ( null === $config ) {
+				continue;
+			}
+			$unit    = isset( $choice['unit'] ) ? $choice['unit'] : '';
+			$options = array();
+			foreach ( $choice['options'] as $option ) {
+				if ( ! is_array( $option ) || ! isset( $option['value'] ) ) {
+					continue;
+				}
+				$options[] = array(
+					'value'    => (string) $option['value'],
+					'display'  => $this->source_display_value( $option['value'], $unit ),
+					'evidence' => $this->source_evidence( isset( $option['evidence'] ) ? $option['evidence'] : null ),
+				);
+			}
+			$count     = count( $options );
+			$choices[] = array(
+				'key'     => $key,
+				'label'   => $labels[ $key ],
+				'config'  => $config,
+				'tag'     => __( 'PDF', 'ecommerce-product-catalog' ),
+				'line'    => sprintf(
+					/* translators: %d: number of different values the PDF lists for the field. */
+					_n( 'The PDF lists %d value. Choose one or leave it empty.', 'The PDF lists %d values. Choose one or leave it empty.', $count, 'ecommerce-product-catalog' ),
+					$count
+				),
+				'leave'   => __( 'Leave empty', 'ecommerce-product-catalog' ),
+				'options' => $options,
+			);
+		}
+		return $choices;
+	}
+
+	/**
+	 * Returns the editor field config of a source schema key, or null when the field is unknown.
+	 *
+	 * @param IC_AI_Target $target Target.
+	 * @param string       $key    Schema key (field or field.sub).
+	 * @param string       $label  Schema label.
+	 * @return array|null
+	 */
+	private function source_field_config( $target, $key, $label ) {
+		$field = $this->source_field_definition( $target, $key );
+		if ( null === $field ) {
+			return null;
+		}
+		$parts           = explode( '.', $key, 2 );
+		$config          = $this->js_field_config( $field, isset( $parts[1] ) ? $parts[1] : $parts[0] );
+		$config['key']   = $key;
+		$config['label'] = $label;
+		return $config;
+	}
+
+	/**
+	 * Returns the field definition of a source schema key (the group sub-field for field.sub), or null.
+	 *
+	 * @param IC_AI_Target $target Target.
+	 * @param string       $key    Schema key.
+	 * @return array|null
+	 */
+	private function source_field_definition( $target, $key ) {
+		$map   = $target->field_map();
+		$parts = explode( '.', (string) $key, 2 );
+		$field = isset( $map[ $parts[0] ] ) && is_array( $map[ $parts[0] ] ) ? $map[ $parts[0] ] : null;
+		if ( null !== $field && isset( $parts[1] ) ) {
+			$field = isset( $field['group_fields'][ $parts[1] ] ) && is_array( $field['group_fields'][ $parts[1] ] ) ? $field['group_fields'][ $parts[1] ] : null;
+		}
+		return $field;
+	}
+
+	/**
+	 * Returns a PDF value as shown: the store value with its store unit.
+	 *
+	 * @param mixed  $value Store value.
+	 * @param string $unit  Store unit or ''.
+	 * @return string
+	 */
+	private function source_display_value( $value, $unit ) {
+		$value = (string) $value;
+		$unit  = is_scalar( $unit ) ? (string) $unit : '';
+		return '' !== $unit ? $value . ' ' . $unit : $value;
+	}
+
+	/**
+	 * Returns the evidence line parts of a PDF value: "PDF page N:" and the quote.
+	 *
+	 * @param mixed $evidence Display evidence {page, snippet}.
+	 * @return array|null {label, quote}, null without a page and a quote.
+	 */
+	private function source_evidence( $evidence ) {
+		$page  = is_array( $evidence ) && isset( $evidence['page'] ) && is_int( $evidence['page'] ) ? $evidence['page'] : null;
+		$quote = is_array( $evidence ) && isset( $evidence['snippet'] ) && is_scalar( $evidence['snippet'] ) ? (string) $evidence['snippet'] : '';
+		if ( null === $page && '' === $quote ) {
+			return null;
+		}
+		return array(
+			'label' => null === $page ? '' : sprintf(
+				/* translators: %d: page number in the PDF. */
+				__( 'PDF page %d:', 'ecommerce-product-catalog' ),
+				$page
+			),
+			'quote' => $quote,
+		);
+	}
+
+	/**
+	 * Returns the source schema labels of a post keyed by schema key.
+	 *
+	 * @param IC_AI_Target $target  Target.
+	 * @param int          $post_id Post ID.
+	 * @return array
+	 */
+	private function source_schema_labels( $target, $post_id ) {
+		$labels = array();
+		foreach ( IC_AI_Source_Schema::schema_for( $target, $post_id ) as $entry ) {
+			$labels[ $entry['key'] ] = '' !== $entry['label'] ? $entry['label'] : $entry['key'];
+		}
+		return $labels;
+	}
+
+	/**
+	 * Returns the result message of a read PDF (states E, G, H, I, J).
+	 *
+	 * @param IC_AI_Target $target  Target.
+	 * @param int          $post_id Post ID.
+	 * @param string       $state   State letter.
+	 * @param array        $result  Stored analysis result.
+	 * @param array        $entry   Source entry.
+	 * @param array        $fills   View fills.
+	 * @param array        $choices View choices.
+	 * @param bool         $review  Whether the message is for the review page.
+	 * @return array|null
+	 */
+	private function source_result_message( $target, $post_id, $state, array $result, array $entry, array $fills, array $choices = array(), $review = false ) {
+		$identity = isset( $result['identity'] ) && is_array( $result['identity'] ) ? $result['identity'] : array();
+		$product  = isset( $result['product_identity'] ) && is_array( $result['product_identity'] ) ? $result['product_identity'] : array();
+		$groups   = isset( $entry['analysis']['bundle']['item']['identities'] ) && is_array( $entry['analysis']['bundle']['item']['identities'] ) ? array_values( array_filter( $entry['analysis']['bundle']['item']['identities'], 'is_array' ) ) : array();
+		$details  = isset( $identity['details'] ) && is_array( $identity['details'] ) ? $identity['details'] : array();
+		$compared = isset( $details['comparable'] ) && is_array( $details['comparable'] ) ? array_values( $details['comparable'] ) : array();
+		switch ( $state ) {
+			case 'E':
+				$lines = array();
+				if ( ! empty( $fills ) ) {
+					$basis = array();
+					foreach ( isset( $identity['basis'] ) && is_array( $identity['basis'] ) ? $identity['basis'] : array() as $type ) {
+						$value = $this->source_product_value( $product, $type );
+						if ( '' !== $value ) {
+							$basis[] = $this->source_type_label( $target, $type ) . ' ' . $value;
+						}
+					}
+					$labels  = wp_list_pluck( $fills, 'label' );
+					$lines[] = sprintf(
+						/* translators: 1: filled field labels, 2: identifiers the PDF was matched by, for example "MPN XL13". */
+						__( '%1$s. Matched by %2$s.', 'ecommerce-product-catalog' ),
+						implode( $this->source_list_separator(), $labels ),
+						$this->source_list( $basis )
+					);
+				}
+				foreach ( $choices as $choice ) {
+					$count   = count( $choice['options'] );
+					$lines[] = sprintf(
+						/* translators: 1: field label, 2: number of different values in the PDF. */
+						_n( '%1$s: the PDF lists %2$d value.', '%1$s: the PDF lists %2$d values.', $count, 'ecommerce-product-catalog' ),
+						$choice['label'],
+						$count
+					);
+				}
+				$actions = array();
+				if ( ! empty( $choices ) && ! $review ) {
+					$actions[] = array(
+						'type'     => 'chooseValue',
+						'label'    => __( 'Choose a value', 'ecommerce-product-catalog' ),
+						'selector' => '[data-ic-ai-choice="' . $choices[0]['key'] . '"]',
+					);
+				}
+				$count = count( $fills );
+				$head  = sprintf(
+					/* translators: %d: number of fields filled from the PDF. */
+					_n( '%d field filled from the PDF', '%d fields filled from the PDF', $count, 'ecommerce-product-catalog' ),
+					$count
+				);
+				return $this->source_message( 'E', '', 'ok', $head, $lines, false, $actions );
+			case 'G':
+				$type = isset( $compared[0] ) ? (string) $compared[0] : 'mpn';
+				$text = sprintf(
+					/* translators: 1: identifier type, for example MPN, 2: identifiers in the PDF, 3: this product's identifier. */
+					__( "It's for %1\$s %2\$s; this product is %3\$s.", 'ecommerce-product-catalog' ),
+					$this->source_type_label( $target, $type ),
+					$this->source_list( $this->source_groups_values( $groups, $type ) ),
+					$this->source_product_value( $product, $type )
+				);
+				$text .= ' ' . __( 'Suggestions were made without it.', 'ecommerce-product-catalog' );
+				// Choose another PDF is a decision button (source_decision()), not a message link.
+				return $this->source_message( 'G', '', 'warning', __( 'PDF not used: different product', 'ecommerce-product-catalog' ), array( $text ) );
+			case 'H':
+				$names = array();
+				foreach ( $groups as $group ) {
+					$name = $this->source_group_name( $group );
+					if ( '' !== $name && ! in_array( $name, $names, true ) ) {
+						$names[] = $name;
+					}
+				}
+				if ( isset( $identity['reason'] ) && 'identity_truncated' === $identity['reason'] ) {
+					$type = isset( $compared[0] ) ? (string) $compared[0] : 'mpn';
+					$text = sprintf(
+						/* translators: 1: products listed in the PDF, 2: identifier type, for example MPN, 3: this product's identifier. */
+						__( "It lists %1\$s; this product's %2\$s %3\$s wasn't found.", 'ecommerce-product-catalog' ),
+						$this->source_list( $names ),
+						$this->source_type_label( $target, $type ),
+						$this->source_product_value( $product, $type )
+					);
+				} else {
+					$type = $this->source_missing_type( $target, $product, $groups );
+					$text = sprintf(
+						/* translators: %s: products listed in the PDF. */
+						__( 'It lists %s.', 'ecommerce-product-catalog' ),
+						$this->source_list( $names )
+					) . ' ' . sprintf(
+						/* translators: %s: identifier type, for example MPN. */
+						__( "Add this product's %s so the right one can be picked, or pick it below.", 'ecommerce-product-catalog' ),
+						$this->source_type_label( $target, $type )
+					);
+				}
+				return $this->source_message( 'H', '', 'warning', __( 'PDF not used: covers several products', 'ecommerce-product-catalog' ), array( $text ), false, $this->source_go_field( $target, $type ) );
+			case 'I':
+				return $this->source_contradiction_message( $target, $product, $groups, $compared );
+			case 'J':
+				$text = sprintf(
+					/* translators: %s: identifier types with an article, for example "an MPN or GTIN". */
+					__( 'Neither the PDF nor this product has %s to compare.', 'ecommerce-product-catalog' ),
+					$this->source_strong_types_text( $target )
+				) . ' ' . __( 'Check the filled values.', 'ecommerce-product-catalog' );
+				return $this->source_message( 'J', '', 'info', __( 'PDF used, not verified', 'ecommerce-product-catalog' ), array( $text ) );
+		}
+		return null;
+	}
+
+	/**
+	 * Returns the message of a PDF used through an override (states G2, H2, I2).
+	 *
+	 * @param IC_AI_Target $target  Target.
+	 * @param string       $state   State letter.
+	 * @param array        $result  Stored analysis result.
+	 * @param array        $entry   Source entry.
+	 * @param array        $fills   View fills.
+	 * @param array        $display Display classification under the override.
+	 * @return array
+	 */
+	private function source_override_message( $target, $state, array $result, array $entry, array $fills, array $display ) {
+		$identity = isset( $result['identity'] ) && is_array( $result['identity'] ) ? $result['identity'] : array();
+		$groups   = $this->source_entry_groups( $entry );
+		$labels   = implode( $this->source_list_separator(), wp_list_pluck( $fills, 'label' ) );
+		$count    = count( $fills );
+		if ( 'G2' === $state ) {
+			$compared = isset( $identity['details']['comparable'] ) && is_array( $identity['details']['comparable'] ) ? array_values( $identity['details']['comparable'] ) : array();
+			$type     = isset( $compared[0] ) ? (string) $compared[0] : 'mpn';
+			$line     = sprintf(
+				/* translators: 1: filled field labels, 2: identifier type, for example MPN, 3: identifiers in the PDF. */
+				__( '%1$s. You chose to use it although its %2$s is %3$s.', 'ecommerce-product-catalog' ),
+				$labels,
+				$this->source_type_label( $target, $type ),
+				$this->source_list( $this->source_groups_values( $groups, $type ) )
+			);
+		} else {
+			$picked = isset( $display['override']['group_id'] ) && is_string( $display['override']['group_id'] ) ? $display['override']['group_id'] : '';
+			$name   = '';
+			foreach ( $groups as $group ) {
+				if ( isset( $group['group_id'] ) && $group['group_id'] === $picked ) {
+					$name = $this->source_group_name( $group );
+					break;
+				}
+			}
+			$line = sprintf(
+				/* translators: 1: filled field labels, 2: product picked in the PDF, for example XL15. */
+				__( '%1$s. You picked %2$s in the PDF.', 'ecommerce-product-catalog' ),
+				$labels,
+				$name
+			);
+		}
+		if ( '' === $labels && 0 === strpos( $line, '. ' ) ) {
+			// No field filled: the sentence starts after the empty field list.
+			$line = substr( $line, 2 );
+		}
+		$lines = array( $line );
+		if ( empty( $identity['overridden'] ) ) {
+			$lines[] = __( 'The descriptions were written without it. Enhance Again to include it.', 'ecommerce-product-catalog' );
+		}
+		$head = sprintf(
+			/* translators: %d: number of fields filled from the PDF. */
+			_n( '%d field filled from the PDF', '%d fields filled from the PDF', $count, 'ecommerce-product-catalog' ),
+			$count
+		);
+		return $this->source_message(
+			$state,
+			'',
+			'ok',
+			$head,
+			$lines,
+			false,
+			array(
+				array(
+					'type'  => 'undo',
+					'label' => __( 'Undo', 'ecommerce-product-catalog' ),
+				),
+			)
+		);
+	}
+
+	/**
+	 * Returns the decision of a PDF that wasn't used: compare (G) or pick a product (H, I).
+	 *
+	 * @param IC_AI_Target $target  Target.
+	 * @param int          $post_id Post ID.
+	 * @param string       $state   State letter G, H or I.
+	 * @param array        $result  Stored analysis result.
+	 * @param array        $entry   Source entry.
+	 * @param array        $costs   Credit costs {enhance, source_analysis}.
+	 * @return array
+	 */
+	private function source_decision( $target, $post_id, $state, array $result, array $entry, array $costs ) {
+		$identity = isset( $result['identity'] ) && is_array( $result['identity'] ) ? $result['identity'] : array();
+		$product  = isset( $result['product_identity'] ) && is_array( $result['product_identity'] ) ? $result['product_identity'] : array();
+		$details  = isset( $identity['details'] ) && is_array( $identity['details'] ) ? $identity['details'] : array();
+		$groups   = $this->source_entry_groups( $entry );
+		$types    = $this->source_strong_types( $target );
+		if ( 'G' === $state ) {
+			$rows  = array();
+			$shown = array();
+			foreach ( $types as $type ) {
+				$mine   = $this->source_product_value( $product, $type );
+				$theirs = $this->source_groups_values( $groups, $type );
+				if ( '' === $mine && empty( $theirs ) ) {
+					continue;
+				}
+				$shown[] = $type;
+				$mark    = '' !== $mine && ! empty( $theirs ) ? ( $this->source_value_in( $type, $mine, $theirs ) ? 'same' : 'different' ) : '';
+				$rows[]  = array(
+					'label'    => $this->source_type_label( $target, $type ),
+					'product'  => '' !== $mine ? $mine : '—',
+					'pdf'      => $this->source_list( $theirs ),
+					'mark'     => $mark,
+					'markText' => $this->source_mark_text( $mark ),
+				);
+			}
+			$compared = isset( $details['comparable'] ) && is_array( $details['comparable'] ) ? array_values( $details['comparable'] ) : array();
+			$page     = $this->source_groups_page( $groups, $shown );
+			$reading  = (int) $costs['enhance'] + (int) $costs['source_analysis'];
+			$fills    = IC_AI_Source_Document::fill_count( $target, $post_id, '' );
+			return array(
+				'kind'    => 'compare',
+				'title'   => __( 'Compare identifiers', 'ecommerce-product-catalog' ),
+				'head'    => array( '', __( 'This product', 'ecommerce-product-catalog' ), __( 'In the PDF', 'ecommerce-product-catalog' ) ),
+				'rows'    => $rows,
+				'foot'    => null === $page ? '' : sprintf(
+					/* translators: 1: PDF page number, 2: identifier type, for example MPN. */
+					__( 'From page %1$d of the PDF. A different %2$s usually means a different product.', 'ecommerce-product-catalog' ),
+					$page,
+					$this->source_type_label( $target, isset( $compared[0] ) ? (string) $compared[0] : 'mpn' )
+				),
+				'actions' => array(
+					array(
+						'type'  => 'choose',
+						'label' => __( 'Choose another PDF', 'ecommerce-product-catalog' ),
+						'cost'  => sprintf(
+							/* translators: %d: AI Credits an Enhance run with a new PDF uses. */
+							_n( 'Reading the new PDF uses %d AI Credit when you click Enhance with PDF.', 'Reading the new PDF uses %d AI Credits when you click Enhance with PDF.', $reading, 'ecommerce-product-catalog' ),
+							$reading
+						),
+					),
+					array(
+						'type'  => 'useAnyway',
+						'label' => __( 'Use this PDF anyway', 'ecommerce-product-catalog' ),
+						'cost'  => $fills > 0 ? sprintf(
+							/* translators: %d: number of fields filled from the PDF. */
+							_n( 'No AI Credit · fills %d field from it', 'No AI Credit · fills %d fields from it', $fills, 'ecommerce-product-catalog' ),
+							$fills
+						) : __( 'No AI Credit', 'ecommerce-product-catalog' ),
+					),
+				),
+			);
+		}
+		$agreed = isset( $details['agreed'] ) && is_array( $details['agreed'] ) ? $details['agreed'] : array();
+		$picks  = $groups;
+		if ( 'I' === $state && ! empty( $agreed ) ) {
+			$picks = array_values(
+				array_filter(
+					$groups,
+					static function ( $group ) use ( $agreed ) {
+						return isset( $group['group_id'] ) && in_array( (string) $group['group_id'], array_map( 'strval', $agreed ), true );
+					}
+				)
+			);
+		}
+		$parts = array();
+		foreach ( $types as $type ) {
+			$mine = $this->source_product_value( $product, $type );
+			if ( '' !== $mine ) {
+				$parts[] = $this->source_type_label( $target, $type ) . ' ' . $mine;
+			}
+		}
+		$cards = array();
+		foreach ( $picks as $group ) {
+			if ( ! isset( $group['group_id'] ) || ! is_string( $group['group_id'] ) || '' === $group['group_id'] ) {
+				continue;
+			}
+			$ids = array();
+			foreach ( $types as $type ) {
+				$values = $this->source_group_values( $group, $type );
+				if ( empty( $values ) ) {
+					continue;
+				}
+				$label = $this->source_type_label( $target, $type );
+				if ( 'I' !== $state ) {
+					foreach ( $values as $value ) {
+						$ids[] = array(
+							'text'     => $label . ' ' . $value,
+							'mark'     => '',
+							'markText' => '',
+						);
+					}
+					continue;
+				}
+				$mine  = $this->source_product_value( $product, $type );
+				$mark  = '' !== $mine ? ( $this->source_value_in( $type, $mine, $values ) ? 'same' : 'different' ) : '';
+				$ids[] = array(
+					'text'     => $label . ' ' . implode( ' · ', $values ),
+					'mark'     => $mark,
+					'markText' => $this->source_mark_text( $mark ),
+				);
+			}
+			$name    = $this->source_group_name( $group );
+			$fills   = IC_AI_Source_Document::fill_count( $target, $post_id, $group['group_id'] );
+			$cards[] = array(
+				'groupId'  => $group['group_id'],
+				'name'     => $name,
+				'ids'      => $ids,
+				'useLabel' => sprintf(
+					/* translators: %s: product picked in the PDF, for example XL15. */
+					__( 'Use %s', 'ecommerce-product-catalog' ),
+					$name
+				),
+				'foot'     => ( $fills > 0 ? sprintf(
+					/* translators: %d: number of fields filled from the picked product. */
+					_n( 'Fills %d field from it.', 'Fills %d fields from it.', $fills, 'ecommerce-product-catalog' ),
+					$fills
+				) . ' ' : '' ) . __( 'No AI Credit is used.', 'ecommerce-product-catalog' ),
+			);
+		}
+		return array(
+			'kind'    => 'pick',
+			'title'   => __( 'Which product in the PDF is this?', 'ecommerce-product-catalog' ),
+			'product' => sprintf(
+				/* translators: %s: this product's identifiers, for example "MPN XL13 · GTIN 4006381333915", or "no MPN or GTIN". */
+				__( 'This product: %s', 'ecommerce-product-catalog' ),
+				! empty( $parts ) ? implode( ' · ', $parts ) : sprintf(
+					/* translators: %s: identifier types, for example "MPN or GTIN". */
+					__( 'no %s', 'ecommerce-product-catalog' ),
+					$this->source_strong_types_join( $target )
+				)
+			),
+			'lines'   => 'I' === $state,
+			'cards'   => $cards,
+			'button'  => __( 'Use selected', 'ecommerce-product-catalog' ),
+			'foot'    => __( 'No AI Credit is used.', 'ecommerce-product-catalog' ),
+		);
+	}
+
+	/**
+	 * Returns the identity groups of a source entry's stored bundle.
+	 *
+	 * @param array $entry Source entry.
+	 * @return array
+	 */
+	private function source_entry_groups( array $entry ) {
+		return isset( $entry['analysis']['bundle']['item']['identities'] ) && is_array( $entry['analysis']['bundle']['item']['identities'] ) ? array_values( array_filter( $entry['analysis']['bundle']['item']['identities'], 'is_array' ) ) : array();
+	}
+
+	/**
+	 * Whether a product identifier equals one of the given document values (normalized).
+	 *
+	 * @param string   $type   Identifier type.
+	 * @param string   $value  Product value.
+	 * @param string[] $values Document values.
+	 * @return bool
+	 */
+	private function source_value_in( $type, $value, array $values ) {
+		$mine = $this->source_normalize( $type, $value );
+		foreach ( $values as $candidate ) {
+			if ( '' !== $mine && $this->source_normalize( $type, $candidate ) === $mine ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Returns the words of an identifier comparison mark.
+	 *
+	 * @param string $mark same, different or ''.
+	 * @return string
+	 */
+	private function source_mark_text( $mark ) {
+		if ( 'same' === $mark ) {
+			return __( 'same', 'ecommerce-product-catalog' );
+		}
+		return 'different' === $mark ? __( 'different', 'ecommerce-product-catalog' ) : '';
+	}
+
+	/**
+	 * Returns the PDF page of the first group that has a value of the shown types, or null.
+	 *
+	 * @param array    $groups Identity groups.
+	 * @param string[] $types  Shown identifier types.
+	 * @return int|null
+	 */
+	private function source_groups_page( array $groups, array $types ) {
+		foreach ( $groups as $group ) {
+			$has = false;
+			foreach ( $types as $type ) {
+				if ( array() !== $this->source_group_values( $group, $type ) ) {
+					$has = true;
+					break;
+				}
+			}
+			if ( ! $has ) {
+				continue;
+			}
+			if ( isset( $group['loc']['kind'], $group['loc']['page'] ) && 'page' === $group['loc']['kind'] && is_numeric( $group['loc']['page'] ) ) {
+				return (int) $group['loc']['page'];
+			}
+			if ( isset( $group['page'] ) && is_numeric( $group['page'] ) ) {
+				return (int) $group['page'];
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Returns the message of identifiers that disagree (state I).
+	 *
+	 * @param IC_AI_Target $target   Target.
+	 * @param array        $product  Product identity.
+	 * @param array        $groups   Bundle identity groups.
+	 * @param array        $compared Comparable types.
+	 * @return array
+	 */
+	private function source_contradiction_message( $target, array $product, array $groups, array $compared ) {
+		$matches = array();
+		foreach ( $compared as $type ) {
+			$value = $this->source_product_value( $product, $type );
+			if ( '' === $value ) {
+				continue;
+			}
+			foreach ( $groups as $index => $group ) {
+				$found = false;
+				foreach ( $this->source_group_values( $group, $type ) as $candidate ) {
+					if ( $this->source_normalize( $type, $candidate ) === $this->source_normalize( $type, $value ) ) {
+						$found = true;
+						break;
+					}
+				}
+				if ( $found ) {
+					$matches[ $type ] = $index;
+					break;
+				}
+			}
+		}
+		$types = array_keys( $matches );
+		$first = isset( $types[0] ) ? $types[0] : ( isset( $compared[0] ) ? (string) $compared[0] : 'mpn' );
+		$label = $this->source_type_label( $target, $first );
+		$name  = isset( $matches[ $first ] ) ? $this->source_group_name( $groups[ $matches[ $first ] ] ) : '';
+		$other = '';
+		foreach ( $types as $type ) {
+			if ( $type !== $first && $matches[ $type ] !== $matches[ $first ] ) {
+				$other = $type;
+				break;
+			}
+		}
+		if ( '' !== $other ) {
+			$text = sprintf(
+				/* translators: 1: identifier type, 2: product in the PDF, 3: other identifier type, 4: other product in the PDF. */
+				__( "This product's %1\$s matches %2\$s in the PDF, but its %3\$s matches %4\$s.", 'ecommerce-product-catalog' ),
+				$label,
+				$name,
+				$this->source_type_label( $target, $other ),
+				$this->source_group_name( $groups[ $matches[ $other ] ] )
+			);
+		} else {
+			foreach ( $compared as $type ) {
+				if ( $type !== $first && isset( $matches[ $first ] ) && array() !== $this->source_group_values( $groups[ $matches[ $first ] ], $type ) ) {
+					$other = (string) $type;
+					break;
+				}
+			}
+			if ( '' !== $other ) {
+				$text = sprintf(
+					/* translators: 1: identifier type, 2: product in the PDF, 3: other identifier type. */
+					__( "This product's %1\$s matches %2\$s in the PDF, but its %3\$s doesn't.", 'ecommerce-product-catalog' ),
+					$label,
+					$name,
+					$this->source_type_label( $target, $other )
+				);
+			}
+		}
+		if ( '' !== $other ) {
+			$text .= ' ' . sprintf(
+				/* translators: 1: identifier type, 2: other identifier type. */
+				__( 'Check the %1$s and %2$s fields, or pick the right product below.', 'ecommerce-product-catalog' ),
+				$label,
+				$this->source_type_label( $target, $other )
+			);
+		} else {
+			$text = '' !== $name ? sprintf(
+				/* translators: 1: identifier type, 2: product in the PDF. */
+				__( "This product's %1\$s matches %2\$s in the PDF.", 'ecommerce-product-catalog' ),
+				$label,
+				$name
+			) . ' ' : '';
+			$text .= sprintf(
+				/* translators: %s: identifier type. */
+				__( 'Check the %s field, or pick the right product below.', 'ecommerce-product-catalog' ),
+				$label
+			);
+		}
+		return $this->source_message( 'I', '', 'warning', __( 'PDF not used: identifiers disagree', 'ecommerce-product-catalog' ), array( $text ), false, $this->source_go_field( $target, $first ) );
+	}
+
+	/**
+	 * Returns the product value of an identifier type.
+	 *
+	 * @param array  $product Product identity.
+	 * @param string $type    Identifier type.
+	 * @return string
+	 */
+	private function source_product_value( array $product, $type ) {
+		$value = isset( $product[ $type ] ) ? $product[ $type ] : '';
+		if ( is_array( $value ) ) {
+			$value = isset( $value['value'] ) ? $value['value'] : '';
+		}
+		return is_scalar( $value ) ? trim( (string) $value ) : '';
+	}
+
+	/**
+	 * Returns the values of one identifier type in an identity group.
+	 *
+	 * @param array  $group Identity group.
+	 * @param string $type  mpn, gtin or sku (codes).
+	 * @return string[]
+	 */
+	private function source_group_values( array $group, $type ) {
+		$key    = 'sku' === $type ? 'codes' : $type;
+		$values = array();
+		foreach ( isset( $group[ $key ] ) && is_array( $group[ $key ] ) ? $group[ $key ] : array() as $item ) {
+			$value = is_array( $item ) ? ( isset( $item['value'] ) ? $item['value'] : '' ) : $item;
+			if ( is_scalar( $value ) && '' !== trim( (string) $value ) ) {
+				$values[] = trim( (string) $value );
+			}
+		}
+		if ( 'mpn' === $type && empty( $values ) ) {
+			// D1: a group without an MPN value shows its product/article/order code where the MPN is compared.
+			$kinds = class_exists( 'IC_Source_Identity', false ) ? IC_Source_Identity::MPN_CODE_KINDS : array( 'product_code', 'article_number', 'order_code' );
+			foreach ( isset( $group['codes'] ) && is_array( $group['codes'] ) ? $group['codes'] : array() as $item ) {
+				$value = is_array( $item ) && isset( $item['value'], $item['label_kind'] ) && in_array( $item['label_kind'], $kinds, true ) ? $item['value'] : '';
+				if ( is_scalar( $value ) && '' !== trim( (string) $value ) ) {
+					$values[] = trim( (string) $value );
+				}
+			}
+		}
+		return $values;
+	}
+
+	/**
+	 * Returns the distinct values of one identifier type over all groups.
+	 *
+	 * @param array  $groups Identity groups.
+	 * @param string $type   Identifier type.
+	 * @return string[]
+	 */
+	private function source_groups_values( array $groups, $type ) {
+		$values = array();
+		foreach ( $groups as $group ) {
+			foreach ( $this->source_group_values( $group, $type ) as $value ) {
+				if ( ! in_array( $value, $values, true ) ) {
+					$values[] = $value;
+				}
+			}
+		}
+		return $values;
+	}
+
+	/**
+	 * Returns the display name of an identity group (first MPN, else GTIN, else code).
+	 *
+	 * @param array $group Identity group.
+	 * @return string
+	 */
+	private function source_group_name( array $group ) {
+		foreach ( array( 'mpn', 'gtin', 'sku' ) as $type ) {
+			$values = $this->source_group_values( $group, $type );
+			if ( ! empty( $values ) ) {
+				return $values[0];
+			}
+		}
+		return '';
+	}
+
+	/**
+	 * Normalizes an identifier value for comparison.
+	 *
+	 * @param string $type  Identifier type.
+	 * @param string $value Value.
+	 * @return string
+	 */
+	private function source_normalize( $type, $value ) {
+		if ( class_exists( 'IC_Source_Identity', false ) ) {
+			return IC_Source_Identity::by_type( 'gtin' === $type ? 'gtin' : 'mpn', (string) $value );
+		}
+		return strtoupper( (string) $value );
+	}
+
+	/**
+	 * Returns the label of an identifier type from its registered field.
+	 *
+	 * @param IC_AI_Target $target Target.
+	 * @param string       $type   Identifier type.
+	 * @return string
+	 */
+	private function source_type_label( $target, $type ) {
+		$fields = IC_AI_Source_Schema::identifier_fields( $target );
+		$map    = $target->field_map();
+		$field  = isset( $fields[ $type ]['field'] ) ? $fields[ $type ]['field'] : '';
+		$label  = '' !== $field && isset( $map[ $field ]['label'] ) && is_scalar( $map[ $field ]['label'] ) ? trim( wp_strip_all_tags( (string) $map[ $field ]['label'] ) ) : '';
+		$label  = trim( rtrim( $label, ':' ) );
+		return '' !== $label ? $label : strtoupper( (string) $type );
+	}
+
+	/**
+	 * Returns the "Go to the field" action of an identifier type.
+	 *
+	 * @param IC_AI_Target $target Target.
+	 * @param string       $type   Identifier type.
+	 * @return array List with zero or one action.
+	 */
+	private function source_go_field( $target, $type ) {
+		$fields   = IC_AI_Source_Schema::identifier_fields( $target );
+		$map      = $target->field_map();
+		$field    = isset( $fields[ $type ]['field'] ) ? $fields[ $type ]['field'] : '';
+		$selector = '' !== $field && ! empty( $map[ $field ]['input_selector'] ) && is_string( $map[ $field ]['input_selector'] ) ? $map[ $field ]['input_selector'] : '';
+		if ( '' === $selector ) {
+			return array();
+		}
+		return array(
+			array(
+				'type'     => 'goField',
+				'label'    => sprintf(
+					/* translators: %s: identifier type, for example MPN. */
+					__( 'Go to the %s field', 'ecommerce-product-catalog' ),
+					$this->source_type_label( $target, $type )
+				),
+				'selector' => $selector,
+			),
+		);
+	}
+
+	/**
+	 * Returns the strong identifier types of a target in registration order.
+	 *
+	 * @param IC_AI_Target $target Target.
+	 * @return string[]
+	 */
+	private function source_strong_types( $target ) {
+		$types = array();
+		foreach ( IC_AI_Source_Schema::identifier_fields( $target ) as $type => $field ) {
+			if ( isset( $field['strength'] ) && 'strong' === $field['strength'] ) {
+				$types[] = (string) $type;
+			}
+		}
+		return $types;
+	}
+
+	/**
+	 * Returns the first strong identifier type the product lacks that some group has.
+	 *
+	 * @param IC_AI_Target $target  Target.
+	 * @param array        $product Product identity.
+	 * @param array        $groups  Identity groups.
+	 * @return string
+	 */
+	private function source_missing_type( $target, array $product, array $groups ) {
+		$strong = $this->source_strong_types( $target );
+		foreach ( $strong as $type ) {
+			if ( '' === $this->source_product_value( $product, $type ) && array() !== $this->source_groups_values( $groups, $type ) ) {
+				return $type;
+			}
+		}
+		return isset( $strong[0] ) ? $strong[0] : 'mpn';
+	}
+
+	/**
+	 * Returns the strong identifier types as "an MPN or GTIN".
+	 *
+	 * @param IC_AI_Target $target Target.
+	 * @return string
+	 */
+	private function source_strong_types_text( $target ) {
+		return sprintf(
+			/* translators: %s: identifier types, for example "MPN or GTIN". */
+			_x( 'an %s', 'article before identifier types', 'ecommerce-product-catalog' ),
+			$this->source_strong_types_join( $target )
+		);
+	}
+
+	/**
+	 * Returns the strong identifier types as "MPN or GTIN".
+	 *
+	 * @param IC_AI_Target $target Target.
+	 * @return string
+	 */
+	private function source_strong_types_join( $target ) {
+		$labels = array();
+		foreach ( $this->source_strong_types( $target ) as $type ) {
+			$labels[] = $this->source_type_label( $target, $type );
+		}
+		if ( empty( $labels ) ) {
+			$labels[] = $this->source_type_label( $target, 'mpn' );
+		}
+		$last = array_pop( $labels );
+		return empty( $labels ) ? $last : sprintf(
+			/* translators: 1: identifier types, 2: last identifier type. */
+			_x( '%1$s or %2$s', 'identifier types', 'ecommerce-product-catalog' ),
+			implode( $this->source_list_separator(), $labels ),
+			$last
+		);
+	}
+
+	/**
+	 * Returns the list item separator.
+	 *
+	 * @return string
+	 */
+	private function source_list_separator() {
+		return function_exists( 'wp_get_list_item_separator' ) ? wp_get_list_item_separator() : ', ';
+	}
+
+	/**
+	 * Joins list items as "a, b and c"; more than 3 items as "a, b, c and 2 more".
+	 *
+	 * @param string[] $items Items.
+	 * @return string
+	 */
+	private function source_list( array $items ) {
+		$items = array_values( array_filter( array_map( 'strval', $items ), 'strlen' ) );
+		$count = count( $items );
+		if ( 0 === $count ) {
+			return '';
+		}
+		if ( 1 === $count ) {
+			return $items[0];
+		}
+		if ( $count > 3 ) {
+			$rest = $count - 3;
+			$head = implode( $this->source_list_separator(), array_slice( $items, 0, 3 ) );
+			$last = sprintf(
+				/* translators: %d: number of further list items. */
+				_n( '%d more', '%d more', $rest, 'ecommerce-product-catalog' ),
+				$rest
+			);
+		} else {
+			$last = array_pop( $items );
+			$head = implode( $this->source_list_separator(), $items );
+		}
+		return sprintf(
+			/* translators: 1: first list items, 2: last list item. */
+			_x( '%1$s and %2$s', 'last two items of a list', 'ecommerce-product-catalog' ),
+			$head,
+			$last
+		);
+	}
+
+	/**
+	 * Returns the source schema and identifier values of the editor form.
+	 *
+	 * @param IC_AI_Target $target  Target.
+	 * @param int          $post_id Post ID.
+	 * @param array        $parsed  Parsed form data.
+	 * @return array Schema key or identifier field key => raw value.
+	 */
+	private function source_request_values( $target, $post_id, $parsed ) {
+		$values    = array();
+		$field_map = $target->field_map();
+		foreach ( $field_map as $field_key => $field ) {
+			if ( ! is_array( $field ) || empty( $field['source_fillable'] ) ) {
+				continue;
+			}
+			$field_key          = (string) $field_key;
+			$field['target']    = $target;
+			$field['field_key'] = $field_key;
+			$value              = $this->collect_field_value( $field, $post_id, $parsed );
+			if ( isset( $field['type'] ) && 'group' === $field['type'] ) {
+				foreach ( is_array( $value ) ? $value : array() as $sub_key => $sub_value ) {
+					$values[ $field_key . '.' . $sub_key ] = $sub_value;
+				}
+				continue;
+			}
+			$values[ $field_key ] = $this->source_stored_fallback( $field, $post_id, $parsed, $value );
+		}
+		foreach ( IC_AI_Source_Schema::identifier_fields( $target ) as $identifier ) {
+			$field    = isset( $field_map[ $identifier['field'] ] ) && is_array( $field_map[ $identifier['field'] ] ) ? $field_map[ $identifier['field'] ] : array();
+			$form_key = ! empty( $field['form_field'] ) ? (string) $field['form_field'] : '';
+			if ( '' !== $form_key && isset( $parsed[ $form_key ] ) && is_scalar( $parsed[ $form_key ] ) ) {
+				$values[ $identifier['field'] ] = sanitize_text_field( (string) $parsed[ $form_key ] );
+			}
+		}
+		return $values;
+	}
+
+	/**
+	 * Returns the stored meta value of a field that is missing from the posted form.
+	 *
+	 * The block editor posts no #post form, so a meta field absent from the form
+	 * is read from the product. A posted value, even empty, wins.
+	 *
+	 * @param array $field     Field definition.
+	 * @param int   $post_id   Post ID.
+	 * @param array $parsed    Parsed form data.
+	 * @param mixed $collected Value collected for the field.
+	 * @return mixed
+	 */
+	private function source_stored_fallback( $field, $post_id, $parsed, $collected ) {
+		$type = isset( $field['type'] ) ? $field['type'] : 'meta';
+		if ( ! in_array( $type, array( 'meta', 'custom_meta', 'post_meta' ), true ) || empty( $field['meta_key'] ) || ( null !== $collected && '' !== $collected ) ) {
+			return $collected;
+		}
+		$form_key = ! empty( $field['form_field'] ) ? (string) $field['form_field'] : (string) $field['meta_key'];
+		if ( array_key_exists( $form_key, $parsed ) ) {
+			return $collected;
+		}
+		$stored = get_post_meta( absint( $post_id ), (string) $field['meta_key'], true );
+		$plain  = is_scalar( $stored ) && ! is_bool( $stored );
+		if ( ! $plain || '' === (string) $stored ) {
+			// Meta the host keeps outside the plain rows (ic_ai_source_stored_meta).
+			$kept = IC_AI_Source_Schema::stored_meta( isset( $field['target'] ) ? $field['target'] : null, $post_id, (string) $field['meta_key'] );
+			if ( '' !== $kept ) {
+				return sanitize_text_field( $kept );
+			}
+		}
+		return $plain ? sanitize_text_field( (string) $stored ) : $collected;
+	}
+
+	/**
+	 * Runs an editor Enhance request with the source document of a post.
+	 *
+	 * Sends form (b) when the stored facts bundle is reusable, else form (a)
+	 * with the PDF. A form (b) refused for a missing or invalid source context
+	 * is sent once more with the PDF at the same expected credits.
+	 *
+	 * @param IC_AI_Target $target               Target.
+	 * @param int          $post_id              Post ID.
+	 * @param array        $payload              Enhance payload.
+	 * @param array        $context              Context payload.
+	 * @param string       $job_id               Job ID (empty for a fresh request).
+	 * @param string       $editor_type          Editor type.
+	 * @param array        $qa_context           Clarifying-question answers.
+	 * @param bool         $questions_suppressed Whether further questions are suppressed.
+	 * @param array        $parsed               Parsed form data.
+	 * @param string       $intent               enhance, refine or analyze_again.
+	 * @param int          $expected             Credits the user clicked.
+	 * @return array|WP_Error
+	 */
+	private function source_enhancement( $target, $post_id, $payload, $context, $job_id, $editor_type, $qa_context, $questions_suppressed, $parsed, $intent, $expected ) {
+		$client   = $this->manager->client();
+		$values   = $this->source_request_values( $target, $post_id, $parsed );
+		$prepared = IC_AI_Source_Document::prepare( $target, $post_id, $intent, $expected, $values, $values );
+		if ( is_wp_error( $prepared ) ) {
+			return $prepared;
+		}
+		if ( null === $prepared['form'] ) {
+			return $client->request_enhancement( $target, $payload, $context, $job_id, 1, false, '', $qa_context, $questions_suppressed, $editor_type, array(), $post_id );
+		}
+		if ( 'a' === $prepared['form'] ) {
+			IC_AI_Source_Document::record_consent( $post_id, get_current_user_id() );
+		}
+		$result = $client->request_enhancement(
+			$target,
+			$payload,
+			$context,
+			$job_id,
+			1,
+			false,
+			'',
+			$qa_context,
+			$questions_suppressed,
+			$editor_type,
+			array(
+				'context' => $prepared['context'],
+				'file'    => $prepared['file'],
+			),
+			$post_id
+		);
+		if ( 'b' !== $prepared['form'] || ! is_wp_error( $result ) || ! in_array( $this->source_error_code( $result ), array( 'ic_ai_source_document_required', 'ic_ai_source_context_invalid' ), true ) ) {
+			return $result;
+		}
+		IC_AI_Source_Document::drop_bundle( $post_id );
+		$prepared = IC_AI_Source_Document::prepare( $target, $post_id, 'refine' === $intent ? 'enhance' : $intent, $expected, $values, $values, true );
+		if ( is_wp_error( $prepared ) ) {
+			return $prepared;
+		}
+		IC_AI_Source_Document::record_consent( $post_id, get_current_user_id() );
+		return $client->request_enhancement(
+			$target,
+			$payload,
+			$context,
+			$job_id,
+			1,
+			false,
+			'',
+			$qa_context,
+			$questions_suppressed,
+			$editor_type,
+			array(
+				'context' => $prepared['context'],
+				'file'    => $prepared['file'],
+			),
+			$post_id
+		);
+	}
+
+	/**
+	 * Stores the source block of a successful response and returns the sidebar view.
+	 *
+	 * @param IC_AI_Target $target     Target.
+	 * @param int          $post_id    Post ID.
+	 * @param mixed        $result     Enhance result.
+	 * @param array        $parsed     Parsed form data.
+	 * @param bool         $has_source Whether the post has an available source entry.
+	 * @return array|null Null when the response has no source block.
+	 */
+	private function store_source_result( $target, $post_id, $result, $parsed, $has_source ) {
+		if ( ! $has_source || ! is_array( $result ) || ! isset( $result['source'] ) || ! is_array( $result['source'] ) ) {
+			return null;
+		}
+		$values = $this->source_request_values( $target, $post_id, $parsed );
+		IC_AI_Source_Document::store_result( $target, $post_id, $result['source'], IC_AI_Source_Schema::product_identity( $target, $post_id, $values ), IC_AI_Source_Document::current_values( $target, $post_id, $values ) );
+		return $this->source_view( $target, $post_id, array( 'result' => true ) );
+	}
+
+	/**
+	 * Returns the service error code of a source request error.
+	 *
+	 * @param WP_Error $error Error.
+	 * @return string
+	 */
+	private function source_error_code( $error ) {
+		if ( ! is_wp_error( $error ) ) {
+			return '';
+		}
+		$code = (string) $error->get_error_code();
+		if ( 0 === strpos( $code, 'ic_ai_source_' ) || in_array( $code, array( 'ic_ai_credit_cost_changed', 'ic_ai_quota_insufficient' ), true ) ) {
+			return $code;
+		}
+		$data = $error->get_error_data();
+		if ( is_array( $data ) && isset( $data['body'] ) && is_array( $data['body'] ) && isset( $data['body']['code'] ) && is_string( $data['body']['code'] ) ) {
+			return sanitize_key( $data['body']['code'] );
+		}
+		return '';
+	}
+
+	/**
+	 * Maps a refused or failed source Enhance request to its sidebar message (states L, M, N, O).
+	 *
+	 * Applies the side effect of the code: a read refusal is kept on the source,
+	 * a file gone at click time removes the stale entry. Unmapped codes keep
+	 * today's error payload.
+	 *
+	 * @param IC_AI_Target $target   Target.
+	 * @param int          $post_id  Post ID.
+	 * @param WP_Error     $error    Request error.
+	 * @param int          $expected Credits the user clicked.
+	 * @return array|null {message, args} (args for source_view()), or null when unmapped.
+	 */
+	private function source_request_error( $target, $post_id, $error, $expected ) {
+		if ( ! is_wp_error( $error ) || ! class_exists( 'IC_AI_Source_Document', false ) ) {
+			return null;
+		}
+		$code   = $this->source_error_code( $error );
+		$data   = $error->get_error_data();
+		$data   = is_array( $data ) ? $data : array();
+		$body   = isset( $data['body'] ) && is_array( $data['body'] ) ? $data['body'] : array();
+		$server = isset( $data['status'] );
+		$state  = IC_AI_Source_Document::sidebar_state( $target, $post_id );
+		$costs  = $state['costs'];
+		$entry  = IC_AI_Source_Document::entry( $post_id );
+		$args   = array();
+		$values = array( 'server' => $server );
+		switch ( $code ) {
+			case 'ic_ai_source_too_large':
+			case 'ic_ai_source_body_too_large':
+				$limit              = isset( $body['limit'] ) ? absint( $body['limit'] ) : ( isset( $data['limit'] ) ? absint( $data['limit'] ) : 0 );
+				$values['limit']    = $limit > 0 ? $limit : (int) $state['limits']['max_file_size'];
+				$values['size']     = isset( $data['size'] ) ? absint( $data['size'] ) : ( isset( $entry['size'] ) ? absint( $entry['size'] ) : 0 );
+				$values['filename'] = isset( $data['filename'] ) && is_string( $data['filename'] ) ? $data['filename'] : ( isset( $entry['filename'] ) && is_string( $entry['filename'] ) ? $entry['filename'] : '' );
+				$message            = $this->source_notice_message( 'ic_ai_source_too_large', $values, $costs );
+				break;
+			case 'ic_ai_source_not_pdf':
+			case 'ic_ai_source_type_mismatch':
+				$message = $this->source_notice_message( $code, $values, $costs );
+				break;
+			case 'ic_ai_source_file_missing':
+			case 'ic_ai_source_attachment_invalid':
+				IC_AI_Source_Document::remove( $post_id, $target );
+				$message = $this->source_notice_message( $code, $values, $costs );
+				break;
+			case 'ic_ai_source_rate_limited':
+			case 'ic_ai_source_attachment_forbidden':
+				$message = $this->source_notice_message( $code, $values, $costs );
+				break;
+			case 'ic_ai_credit_cost_changed':
+				$required                  = isset( $data['required'] ) ? absint( $data['required'] ) : ( isset( $body['required'] ) ? absint( $body['required'] ) : 0 );
+				$values['required']        = $required;
+				$values['clicked_reading'] = (int) $expected > (int) $costs['enhance'];
+				$message                   = $this->source_notice_message( $code, $values, $costs );
+				$args['required']          = $required;
+				break;
+			case 'ic_ai_quota_insufficient':
+				$values['required']  = isset( $body['required'] ) ? absint( $body['required'] ) : ( isset( $data['required'] ) ? absint( $data['required'] ) : 0 );
+				$values['available'] = isset( $body['available'] ) ? absint( $body['available'] ) : ( isset( $data['available'] ) ? absint( $data['available'] ) : 0 );
+				if ( $this->can_manage_target_settings( $target ) ) {
+					$actions           = $this->billing_recovery_actions( $target->integration(), $error, $this->manager->client()->site_settings() );
+					$values['buy_url'] = ! empty( $actions['buy_enhancements_url'] ) ? $actions['buy_enhancements_url'] : '';
+				}
+				$message = $this->source_notice_message( $code, $values, $costs );
+				break;
+			default:
+				if ( ! in_array( $code, IC_AI_Source_Document::READ_ERROR_CODES, true ) ) {
+					return null;
+				}
+				IC_AI_Source_Document::mark_read_error( $post_id, $code );
+				$message = $this->source_notice_message( $code, array( 'max_pages' => $state['limits']['max_pages'] ), $costs );
+		}
+		if ( ! is_array( $message ) ) {
+			return null;
+		}
+		$message['code'] = $code;
+		$args[ 'L' === $message['state'] ? 'notice' : 'message' ] = $message;
+		return array(
+			'message' => $message,
+			'args'    => $args,
+		);
+	}
+
+	/**
+	 * Sends the sidebar error of a source request when its code is mapped; returns otherwise.
+	 *
+	 * @param IC_AI_Target $target      Target.
+	 * @param int          $post_id     Post ID.
+	 * @param WP_Error     $error       Request error.
+	 * @param bool         $source_run  Whether the click went through the source path.
+	 * @param bool         $source_poll Whether this is a job poll of a post with a source.
+	 * @param int          $expected    Credits the user clicked.
+	 * @return void
+	 */
+	private function maybe_send_source_request_error( $target, $post_id, $error, $source_run, $source_poll, $expected ) {
+		if ( ! $source_run && ! $source_poll ) {
+			return;
+		}
+		if ( ! $source_run && 0 !== strpos( $this->source_error_code( $error ), 'ic_ai_source_' ) ) {
+			return;
+		}
+		$mapped = $this->source_request_error( $target, $post_id, $error, $expected );
+		if ( null !== $mapped ) {
+			$this->send_source_request_error( $target, $post_id, $mapped );
+		}
+	}
+
+	/**
+	 * Sends the JSON error of a mapped source request error.
+	 *
+	 * @param IC_AI_Target $target  Target.
+	 * @param int          $post_id Post ID.
+	 * @param array        $mapped  Result of source_request_error().
+	 * @return void
+	 */
+	private function send_source_request_error( $target, $post_id, array $mapped ) {
+		wp_send_json_error(
+			array(
+				'message'      => $mapped['message']['head'],
+				'code'         => $mapped['message']['code'],
+				'source'       => $this->source_view( $target, $post_id, $mapped['args'] ),
+				'source_error' => $mapped['message'],
+			),
+			400
+		);
+	}
+
+	/**
+	 * Returns the message of a refused source document action (state L).
+	 *
+	 * @param WP_Error $error Error.
+	 * @return array Message {state, code, kind, icon, head, lines, free, actions}.
+	 */
+	private function source_error_view( $error ) {
+		$code = is_wp_error( $error ) ? (string) $error->get_error_code() : '';
+		$data = is_wp_error( $error ) ? $error->get_error_data() : array();
+		$data = is_array( $data ) ? $data : array();
+
+		$data['state'] = 'L';
+		$message       = in_array( $code, array( 'ic_ai_source_too_large', 'ic_ai_source_not_pdf', 'ic_ai_source_file_missing', 'ic_ai_source_attachment_invalid' ), true ) ? $this->source_notice_message( $code, $data ) : null;
+		if ( null === $message ) {
+			$message = $this->source_message( 'L', $code, 'error', '', array( __( 'You cannot edit this post.', 'ecommerce-product-catalog' ) ) );
+		}
+		return $message;
 	}
 
 	/**
@@ -2771,15 +6193,31 @@ class IC_AI_Admin {
 		// A queued/202 refine returns a job_id; polling with it resumes the same job the way
 		// ajax_preview() does, so a rate-limited refine finishes instead of stalling.
 		$editor_type = 'review' !== $context_screen && 'post' === $target->kind() ? $this->request_editor_type() : '';
-		$result      = $this->manager->client()->request_enhancement( $target, $payload, $context, $job_id, 1, false, '', $qa_context, true, $editor_type );
+		$has_source      = 'review' !== $context_screen && 'post' === $target->kind() && $this->source_sidebar_available( $target, $post_id ) && null !== IC_AI_Source_Document::entry( $post_id );
+		$source_run      = '' === $job_id && $has_source;
+		$source_expected = 0;
+		if ( $source_run ) {
+			// Re-check the file first so a file replaced since the last run is priced with reading.
+			IC_AI_Source_Document::refresh_file( $post_id );
+			$source_expected = IC_AI_Source_Document::predicted_credits( $target, $post_id, 'refine' );
+			$result          = $this->source_enhancement( $target, $post_id, $payload, $context, $job_id, $editor_type, $qa_context, true, $parsed, 'refine', $source_expected );
+		} else {
+			$result = $this->manager->client()->request_enhancement( $target, $payload, $context, $job_id, 1, false, '', $qa_context, true, $editor_type, array(), $post_id );
+		}
 		if ( is_wp_error( $result ) ) {
+			$this->maybe_send_source_request_error( $target, $post_id, $result, $source_run, $has_source && '' !== $job_id, $source_expected );
 			$error_payload = $this->enhancement_error_payload( $integration, $result, $site_settings, $target );
 			$status        = ! empty( $error_payload['license_flow'] ) ? 409 : 400;
 			if ( ! empty( $error_payload['queueable'] ) ) {
 				$status = 429;
 			}
+			if ( $source_run ) {
+				$error_payload['source'] = $this->source_view( $target, $post_id );
+			}
 			wp_send_json_error( $error_payload, $status );
 		}
+		$source_view = $this->store_source_result( $target, $post_id, $result, $parsed, $has_source );
+		unset( $result['source'] );
 		if ( 'taxonomy' === $target->kind() ) {
 			$saved                = $this->target_saved_preview( $target, $post_id );
 			$result['qa_answers'] = array();
@@ -2788,18 +6226,20 @@ class IC_AI_Admin {
 			$this->save_preview_response( $post_id, $integration, $result );
 		}
 
-		wp_send_json_success(
-			array(
-				'fields'               => isset( $result['fields'] ) && is_array( $result['fields'] ) ? $result['fields'] : array(),
-				'meta'                 => isset( $result['meta'] ) && is_array( $result['meta'] ) ? $result['meta'] : array(),
-				'questions'            => isset( $result['questions'] ) && is_array( $result['questions'] ) ? $this->normalize_preview_questions( $result['questions'] ) : array(),
-				'plans'                => isset( $result['plans'] ) ? $result['plans'] : array(),
-				'quota'                => isset( $result['quota'] ) ? $result['quota'] : array(),
-				'active_plan'          => isset( $result['active_plan'] ) ? $result['active_plan'] : array(),
-				'upgrade_url'          => isset( $result['upgrade_url'] ) ? $result['upgrade_url'] : '',
-				'buy_enhancements_url' => isset( $result['buy_enhancements_url'] ) ? $result['buy_enhancements_url'] : '',
-			)
+		$response = array(
+			'fields'               => isset( $result['fields'] ) && is_array( $result['fields'] ) ? $result['fields'] : array(),
+			'meta'                 => isset( $result['meta'] ) && is_array( $result['meta'] ) ? $result['meta'] : array(),
+			'questions'            => isset( $result['questions'] ) && is_array( $result['questions'] ) ? $this->normalize_preview_questions( $result['questions'] ) : array(),
+			'plans'                => isset( $result['plans'] ) ? $result['plans'] : array(),
+			'quota'                => isset( $result['quota'] ) ? $result['quota'] : array(),
+			'active_plan'          => isset( $result['active_plan'] ) ? $result['active_plan'] : array(),
+			'upgrade_url'          => isset( $result['upgrade_url'] ) ? $result['upgrade_url'] : '',
+			'buy_enhancements_url' => isset( $result['buy_enhancements_url'] ) ? $result['buy_enhancements_url'] : '',
 		);
+		if ( null !== $source_view ) {
+			$response['source'] = $source_view;
+		}
+		wp_send_json_success( $response );
 	}
 
 	/**
@@ -3052,6 +6492,39 @@ class IC_AI_Admin {
 	}
 
 	/**
+	 * Renders the AI box block shown while AI is paused for a changed site address.
+	 *
+	 * Users who can manage the AI settings get the settings link (A); others get no link (A2).
+	 *
+	 * @param IC_AI_Target|false $target Target.
+	 *
+	 * @return string
+	 */
+	private function site_address_box_html( $target ) {
+		$client  = $this->manager->client();
+		$refusal = $client->site_address_refusal();
+		$from    = IC_AI_Client::site_address_display( isset( $refusal['registered_url'] ) ? $refusal['registered_url'] : '' );
+		$to      = IC_AI_Client::site_address_display( home_url() );
+		$manager = $this->can_manage_target_settings( $target );
+		$html    = '<div class="ic-ai-site-address"><div class="ic-ai-source-msg ic-ai-source-msg-error">';
+		$html   .= '<p class="ic-ai-source-msg-head"><span class="ic-ai-source-msg-icon" aria-hidden="true">!</span>' . esc_html__( 'AI is paused on this site', 'ecommerce-product-catalog' ) . '</p>';
+		$html   .= '<p>' . sprintf(
+			/* translators: 1: previous site address, 2: current site address. */
+			esc_html__( "This site's address changed from %1\$s to %2\$s.", 'ecommerce-product-catalog' ),
+			'<b>' . esc_html( $from ) . '</b>',
+			'<b>' . esc_html( $to ) . '</b>'
+		) . '</p>';
+		if ( $manager ) {
+			$html .= '<p>' . esc_html__( 'No AI Credit was used.', 'ecommerce-product-catalog' ) . '</p>';
+			$html .= '<p class="ic-ai-source-acts"><a class="ic-ai-source-link" href="' . esc_url( $this->manager->settings()->settings_url( $target->integration(), $target ) ) . '">' . esc_html__( 'Fix it in AI settings', 'ecommerce-product-catalog' ) . '</a></p>';
+		} else {
+			$html .= '<p>' . esc_html__( 'Ask an administrator to fix it in impleCode AI settings.', 'ecommerce-product-catalog' ) . '</p>';
+		}
+
+		return $html . '</div></div>';
+	}
+
+	/**
 	 * Builds one editor-facing error payload for failed AI enhancement requests.
 	 *
 	 * @param IC_AI_Integration $integration   Integration.
@@ -3063,6 +6536,14 @@ class IC_AI_Admin {
 	 */
 	private function enhancement_error_payload( $integration, $error, $site_settings, $target = null ) {
 		$target = $target instanceof IC_AI_Target ? $target : ( is_object( $integration ) && method_exists( $integration, 'target' ) ? $integration->target( 'post' ) : false );
+		if ( IC_AI_Client::SITE_ADDRESS_CODE === $error->get_error_code() ) {
+			return array(
+				'message'             => $this->manager->client()->site_address_message(),
+				'code'                => IC_AI_Client::SITE_ADDRESS_CODE,
+				'site_address_paused' => true,
+				'site_address_html'   => $this->site_address_box_html( $target ),
+			);
+		}
 		if ( ! $this->can_manage_target_settings( $target ) ) {
 			return array(
 				'message' => $error->get_error_message(),
@@ -3395,11 +6876,33 @@ class IC_AI_Admin {
 		if ( 'taxonomy' === $target->kind() && is_callable( $target->context_callback() ) ) {
 			$term_context = array_merge( $term_context, (array) call_user_func( $target->context_callback(), $post_id, $target ) );
 		}
-		$result = 'taxonomy' === $target->kind() ? $this->manager->client()->request_enhancement( $target, $this->collect_target_term_payload( $target, $post_id ), $term_context, $job_id ) : $this->request_preview_for_post( $post_id, $integration, $job_id );
+		// Review page Enhance Again with a reusable PDF: the saved facts are sent (form b, 1 credit, override included).
+		$source_entry    = 'post' === $target->kind() && ! empty( $_POST['review_regenerate'] ) && $this->source_sidebar_available( $target, $post_id ) && null !== IC_AI_Source_Document::entry( $post_id );
+		$source_run      = false;
+		$source_expected = 0;
+		if ( $source_entry && '' === $job_id && isset( $_POST['source_expected_credits'] ) ) {
+			$sources    = IC_AI_Source_Document::sources( $post_id );
+			$source_run = ! empty( $sources ) && IC_AI_Source_Document::bundle_valid( $target, $post_id, $sources[0] );
+		}
+		$source_poll = $source_entry && '' !== $job_id;
+		if ( $source_run ) {
+			$source_expected = absint( wp_unslash( $_POST['source_expected_credits'] ) );
+			$result          = $this->source_enhancement( $target, $post_id, $this->collect_payload( $integration, $post_id, array() ), $this->collect_context_payload( $integration, $post_id, array() ), '', '', array(), false, array(), 'enhance', $source_expected );
+		} elseif ( $source_poll ) {
+			$result = $this->manager->client()->request_enhancement( $target, array(), array(), $job_id );
+		} else {
+			$result = 'taxonomy' === $target->kind() ? $this->manager->client()->request_enhancement( $target, $this->collect_target_term_payload( $target, $post_id ), $term_context, $job_id ) : $this->request_preview_for_post( $post_id, $integration, $job_id );
+		}
+		if ( ( $source_run || $source_poll ) && ! is_wp_error( $result ) ) {
+			$this->store_source_result( $target, $post_id, $result, array(), true );
+			unset( $result['source'] );
+			$this->save_preview_response( $post_id, $integration, $result );
+		}
 		if ( 'taxonomy' === $target->kind() && ! is_wp_error( $result ) ) {
 			$this->save_target_preview( $target, $post_id, $result );
 		}
 		if ( is_wp_error( $result ) ) {
+			$this->maybe_send_source_request_error( $target, $post_id, $result, $source_run, $source_poll, $source_expected );
 			$error_payload = $this->enhancement_error_payload( $integration, $result, $this->manager->client()->site_settings(), $target );
 			$status        = ! empty( $error_payload['queueable'] ) ? 429 : ( ! empty( $error_payload['license_flow'] ) ? 409 : 400 );
 			wp_send_json_error( $error_payload, $status );
@@ -3529,22 +7032,51 @@ class IC_AI_Admin {
 			);
 		}
 
-		$result = $this->apply_saved_preview_payload( $post_id, $integration, $selected_fields, $field_values );
+		$source_fields  = isset( $_POST['source_fields'] ) && is_array( $_POST['source_fields'] ) ? array_values( array_filter( array_map( 'sanitize_text_field', wp_unslash( $_POST['source_fields'] ) ), 'strlen' ) ) : array();
+		$source_choices = array();
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Keys are sanitized and values are reduced to option indexes below.
+		foreach ( isset( $_POST['source_choices'] ) && is_array( $_POST['source_choices'] ) ? wp_unslash( $_POST['source_choices'] ) : array() as $choice_key => $choice_index ) {
+			if ( is_scalar( $choice_index ) && preg_match( '/^[0-9]+$/', (string) $choice_index ) ) {
+				$source_choices[ sanitize_text_field( (string) $choice_key ) ] = absint( $choice_index );
+			}
+		}
+		$result = $this->apply_review_item(
+			IC_AI_Review_Item::from_post_draft( $post_id ),
+			array(
+				'integration'    => $integration,
+				'fields'         => $selected_fields,
+				'values'         => $field_values,
+				'source_fields'  => $source_fields,
+				'source_choices' => $source_choices,
+			)
+		);
 		if ( is_wp_error( $result ) ) {
 			wp_send_json_error( array( 'message' => $result->get_error_message() ), 400 );
 		}
 
 		$review_count = $this->saved_preview_count( $target );
-
-		wp_send_json_success(
-			array(
-				'post_id'      => $post_id,
-				'enhanced'     => ! empty( $result['enhanced'] ),
-				'review_count' => $review_count,
-				'review_label' => $this->build_review_action_label( $review_count ),
-				'message'      => __( 'Suggestions applied.', 'ecommerce-product-catalog' ),
-			)
+		$response     = array(
+			'post_id'      => $post_id,
+			'enhanced'     => ! empty( $result['enhanced'] ),
+			'review_count' => $review_count,
+			'review_label' => $this->build_review_action_label( $review_count ),
+			'message'      => __( 'Suggestions applied.', 'ecommerce-product-catalog' ),
 		);
+		if ( ! empty( $result['skipped'] ) ) {
+			$skipped             = array_values( array_map( 'strval', $result['skipped'] ) );
+			$response['message'] = sprintf(
+				/* translators: %s: field labels, for example "Width" or "Width and Height". */
+				_n( "Suggestions applied. %s wasn't changed: it was edited after the suggestion was made.", "Suggestions applied. %s weren't changed: they were edited after the suggestion was made.", count( $skipped ), 'ecommerce-product-catalog' ),
+				$this->source_list( $skipped )
+			);
+			$response['skipped'] = $skipped;
+			if ( ! empty( $result['skipped_keys'] ) ) {
+				// Field keys of the skipped PDF values, for the feedback event.
+				$response['skipped_keys'] = array_values( array_map( 'strval', $result['skipped_keys'] ) );
+			}
+		}
+
+		wp_send_json_success( $response );
 	}
 
 	/**
@@ -4784,7 +8316,7 @@ class IC_AI_Admin {
 		$job_id  = sanitize_text_field( (string) $job_id );
 		$payload = '' === $job_id ? $this->collect_payload( $integration, $post_id, array() ) : array();
 		$context = '' === $job_id ? $this->collect_context_payload( $integration, $post_id, array() ) : array();
-		$result  = $this->manager->client()->request_enhancement( $target, $payload, $context, $job_id, $batch_total, $queue_only, $batch_group_id );
+		$result  = $this->manager->client()->request_enhancement( $target, $payload, $context, $job_id, $batch_total, $queue_only, $batch_group_id, array(), false, '', array(), $post_id );
 		if ( is_wp_error( $result ) ) {
 			return $result;
 		}
@@ -4845,7 +8377,7 @@ class IC_AI_Admin {
 			return new WP_Error( 'ic_ai_refine_changed', __( 'The saved answers changed after this refine task started.', 'ecommerce-product-catalog' ) ); }
 		$payload = ! empty( $saved['fields'] ) && is_array( $saved['fields'] ) ? $saved['fields'] : $this->collect_target_term_payload( $target, $object_id );
 		$context = array_merge( $this->collect_context_payload( $target, $object_id, array() ), is_callable( $target->context_callback() ) ? (array) call_user_func( $target->context_callback(), $object_id, $target ) : array() );
-		$result  = $this->manager->client()->request_enhancement( $target, $payload, $context, $job_id, $batch_total, $queue_only, $batch_group_id, $qa_context, true );
+		$result  = $this->manager->client()->request_enhancement( $target, $payload, $context, $job_id, $batch_total, $queue_only, $batch_group_id, $qa_context, true, '', array(), $object_id );
 		if ( is_wp_error( $result ) ) {
 			return $result; }
 		$current_raw = get_term_meta( absint( $object_id ), self::SAVED_PREVIEW_META_KEY, true );
@@ -4917,12 +8449,12 @@ class IC_AI_Admin {
 			? $saved['fields']
 			: $this->collect_payload( $integration, $post_id, array() );
 		$context = $this->collect_context_payload( $integration, $post_id, array() );
-		$result  = $this->manager->client()->request_enhancement( $target, $payload, $context, $job_id, $batch_total, $queue_only, $batch_group_id, $qa_context, true );
+		$result  = $this->manager->client()->request_enhancement( $target, $payload, $context, $job_id, $batch_total, $queue_only, $batch_group_id, $qa_context, true, '', array(), $post_id );
 		if ( is_wp_error( $result ) ) {
 			return $result;
 		}
-		$current_raw = get_post_meta( $post_id, self::SAVED_PREVIEW_META_KEY, true );
-		if ( ! is_array( $current_raw ) ) {
+		$current_raw = IC_AI_Review_Item::from_post_draft( $post_id )->draft();
+		if ( empty( $current_raw ) ) {
 			return new WP_Error( 'ic_ai_refine_changed', __( 'The saved answers changed while this suggestion was being updated.', 'ecommerce-product-catalog' ) );
 		}
 		$current_saved     = $this->normalize_preview_response( $integration, $current_raw );
@@ -4964,14 +8496,54 @@ class IC_AI_Admin {
 	 * @return array|WP_Error
 	 */
 	private function apply_saved_preview_payload( $post_id, $integration, $selected_fields, $field_values ) {
-		$saved           = $this->saved_preview_response( $post_id, $integration );
+		return $this->apply_review_item(
+			IC_AI_Review_Item::from_post_draft( $post_id ),
+			array(
+				'integration'    => $integration,
+				'fields'         => $selected_fields,
+				'values'         => $field_values,
+				'source_fields'  => array(),
+				'source_choices' => array(),
+			)
+		);
+	}
+
+	/**
+	 * Applies the selected parts of one review item to its post (the apply engine).
+	 *
+	 * @param IC_AI_Review_Item $item      Review item.
+	 * @param array             $selection Keys: integration, fields (selected AI field keys), values (submitted AI field values), source_fields, source_choices.
+	 *
+	 * @return array|WP_Error
+	 */
+	private function apply_review_item( IC_AI_Review_Item $item, array $selection ) {
+		$post_id         = $item->target_post_id;
+		$integration     = $selection['integration'] ?? null;
+		$selected_fields = $selection['fields'] ?? array();
+		$field_values    = isset( $selection['values'] ) && is_array( $selection['values'] ) ? $selection['values'] : array();
+		$saved           = $this->normalize_preview_response( $integration, $item->draft() );
 		$available_keys  = ! empty( $saved['fields'] ) && is_array( $saved['fields'] ) ? array_keys( $saved['fields'] ) : array();
 		$selected_fields = array_values( array_intersect( array_map( 'sanitize_text_field', (array) $selected_fields ), $available_keys ) );
+		$selected_fields = $this->without_empty_values( $selected_fields, $field_values, $saved['fields'] );
+		$source_fields   = isset( $selection['source_fields'] ) && is_array( $selection['source_fields'] ) ? array_values( array_filter( $selection['source_fields'], 'is_string' ) ) : array();
+		$source_choices  = isset( $selection['source_choices'] ) && is_array( $selection['source_choices'] ) ? $selection['source_choices'] : array();
 		$post_update     = array( 'ID' => $post_id );
 		$post_dirty      = false;
 		$enhanced        = false;
 
-		if ( empty( $selected_fields ) ) {
+		$source_values = empty( $source_fields ) && empty( $source_choices ) ? array() : $this->review_source_values( $item, $integration, $source_fields, $source_choices );
+		$skipped       = array();
+		$skipped_keys  = array();
+		foreach ( $source_values as $index => $source_value ) {
+			if ( ! empty( $source_value['skipped'] ) ) {
+				// Apply re-check: the field was edited after the suggestion was made, so its value stays.
+				$skipped[]      = $source_value['label'];
+				$skipped_keys[] = $source_value['key'];
+				unset( $source_values[ $index ] );
+			}
+		}
+
+		if ( empty( $selected_fields ) && empty( $source_values ) && empty( $skipped ) ) {
 			return new WP_Error( 'ic_ai_no_fields', __( 'Select at least one suggested change to apply.', 'ecommerce-product-catalog' ) );
 		}
 
@@ -4985,6 +8557,14 @@ class IC_AI_Admin {
 
 			$value  = array_key_exists( $field_key, $field_values ) ? $field_values[ $field_key ] : $saved['fields'][ $field_key ];
 			$result = $this->apply_saved_preview_field_to_post( $post_id, $field_key, $field, $value, $post_update, $post_dirty, $enhanced );
+			if ( is_wp_error( $result ) ) {
+				$this->finish_managed_write( $post_id );
+				return $result;
+			}
+		}
+
+		foreach ( $source_values as $source_value ) {
+			$result = $this->apply_saved_preview_field_to_post( $post_id, $source_value['field_key'], $source_value['field'], $source_value['value'], $post_update, $post_dirty, $enhanced );
 			if ( is_wp_error( $result ) ) {
 				$this->finish_managed_write( $post_id );
 				return $result;
@@ -5008,14 +8588,153 @@ class IC_AI_Admin {
 				'integration' => $integration instanceof IC_AI_Integration ? (string) $integration->plugin_slug() : '',
 				'object'      => 'post',
 				'object_id'   => absint( $post_id ),
-				'field_count' => count( $selected_fields ),
+				'field_count' => count( $selected_fields ) + count( $source_values ),
 				'enhanced'    => $enhanced ? 1 : 0,
 			)
 		);
 
-		return array(
+		$applied = array(
 			'enhanced' => $enhanced,
 		);
+		if ( ! empty( $skipped ) ) {
+			// Labels of the PDF values left out by the re-check; absent otherwise (today's result shape).
+			$applied['skipped']      = $skipped;
+			$applied['skipped_keys'] = $skipped_keys;
+		}
+		return $applied;
+	}
+
+	/**
+	 * Returns the PDF values selected for applying, taken from the review item (never from the request).
+	 *
+	 * Only for a user who can use source documents on the post and only while the
+	 * displayed facts are trusted (identity MATCH or INSUFFICIENT, or an applied override).
+	 *
+	 * @param IC_AI_Review_Item $item           Review item.
+	 * @param mixed             $integration    Integration.
+	 * @param array             $source_fields  Selected fill keys.
+	 * @param array             $source_choices Choice key => option index.
+	 * Each value carries the re-check: `skipped` is true when the field's live stored value no longer
+	 * equals the `current` snapshot stored when the suggestion was made.
+	 *
+	 * @return array List of {key, field_key, field, value, label, skipped}.
+	 */
+	private function review_source_values( IC_AI_Review_Item $item, $integration, array $source_fields, array $source_choices ) {
+		$target = $integration instanceof IC_AI_Integration ? $integration->target( 'post' ) : false;
+		if ( ! $target instanceof IC_AI_Target || 'post' !== $target->kind() || ! $this->source_sidebar_available( $target, $item->target_post_id ) ) {
+			return array();
+		}
+		$display = $item->source( $target );
+		if ( ! is_array( $display ) || empty( $display['trusted'] ) ) {
+			return array();
+		}
+		$picked = array();
+		foreach ( $display['fills'] as $fill ) {
+			if ( in_array( $fill['key'], $source_fields, true ) ) {
+				$picked[ $fill['key'] ] = $fill['value'];
+			}
+		}
+		foreach ( $display['choices'] as $choice ) {
+			if ( isset( $source_choices[ $choice['key'] ] ) && is_int( $source_choices[ $choice['key'] ] ) && isset( $choice['options'][ $source_choices[ $choice['key'] ] ] ) ) {
+				$picked[ $choice['key'] ] = $choice['options'][ $source_choices[ $choice['key'] ] ]['value'];
+			}
+		}
+		$values   = array();
+		$snapshot = isset( $display['current'] ) && is_array( $display['current'] ) ? $display['current'] : array();
+		$live     = empty( $picked ) ? array() : IC_AI_Source_Document::current_values( $target, $item->target_post_id, IC_AI_Source_Document::stored_values( $target, $item->target_post_id ) );
+		$labels   = empty( $picked ) ? array() : $this->source_schema_labels( $target, $item->target_post_id );
+		foreach ( $picked as $key => $value ) {
+			$key   = (string) $key;
+			$field = $this->source_field_definition( $target, $key );
+			if ( null === $field ) {
+				continue;
+			}
+			$parts    = explode( '.', $key, 2 );
+			$now      = isset( $live[ $key ] ) && is_scalar( $live[ $key ] ) ? (string) $live[ $key ] : '';
+			$then     = isset( $snapshot[ $key ] ) && is_scalar( $snapshot[ $key ] ) ? (string) $snapshot[ $key ] : '';
+			$values[] = array(
+				'key'       => $key,
+				'field_key' => isset( $parts[1] ) ? $parts[1] : $parts[0],
+				'field'     => $field,
+				'value'     => (string) $value,
+				'label'     => isset( $labels[ $key ] ) ? $labels[ $key ] : $key,
+				'skipped'   => $now !== $then,
+			);
+		}
+		return $values;
+	}
+
+	/**
+	 * Whether an AI suggestion has no visible content.
+	 *
+	 * Null, false, a string without visible text once HTML comments and tags,
+	 * entities and whitespace are removed, or an array whose values are all
+	 * empty. '0' and 0 are not empty.
+	 *
+	 * @param mixed $value Suggested value.
+	 *
+	 * @return bool
+	 */
+	private function is_empty_suggestion( $value ) {
+		if ( null === $value || false === $value ) {
+			return true;
+		}
+		if ( is_array( $value ) ) {
+			foreach ( $value as $item ) {
+				if ( ! $this->is_empty_suggestion( $item ) ) {
+					return false;
+				}
+			}
+			return true;
+		}
+		if ( ! is_string( $value ) ) {
+			return false;
+		}
+		$text = preg_replace( '/<!--.*?-->/s', '', $value );
+		if ( null === $text ) {
+			return false;
+		}
+		$text = html_entity_decode( wp_strip_all_tags( $text ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		$text = preg_replace( '/[\s\x{00A0}\x{200B}]+/u', '', $text );
+
+		return '' === $text;
+	}
+
+	/**
+	 * Whether any saved suggestion field has visible content.
+	 *
+	 * @param mixed $fields Saved fields.
+	 *
+	 * @return bool
+	 */
+	private function has_non_empty_suggestion( $fields ) {
+		foreach ( is_array( $fields ) ? $fields : array() as $value ) {
+			if ( ! $this->is_empty_suggestion( $value ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Drops selected fields whose value to write is empty.
+	 *
+	 * @param string[] $selected_fields Selected field keys.
+	 * @param array    $field_values    Submitted values.
+	 * @param array    $saved_fields    Saved suggestion values.
+	 *
+	 * @return string[]
+	 */
+	private function without_empty_values( array $selected_fields, array $field_values, $saved_fields ) {
+		$saved_fields = is_array( $saved_fields ) ? $saved_fields : array();
+		$kept         = array();
+		foreach ( $selected_fields as $field_key ) {
+			$value = array_key_exists( $field_key, $field_values ) ? $field_values[ $field_key ] : ( $saved_fields[ $field_key ] ?? null );
+			if ( ! $this->is_empty_suggestion( $value ) ) {
+				$kept[] = $field_key;
+			}
+		}
+		return $kept;
 	}
 
 	/**
@@ -5032,6 +8751,7 @@ class IC_AI_Admin {
 		$saved           = $this->target_saved_preview( $target, $term_id );
 		$available       = isset( $saved['fields'] ) && is_array( $saved['fields'] ) ? array_keys( $saved['fields'] ) : array();
 		$selected_fields = array_values( array_intersect( array_map( 'sanitize_key', (array) $selected_fields ), $available ) );
+		$selected_fields = $this->without_empty_values( $selected_fields, is_array( $field_values ) ? $field_values : array(), $saved['fields'] ?? array() );
 		if ( empty( $selected_fields ) ) {
 			return new WP_Error( 'ic_ai_no_fields', __( 'Select at least one suggested change to apply.', 'ecommerce-product-catalog' ) );
 		}
@@ -5735,8 +9455,8 @@ class IC_AI_Admin {
 	 * @return array
 	 */
 	private function saved_preview_response( $post_id, $integration ) {
-		$saved = get_post_meta( $post_id, self::SAVED_PREVIEW_META_KEY, true );
-		if ( ! is_array( $saved ) ) {
+		$saved = IC_AI_Review_Item::from_post_draft( $post_id )->draft();
+		if ( empty( $saved ) ) {
 			return array();
 		}
 
