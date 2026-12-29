@@ -612,7 +612,7 @@ function ic_epc_clean_attribute_tiles( $product_id ) {
 	} finally {
 		$scope->measuring = false;
 	}
-	$limit = is_ic_attribute_table_visible( $product_id ) ? product_attributes_number() : 0;
+	$limit = function_exists( 'is_ic_attribute_table_visible' ) && function_exists( 'product_attributes_number' ) && function_exists( 'get_attribute_value' ) && function_exists( 'ic_attribute_has_value' ) && function_exists( 'get_attribute_label' ) && function_exists( 'get_attribute_unit' ) && is_ic_attribute_table_visible( $product_id ) ? product_attributes_number() : 0;
 	for ( $slot = 1, $attributes = 0; $slot <= $limit && $attributes < 4; ++$slot ) {
 		$value = get_attribute_value( $slot, $product_id );
 		if ( ! ic_attribute_has_value( $value ) ) {

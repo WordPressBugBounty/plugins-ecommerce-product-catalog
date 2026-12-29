@@ -5,7 +5,7 @@ Tags: ecommerce, shopping cart, catalog, quote, request a quote
 Requires at least: 5.9
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 3.7.3
+Stable tag: 3.7.4
 License: GPLv3
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -405,6 +405,16 @@ This can be a store but it is not limited to it. It's main purpose is to present
 == Changelog ==
 
 Use [EPC Translate Project](https://translate.wordpress.org/projects/wp-plugins/ecommerce-product-catalog "eCommerce Product Catalog Translation Project") to add new or fix the existing translations in eCommerce Product Catalog. Use [Premium EPC Translation Project](https://translate.implecode.com/projects/ "eCommerce Product Catalog Translation Project") for all the extensions.
+
+= 3.7.4 - 26/12/2026 =
+
+* impleCode AI: check many products against their PDF datasheets on one page. Apply the values you choose, undo the last changes, or keep a value as it is.
+* impleCode AI: PDFs that haven't been read yet can be read from the product list, with the AI Credits cost shown first.
+* impleCode AI: bulk Enhance can use each product's attached PDF, with the cost shown first and a summary after the run.
+* impleCode AI: bulk Enhance also uses attribute names, weight with its unit, SKU, MPN and price.
+* impleCode AI: when a PDF can't be verified, the message says what is missing in the PDF or the product.
+* Security: a connected site signs its AI checkout request, so saved customer details are filled in only for the license owner's site.
+* Fixed: backslashes in values are kept in AI suggestions, saved PDF facts and the change history.
 
 = 3.7.3 - 24/12/2026 =
 

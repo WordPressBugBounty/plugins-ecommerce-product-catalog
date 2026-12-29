@@ -72,6 +72,23 @@ if ( ! class_exists( 'IC_Source_Classifier', false ) ) {
 		}
 
 		/**
+		 * Whether one candidate equals a current value by the classifier's own comparison.
+		 *
+		 * Read-only: the same rule classify() uses for a single distinct candidate
+		 * ("230 V" equals "0.23 kV" for a number with a known unit). It has no effect
+		 * on classify().
+		 *
+		 * @param string   $type      Schema type.
+		 * @param mixed    $candidate Candidate {value, unit, raw_value}.
+		 * @param mixed    $current   Current value.
+		 * @param string[] $units     Schema units.
+		 * @return bool
+		 */
+		public static function matches( $type, $candidate, $current, array $units = array() ) {
+			return is_array( $candidate ) && is_scalar( $current ) && 'match' === self::compare( (string) $type, $candidate, $current, array_values( $units ) );
+		}
+
+		/**
 		 * Status rules: not_found, ambiguous, fill, then match / conflict / uncomparable.
 		 *
 		 * @param array    $candidates Candidates for one target.

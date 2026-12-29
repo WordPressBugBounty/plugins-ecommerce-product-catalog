@@ -2643,15 +2643,31 @@ class IC_AI_Client {
 		if ( ! empty( $license_key ) ) {
 			$request_body['license_key'] = $license_key;
 		}
-		$body     = wp_json_encode( $request_body );
+		// A connected site signs the session, so the service can show it its own saved customer
+		// details. signed_request() is not used: it adds a locale, uses another timeout and records
+		// the answer as a signed response (which would clear a site-address pause), while this
+		// public route must behave like the unsigned request for everything but the saved details.
+		$site_settings = $this->site_settings();
+		$signed        = $this->has_registered_client( $site_settings );
+		if ( $signed ) {
+			$request_body['client_id'] = (string) $site_settings['client_id'];
+			$request_body['action']    = $this->signed_action_for_path( self::BILLING_SESSION_PATH );
+		}
+		$body    = wp_json_encode( $request_body );
+		$headers = array(
+			'Content-Type' => 'application/json',
+			'Accept'       => 'application/json',
+		);
+		if ( $signed ) {
+			$timestamp                    = (string) time();
+			$headers['X-IC-AI-Timestamp'] = $timestamp;
+			$headers['X-IC-AI-Signature'] = hash_hmac( 'sha256', $timestamp . '.' . $body, (string) $site_settings['client_secret'] );
+		}
 		$response = wp_remote_post(
 			$this->build_endpoint( $this->remote_url(), self::BILLING_SESSION_PATH ),
 			array(
 				'timeout' => 20,
-				'headers' => array(
-					'Content-Type' => 'application/json',
-					'Accept'       => 'application/json',
-				),
+				'headers' => $headers,
 				'body'    => $body,
 			)
 		);

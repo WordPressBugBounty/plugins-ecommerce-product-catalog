@@ -42,7 +42,7 @@ if ( has_product_any_attributes( $product_id ) && function_exists( 'is_ic_attrib
 			<?php
 			for ( $i = 1; $i <= $attributes_number; $i++ ) {
 				$attribute_value = get_attribute_value( $i, $product_id );
-				if ( $clean ? ic_attribute_has_value( $attribute_value ) : ! empty( $attribute_value ) ) {
+				if ( $clean && function_exists( 'ic_attribute_has_value' ) ? ic_attribute_has_value( $attribute_value ) : ! empty( $attribute_value ) ) {
 					$label         = get_attribute_label( $i, $product_id );
 					$display_value = apply_filters( 'ic_catalog_attr_val_display', $attribute_value, $label, $i, $product_id );
 					$unit          = get_attribute_unit( $i, $product_id );

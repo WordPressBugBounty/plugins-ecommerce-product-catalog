@@ -41,6 +41,11 @@ if ( ! class_exists( 'IC_AI_Source_Document', false ) ) {
 		const APPLIED_META_KEY = '_ic_ai_source_applied';
 
 		/**
+		 * Post meta of a "Keep as is" decision of the bulk check {v, fp, user, time}, bound to a fingerprint.
+		 */
+		const KEPT_META_KEY = '_ic_ai_source_kept';
+
+		/**
 		 * Number of applied-value entries kept per post (the last ones).
 		 */
 		const APPLIED_LIMIT = 50;
@@ -273,6 +278,22 @@ if ( ! class_exists( 'IC_AI_Source_Document', false ) ) {
 		 */
 		public static function bundle_valid( $target, $post_id, array $source, $capability = null ) {
 			$capability = is_array( $capability ) ? $capability : self::capability();
+			if ( ! self::bundle_matches( $source, $capability ) ) {
+				return false;
+			}
+			$hash = IC_AI_Source_Schema::schema_hash( $target, $post_id );
+			return '' !== $hash && hash_equals( $hash, (string) $source['bundle']['schema_hash'] );
+		}
+
+		/**
+		 * Whether a source's stored bundle matches the file, the plan and, when given, the schema hash.
+		 *
+		 * @param array       $source      Source as returned by sources().
+		 * @param array       $capability  Capability.
+		 * @param string|null $schema_hash Current schema hash, or null to skip that check.
+		 * @return bool
+		 */
+		private static function bundle_matches( array $source, array $capability, $schema_hash = null ) {
 			if ( empty( $capability['available'] ) || ! empty( $source['reanalyze'] ) ) {
 				return false;
 			}
@@ -301,8 +322,7 @@ if ( ! class_exists( 'IC_AI_Source_Document', false ) ) {
 			if ( ! isset( $bundle['schema_hash'] ) || ! is_scalar( $bundle['schema_hash'] ) ) {
 				return false;
 			}
-			$hash = IC_AI_Source_Schema::schema_hash( $target, $post_id );
-			return '' !== $hash && hash_equals( $hash, (string) $bundle['schema_hash'] );
+			return null === $schema_hash || ( '' !== $schema_hash && hash_equals( (string) $schema_hash, (string) $bundle['schema_hash'] ) );
 		}
 
 		/**
@@ -342,9 +362,11 @@ if ( ! class_exists( 'IC_AI_Source_Document', false ) ) {
 		 * @param IC_AI_Target $target     Target.
 		 * @param int          $post_id    Post ID.
 		 * @param array        $capability Capability.
+		 * @param int[]|null   $other_ids  Posts indexed with the same content, or null to look them up.
+		 * @param string|null  $schema_hash Current schema hash, or null to compute it.
 		 * @return bool
 		 */
-		private static function service_facts_cached( $target, $post_id, array $capability ) {
+		private static function service_facts_cached( $target, $post_id, array $capability, $other_ids = null, $schema_hash = null ) {
 			if ( ! class_exists( 'IC_AI_Source_Index', false ) || empty( $capability['available'] ) ) {
 				return false;
 			}
@@ -357,12 +379,12 @@ if ( ! class_exists( 'IC_AI_Source_Document', false ) ) {
 			if ( ! preg_match( '/^[0-9a-f]{64}$/', $hash ) ) {
 				return false;
 			}
-			$schema_hash = IC_AI_Source_Schema::schema_hash( $target, $post_id );
+			$schema_hash = null === $schema_hash ? IC_AI_Source_Schema::schema_hash( $target, $post_id ) : (string) $schema_hash;
 			if ( '' === $schema_hash ) {
 				return false;
 			}
 			$item_id = isset( $entry['item_id'] ) && is_string( $entry['item_id'] ) && '' !== $entry['item_id'] ? $entry['item_id'] : 'whole';
-			foreach ( IC_AI_Source_Index::post_ids( $hash, $target->post_type(), 20 ) as $other_id ) {
+			foreach ( is_array( $other_ids ) ? $other_ids : IC_AI_Source_Index::post_ids( $hash, $target->post_type(), 20 ) as $other_id ) {
 				if ( $other_id === $post_id ) {
 					continue;
 				}
@@ -406,6 +428,191 @@ if ( ! class_exists( 'IC_AI_Source_Document', false ) ) {
 				$total += (int) $costs['source_analysis'];
 			}
 			return (int) $total;
+		}
+
+		/**
+		 * Classifies products for a bulk Enhance run that uses their attached PDFs.
+		 *
+		 * Local and read-only: no file hashing, no network. Buckets:
+		 * saved (stored or service-kept facts), read (the PDF is read first),
+		 * none (no usable source for this user), unusable (the PDF can't be used).
+		 *
+		 * @param IC_AI_Target $target     Target.
+		 * @param int[]        $post_ids   Post IDs.
+		 * @param int          $user_id    User ID; 0 for the current user.
+		 * @param bool         $with_local Whether each row also says if the facts are stored on this site (local).
+		 * @return array Post ID => {bucket, cost, group, reason, local?}.
+		 */
+		public static function bulk_buckets( $target, array $post_ids, $user_id = 0, $with_local = false ) {
+			$post_ids   = array_values( array_unique( array_filter( array_map( 'absint', $post_ids ) ) ) );
+			$costs      = self::credit_costs();
+			$enhance    = (int) $costs['enhance'];
+			$reading    = $enhance + (int) $costs['source_analysis'];
+			$capability = self::capability();
+			$out        = array();
+			if ( empty( $post_ids ) ) {
+				return $out;
+			}
+			foreach ( array_chunk( $post_ids, 500 ) as $chunk ) {
+				_prime_post_caches( $chunk, false, true );
+			}
+			$attachments = array();
+			$hashes      = array();
+			foreach ( $post_ids as $post_id ) {
+				$entry = self::entry( $post_id );
+				if ( null === $entry ) {
+					continue;
+				}
+				if ( isset( $entry['ref']['attachment_id'] ) && absint( $entry['ref']['attachment_id'] ) ) {
+					$attachments[] = absint( $entry['ref']['attachment_id'] );
+				}
+				if ( isset( $entry['content_sha256'] ) && is_string( $entry['content_sha256'] ) && preg_match( '/^[0-9a-f]{64}$/', $entry['content_sha256'] ) ) {
+					$hashes[ $entry['content_sha256'] ] = true;
+				}
+			}
+			foreach ( array_chunk( array_values( array_unique( $attachments ) ), 500 ) as $chunk ) {
+				_prime_post_caches( $chunk, false, true );
+			}
+			$index = self::indexed_post_ids( $target, array_keys( $hashes ) );
+			foreach ( $post_ids as $post_id ) {
+				$row   = array(
+					'bucket' => 'none',
+					'cost'   => $enhance,
+					'group'  => '',
+					'reason' => '',
+				);
+				if ( $with_local ) {
+					$row['local'] = false;
+				}
+				$entry = self::available_for( $target, $post_id, $user_id ) ? self::entry( $post_id ) : null;
+				if ( null === $entry ) {
+					$out[ $post_id ] = $row;
+					continue;
+				}
+				$reason        = '';
+				$attachment_id = isset( $entry['ref']['attachment_id'] ) ? absint( $entry['ref']['attachment_id'] ) : 0;
+				$attachment    = $attachment_id ? get_post( $attachment_id ) : null;
+				$file          = $attachment instanceof WP_Post && 'attachment' === $attachment->post_type ? get_attached_file( $attachment_id ) : false;
+				if ( isset( $entry['read_error'] ) && in_array( $entry['read_error'], self::READ_ERROR_CODES, true ) ) {
+					$reason = $entry['read_error'];
+				} elseif ( ! is_string( $file ) || '' === $file || ! is_file( $file ) ) {
+					$reason = 'ic_ai_source_file_missing';
+				} elseif ( ! isset( $entry['media_type'] ) || self::MEDIA_TYPE !== $entry['media_type'] ) {
+					$reason = 'ic_ai_source_not_pdf';
+				} elseif ( isset( $entry['size'] ) && absint( $entry['size'] ) > absint( $capability['max_file_size'] ) ) {
+					$reason = 'ic_ai_source_too_large';
+				}
+				if ( '' !== $reason ) {
+					$row['bucket']   = 'unusable';
+					$row['reason']   = $reason;
+					$out[ $post_id ] = $row;
+					continue;
+				}
+				$sources     = self::sources( $post_id );
+				$hash        = isset( $entry['content_sha256'] ) && is_string( $entry['content_sha256'] ) ? $entry['content_sha256'] : '';
+				$others      = isset( $index[ $hash ] ) ? $index[ $hash ] : array();
+				$schema_hash = IC_AI_Source_Schema::schema_hash( $target, $post_id );
+				$local       = ! empty( $sources ) && self::bundle_matches( $sources[0], $capability, $schema_hash );
+				if ( $local || self::service_facts_cached( $target, $post_id, $capability, $others, $schema_hash ) ) {
+					$row['bucket'] = 'saved';
+					if ( $with_local ) {
+						$row['local'] = $local;
+					}
+					$out[ $post_id ] = $row;
+					continue;
+				}
+				$item_id         = isset( $entry['item_id'] ) && is_string( $entry['item_id'] ) && '' !== $entry['item_id'] ? $entry['item_id'] : 'whole';
+				$row['bucket']   = 'read';
+				$row['cost']     = $reading;
+				$row['group']    = substr( hash( 'sha256', $hash . '|' . $item_id . '|' . $schema_hash ), 0, 16 );
+				$out[ $post_id ] = $row;
+			}
+			return $out;
+		}
+
+		/**
+		 * Applies the shared-PDF rule to bulk buckets in run order.
+		 *
+		 * The first product of each reading group keeps the reading; later products
+		 * with the same PDF and the same fields reuse its facts at the Enhance cost.
+		 *
+		 * @param int[] $ordered_ids Post IDs in run order.
+		 * @param array $buckets     Buckets from bulk_buckets().
+		 * @return array Adjusted buckets; read items get holds_reading, followers get follower.
+		 */
+		public static function shared_rule( array $ordered_ids, array $buckets ) {
+			$costs = self::credit_costs();
+			$seen  = array();
+			foreach ( $ordered_ids as $post_id ) {
+				$post_id = absint( $post_id );
+				if ( ! isset( $buckets[ $post_id ] ) || 'read' !== $buckets[ $post_id ]['bucket'] ) {
+					continue;
+				}
+				$group = $buckets[ $post_id ]['group'];
+				if ( ! isset( $seen[ $group ] ) ) {
+					$seen[ $group ]                       = true;
+					$buckets[ $post_id ]['holds_reading'] = true;
+					continue;
+				}
+				$buckets[ $post_id ]['bucket']   = 'saved';
+				$buckets[ $post_id ]['cost']     = (int) $costs['enhance'];
+				$buckets[ $post_id ]['follower'] = true;
+			}
+			return $buckets;
+		}
+
+		/**
+		 * Whether a product's stored PDF result needs the user's decision on the review page.
+		 *
+		 * @param int $post_id Post ID.
+		 * @return bool
+		 */
+		public static function needs_decision( $post_id ) {
+			$entry  = self::entry( $post_id );
+			$result = isset( $entry['analysis']['result'] ) && is_array( $entry['analysis']['result'] ) ? $entry['analysis']['result'] : null;
+			if ( null === $result ) {
+				return false;
+			}
+			$verdict = isset( $result['identity']['result'] ) && is_string( $result['identity']['result'] ) ? $result['identity']['result'] : '';
+			if ( in_array( $verdict, array( 'MISMATCH', 'AMBIGUOUS' ), true ) && empty( $entry['identity_override'] ) ) {
+				return true;
+			}
+			return ! empty( $result['ambiguous'] );
+		}
+
+		/**
+		 * Returns the posts indexed with each content hash (one query per 500 hashes).
+		 *
+		 * @param IC_AI_Target $target Target.
+		 * @param string[]     $hashes Content hashes.
+		 * @return array Hash => int[] (ID order, at most 20 each).
+		 */
+		private static function indexed_post_ids( $target, array $hashes ) {
+			global $wpdb;
+			$out = array();
+			if ( empty( $hashes ) || ! class_exists( 'IC_AI_Source_Index', false ) ) {
+				return $out;
+			}
+			foreach ( array_chunk( $hashes, 500 ) as $chunk ) {
+				$placeholders = implode( ', ', array_fill( 0, count( $chunk ), '%s' ) );
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- One batched, prepared index lookup for a bulk estimate; the placeholders are generated above.
+				$rows = $wpdb->get_results( $wpdb->prepare( "SELECT pm.post_id, pm.meta_value FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key = %s AND p.post_type = %s AND p.post_status NOT IN ('trash', 'auto-draft') AND pm.meta_value IN ({$placeholders}) ORDER BY pm.post_id ASC", array_merge( array( IC_AI_Source_Index::META_KEY, $target->post_type() ), $chunk ) ) );
+				foreach ( (array) $rows as $row ) {
+					$hash = (string) $row->meta_value;
+					if ( ! isset( $out[ $hash ] ) ) {
+						$out[ $hash ] = array();
+					}
+					if ( count( $out[ $hash ] ) < 20 ) {
+						$out[ $hash ][] = absint( $row->post_id );
+					}
+				}
+			}
+			foreach ( $hashes as $hash ) {
+				if ( ! isset( $out[ $hash ] ) ) {
+					$out[ $hash ] = array();
+				}
+			}
+			return $out;
 		}
 
 		/**
@@ -516,7 +723,7 @@ if ( ! class_exists( 'IC_AI_Source_Document', false ) ) {
 			}
 			$has_sources = is_array( $map ) && ! empty( $map['sources'] );
 			if ( $has_sources ) {
-				update_post_meta( $post_id, self::SOURCES_META_KEY, $map );
+				update_post_meta( $post_id, self::SOURCES_META_KEY, wp_slash( $map ) );
 			} else {
 				delete_post_meta( $post_id, self::SOURCES_META_KEY );
 			}
@@ -684,6 +891,7 @@ if ( ! class_exists( 'IC_AI_Source_Document', false ) ) {
 				self::retire( $post_id, $entry );
 			}
 			self::save_map( $post_id, self::empty_map() );
+			delete_post_meta( $post_id, self::KEPT_META_KEY );
 			if ( null !== $target ) {
 				self::prune_retired( $target, $post_id );
 			}
@@ -698,10 +906,17 @@ if ( ! class_exists( 'IC_AI_Source_Document', false ) ) {
 		 * @return void
 		 */
 		public static function delete_all_local_data() {
+			global $wpdb;
 			delete_post_meta_by_key( self::SOURCES_META_KEY );
 			delete_post_meta_by_key( IC_AI_Source_Index::META_KEY );
 			delete_post_meta_by_key( self::RETIRED_META_KEY );
 			delete_post_meta_by_key( self::APPLIED_META_KEY );
+			delete_post_meta_by_key( self::KEPT_META_KEY );
+			if ( class_exists( 'IC_AI_Bulk_Check', false ) ) {
+				// The bulk check's per-user scopes and undo batches of this site.
+				delete_metadata( 'user', 0, $wpdb->get_blog_prefix() . IC_AI_Bulk_Check::SCOPES_OPTION, '', true );
+				delete_metadata( 'user', 0, $wpdb->get_blog_prefix() . IC_AI_Bulk_Check::UNDO_OPTION, '', true );
+			}
 		}
 
 		/**
@@ -743,7 +958,7 @@ if ( ! class_exists( 'IC_AI_Source_Document', false ) ) {
 			if ( empty( $retired ) ) {
 				delete_post_meta( $post_id, self::RETIRED_META_KEY );
 			} else {
-				update_post_meta( $post_id, self::RETIRED_META_KEY, $retired );
+				update_post_meta( $post_id, self::RETIRED_META_KEY, wp_slash( $retired ) );
 			}
 		}
 
@@ -766,7 +981,7 @@ if ( ! class_exists( 'IC_AI_Source_Document', false ) ) {
 				'item_id'  => isset( $entry['item_id'] ) && is_string( $entry['item_id'] ) ? $entry['item_id'] : 'whole',
 				'read_at'  => isset( $entry['read_at'] ) && is_string( $entry['read_at'] ) ? $entry['read_at'] : '',
 			);
-			update_post_meta( absint( $post_id ), self::RETIRED_META_KEY, array_slice( $retired, -self::RETIRED_LIMIT, null, true ) );
+			update_post_meta( absint( $post_id ), self::RETIRED_META_KEY, wp_slash( array_slice( $retired, -self::RETIRED_LIMIT, null, true ) ) );
 		}
 
 		/**
@@ -790,7 +1005,7 @@ if ( ! class_exists( 'IC_AI_Source_Document', false ) ) {
 			if ( empty( $retired ) ) {
 				delete_post_meta( absint( $post_id ), self::RETIRED_META_KEY );
 			} else {
-				update_post_meta( absint( $post_id ), self::RETIRED_META_KEY, $retired );
+				update_post_meta( absint( $post_id ), self::RETIRED_META_KEY, wp_slash( $retired ) );
 			}
 			return $entry;
 		}
@@ -1355,6 +1570,7 @@ if ( ! class_exists( 'IC_AI_Source_Document', false ) ) {
 					case 'ambiguous':
 						$options = array();
 						$locs    = array();
+						$cands   = array();
 						$seen    = array();
 						$failed  = null;
 						foreach ( $list as $candidate ) {
@@ -1375,6 +1591,7 @@ if ( ! class_exists( 'IC_AI_Source_Document', false ) ) {
 								'evidence' => self::evidence( $candidate ),
 							);
 							$locs[]         = isset( $candidate['loc'] ) ? $candidate['loc'] : null;
+							$cands[]        = $candidate;
 						}
 						if ( empty( $options ) ) {
 							if ( null !== $failed ) {
@@ -1396,6 +1613,16 @@ if ( ! class_exists( 'IC_AI_Source_Document', false ) ) {
 							$options[ $index ]['loc'] = $locs[ $index ];
 							if ( null === $same && self::same_as_current( $option['value'], $unit, $now ) ) {
 								$same = $index;
+							}
+						}
+						if ( null === $same && method_exists( 'IC_Source_Classifier', 'matches' ) ) {
+							// The same value in another unit ("0.23 kV" for "230 V"), by the classifier's own comparison.
+							$type_units = isset( $schema_entry['units'] ) && is_array( $schema_entry['units'] ) ? $schema_entry['units'] : array();
+							foreach ( $cands as $index => $candidate ) {
+								if ( IC_Source_Classifier::matches( isset( $schema_entry['type'] ) ? $schema_entry['type'] : '', $candidate, $now, $type_units ) ) {
+									$same = $index;
+									break;
+								}
 							}
 						}
 						// "same": the option equal to the current value (display only; the field stays several values).
@@ -1541,7 +1768,7 @@ if ( ! class_exists( 'IC_AI_Source_Document', false ) ) {
 		 * The list is restricted post meta (underscore key, not registered for REST) and is never shown.
 		 *
 		 * @param int   $post_id Post ID.
-		 * @param array $entries List of {target, old, new, bundle_id, loc, user, time, stage?}; stage is 'form' for a sidebar apply.
+		 * @param array $entries List of {target, old, new, bundle_id, loc, user, time, stage?}; stage is 'form' for a sidebar apply, 'undo' for a bulk check undo.
 		 * @return void
 		 */
 		public static function record_applied( $post_id, array $entries ) {
@@ -1564,13 +1791,15 @@ if ( ! class_exists( 'IC_AI_Source_Document', false ) ) {
 					'user'      => isset( $entry['user'] ) ? absint( $entry['user'] ) : 0,
 					'time'      => isset( $entry['time'] ) && is_string( $entry['time'] ) ? $entry['time'] : gmdate( 'c' ),
 				);
-				if ( isset( $entry['stage'] ) && 'form' === $entry['stage'] ) {
-					// OQ-7: a sidebar apply is recorded when it reaches the editor form, before the post is saved.
-					$row['stage'] = 'form';
+				if ( isset( $entry['stage'] ) && in_array( $entry['stage'], array( 'form', 'undo' ), true ) ) {
+					// OQ-7: a sidebar apply is recorded when it reaches the editor form, before the post is saved;
+					// an undo of the bulk check restores the value before an apply.
+					$row['stage'] = $entry['stage'];
 				}
 				$list[] = $row;
 			}
-			update_post_meta( $post_id, self::APPLIED_META_KEY, array_slice( $list, -self::APPLIED_LIMIT ) );
+			// update_metadata() unslashes; the list read back above is raw, so slash all of it to keep every row's backslashes.
+			update_post_meta( $post_id, self::APPLIED_META_KEY, wp_slash( array_slice( $list, -self::APPLIED_LIMIT ) ) );
 		}
 
 		/**

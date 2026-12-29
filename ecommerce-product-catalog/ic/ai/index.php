@@ -18,6 +18,8 @@ ic_framework_require_once( __DIR__ . '/class-ic-ai-client.php' );
 ic_framework_require_once( __DIR__ . '/class-ic-ai-settings.php' );
 ic_framework_require_once( __DIR__ . '/class-ic-ai-review-item.php' );
 ic_framework_require_once( __DIR__ . '/class-ic-ai-admin.php' );
+ic_framework_require_once( __DIR__ . '/class-ic-ai-bulk-check.php' );
+ic_framework_require_once( __DIR__ . '/class-ic-ai-list-task-cleanup.php' );
 ic_framework_require_once( __DIR__ . '/ext/index.php' );
 ic_framework_require_once( __DIR__ . '/class-ic-ai-manager.php' );
 

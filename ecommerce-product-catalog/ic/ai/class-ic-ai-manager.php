@@ -55,6 +55,13 @@ class IC_AI_Manager {
 	private $admin;
 
 	/**
+	 * Bulk "Check against PDFs" service, or null when its class is not loaded.
+	 *
+	 * @var IC_AI_Bulk_Check|null
+	 */
+	private $bulk_check;
+
+	/**
 	 * Returns the singleton instance.
 	 *
 	 * @return IC_AI_Manager
@@ -74,6 +81,8 @@ class IC_AI_Manager {
 		$this->client   = new IC_AI_Client();
 		$this->settings = new IC_AI_Settings( $this );
 		$this->admin    = new IC_AI_Admin( $this );
+		// An older copy of the framework may load first without the bulk check.
+		$this->bulk_check = class_exists( 'IC_AI_Bulk_Check', false ) ? new IC_AI_Bulk_Check( $this ) : null;
 	}
 
 	/**
@@ -201,6 +210,15 @@ class IC_AI_Manager {
 	 */
 	public function admin() {
 		return $this->admin;
+	}
+
+	/**
+	 * Returns the bulk "Check against PDFs" service.
+	 *
+	 * @return IC_AI_Bulk_Check|null
+	 */
+	public function bulk_check() {
+		return $this->bulk_check;
 	}
 
 	/**

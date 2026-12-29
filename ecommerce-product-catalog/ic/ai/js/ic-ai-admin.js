@@ -1882,6 +1882,7 @@
 	// retried, sent only when the service takes them. done() runs after the response or after 2000 ms.
 	function sendSourceFeedback(params, done) {
 		var called = false;
+		var data = sourceFeedbackData(params);
 		var finish = function () {
 			if (!called) {
 				called = true;
@@ -1891,21 +1892,188 @@
 			}
 		};
 
-		if (!icAIAdmin.sourceDocument || !icAIAdmin.sourceDocument.feedback || !params || !params.decisions || $.isEmptyObject(params.decisions)) {
+		if (!data) {
 			finish();
 			return;
 		}
 		window.setTimeout(finish, 2000);
-		$.post(icAIAdmin.ajaxUrl, {
+		$.post(icAIAdmin.ajaxUrl, $.extend({ nonce: icAIAdmin.nonce }, data)).always(finish);
+	}
+
+	// The POST body of one feedback event without the nonce, or null when nothing is sent.
+	function sourceFeedbackData(params) {
+		if (!((icAIAdmin.sourceDocument && icAIAdmin.sourceDocument.feedback) || (icAIAdmin.bulkCheck && icAIAdmin.bulkCheck.feedback)) || !params || !params.decisions || $.isEmptyObject(params.decisions)) {
+			return null;
+		}
+
+		return {
 			action: 'ic_ai_source_feedback',
-			nonce: icAIAdmin.nonce,
 			target_key: params.targetKey,
 			object_id: params.objectId,
 			operation: params.operation,
 			surface: params.surface,
 			decisions: params.decisions,
 			statuses: params.statuses || {}
-		}).always(finish);
+		};
+	}
+
+	// Bulk check feedback queue: Apply stores the events in sessionStorage and opens the next page at once;
+	// every admin page that loads this file sends them after window load, at most 3 at once. An entry is
+	// removed when its request gets an answer. One that a reload cut off is sent once more, then dropped.
+	// Entries are bound to the user and the site and dropped after one hour. Without storage there is no feedback.
+	var feedbackQueueKey = 'icAiSourceFeedbackQueue';
+	var feedbackQueueUnloading = false;
+
+	function feedbackQueueUser() {
+		return window.userSettings && window.userSettings.uid && '0' !== String(window.userSettings.uid) ? String(window.userSettings.uid) : '';
+	}
+
+	function readFeedbackQueue() {
+		var raw = window.sessionStorage.getItem(feedbackQueueKey);
+		var list;
+
+		try {
+			list = raw ? JSON.parse(raw) : [];
+		} catch (e) {
+			list = [];
+		}
+
+		return Array.isArray(list) ? list : [];
+	}
+
+	function writeFeedbackQueue(list) {
+		if (list.length) {
+			window.sessionStorage.setItem(feedbackQueueKey, JSON.stringify(list));
+		} else {
+			window.sessionStorage.removeItem(feedbackQueueKey);
+		}
+	}
+
+	// Entries of this user, younger than one hour and sent at most once before.
+	function liveFeedbackQueue(list, user) {
+		var now = Date.now();
+
+		return list.filter(function (entry) {
+			return entry && 'object' === typeof entry && 'string' === typeof entry.id && entry.user === user && 'number' === typeof entry.time && entry.time <= now + 60000 && now - entry.time < 3600000 && 'number' === typeof entry.tries && entry.tries < 2 && entry.data && 'object' === typeof entry.data;
+		});
+	}
+
+	// Adds the events of one Apply to the stored queue (merged with what is still waiting).
+	function queueSourceFeedback(paramsList) {
+		var user = feedbackQueueUser();
+		var now = Date.now();
+		var add = [];
+
+		if (!user) {
+			return;
+		}
+		paramsList.forEach(function (params, index) {
+			var data = sourceFeedbackData(params);
+
+			if (data) {
+				add.push({ id: now.toString(36) + '-' + index + '-' + Math.random().toString(36).slice(2, 10), user: user, site: String(icAIAdmin.ajaxUrl || ''), time: now, tries: 0, data: data });
+			}
+		});
+		if (!add.length) {
+			return;
+		}
+		try {
+			writeFeedbackQueue(liveFeedbackQueue(readFeedbackQueue(), user).concat(add));
+		} catch (e) {
+			// Storage blocked or full: the feedback is skipped.
+		}
+	}
+
+	// Changes or removes (change returns null) one stored entry; false when storage fails or the entry is gone.
+	function updateFeedbackEntry(id, change) {
+		var found = false;
+		var list;
+
+		try {
+			list = readFeedbackQueue().reduce(function (out, entry) {
+				var next = entry;
+
+				if (entry && entry.id === id) {
+					found = true;
+					next = change(entry);
+				}
+				if (next) {
+					out.push(next);
+				}
+				return out;
+			}, []);
+			writeFeedbackQueue(list);
+		} catch (e) {
+			return false;
+		}
+
+		return found;
+	}
+
+	function sendFeedbackQueue() {
+		var user = feedbackQueueUser();
+		var site = 'undefined' !== typeof icAIAdmin && icAIAdmin ? String(icAIAdmin.ajaxUrl || '') : '';
+		var active = 0;
+		var todo;
+		var stored;
+		var live;
+		var next = function () {
+			var entry;
+
+			while (todo.length && active < 3 && !feedbackQueueUnloading) {
+				entry = todo.shift();
+				// Counted before the request, so a reload repeats it at most once.
+				if (!updateFeedbackEntry(entry.id, function (item) {
+					return $.extend({}, item, { tries: item.tries + 1 });
+				})) {
+					continue;
+				}
+				active += 1;
+				(function (id) {
+					$.post(icAIAdmin.ajaxUrl, $.extend({}, entry.data, { nonce: icAIAdmin.nonce })).done(function () {
+						updateFeedbackEntry(id, function () {
+							return null;
+						});
+					}).fail(function (xhr) {
+						// No answer (reload or network): kept for one more try on the next page.
+						if (!feedbackQueueUnloading && xhr && xhr.status) {
+							updateFeedbackEntry(id, function () {
+								return null;
+							});
+						}
+					}).always(function () {
+						active -= 1;
+						next();
+					});
+				}(entry.id));
+			}
+		};
+
+		if (!user || !site || !icAIAdmin.nonce || !icAIAdmin.ajaxUrl) {
+			return;
+		}
+		try {
+			stored = readFeedbackQueue();
+			live = liveFeedbackQueue(stored, user);
+			if (live.length !== stored.length) {
+				writeFeedbackQueue(live);
+			}
+		} catch (e) {
+			return;
+		}
+		todo = live.filter(function (entry) {
+			return entry.site === site;
+		});
+		next();
+	}
+
+	window.addEventListener('pagehide', function () {
+		feedbackQueueUnloading = true;
+	});
+	if ('complete' === document.readyState) {
+		window.setTimeout(sendFeedbackQueue, 0);
+	} else {
+		window.addEventListener('load', sendFeedbackQueue);
 	}
 
 	// Decisions of the PDF facts shown in one check panel: {decisions: key => applied|rejected|kept|skipped, statuses}.
@@ -2421,6 +2589,17 @@
 		});
 	}
 
+	// Keeps the review page's decision filter (Need your decision / Ready) on the next item.
+	function reviewFilterUrl(url) {
+		var match = /[?&]ic_ai_review_filter=(decision|ready)(?:&|$)/.exec(window.location.search);
+
+		if (!match || !url || String(url).indexOf('ic_ai_review_filter=') !== -1) {
+			return url;
+		}
+
+		return String(url) + (String(url).indexOf('?') === -1 ? '?' : '&') + 'ic_ai_review_filter=' + match[1];
+	}
+
 	function reviewScreen() {
 		return icAIAdmin.reviewScreen && typeof icAIAdmin.reviewScreen === 'object' ? icAIAdmin.reviewScreen : null;
 	}
@@ -2507,6 +2686,202 @@
 		return config && config.scopeUsageLabel ? String(config.scopeUsageLabel) : '';
 	}
 
+	// Attached-PDF list estimate (bulk Enhance with PDFs). Every text comes
+	// localized from the server; this script only fills in counts.
+	function pdfFormat(template, args) {
+		return String(template || '').replace(/%(\d)\$[sd]/g, function (match, index) {
+			var value = args[Number(index) - 1];
+
+			return value === undefined ? match : String(value);
+		});
+	}
+
+	function pdfRowData(ids) {
+		var rows = {};
+
+		$('.ic-ai-list-cell[data-ic-ai-pdf]').each(function () {
+			var $cell = $(this);
+			var id = Number($cell.attr('data-post-id'));
+
+			if (id > 0 && ids.indexOf(id) !== -1) {
+				rows[id] = {
+					bucket: String($cell.attr('data-ic-ai-pdf') || 'none'),
+					cost: Number($cell.attr('data-ic-ai-pdf-cost') || 0),
+					group: String($cell.attr('data-ic-ai-pdf-group') || '')
+				};
+			}
+		});
+
+		return rows;
+	}
+
+	function pdfEstimate(config, ids) {
+		var pdf = config && config.pdf ? config.pdf : null;
+		var enhance = pdf && pdf.costs ? Number(pdf.costs.enhance || 0) : 0;
+		var estimate = { withPdf: 0, total: ids.length, lines: { saved: 0, read: 0, none: 0, unusable: 0 }, totalOn: 0, totalOff: ids.length * enhance };
+		var override = pdf && pdf.selectionOverride && pdf.selectionOverride.key === ids.join(',') ? pdf.selectionOverride.estimate : null;
+		var rows;
+		var seen = {};
+
+		if (!pdf) {
+			return null;
+		}
+		if (!ids.length) {
+			return pdf.scope;
+		}
+		if (override) {
+			return override;
+		}
+		rows = pdfRowData(ids);
+		ids.forEach(function (id) {
+			var row = rows[id] || { bucket: 'none', cost: enhance, group: '' };
+			var bucket = row.bucket;
+			var cost = row.cost;
+
+			// Same PDF and fields: the first product reads it, the others reuse it.
+			if ('read' === bucket && row.group) {
+				if (seen[row.group]) {
+					bucket = 'saved';
+					cost = enhance;
+				}
+				seen[row.group] = true;
+			}
+			if (!Object.prototype.hasOwnProperty.call(estimate.lines, bucket)) {
+				bucket = 'none';
+			}
+			estimate.lines[bucket] += 1;
+			estimate.totalOn += cost;
+			if ('none' !== bucket) {
+				estimate.withPdf += 1;
+			}
+		});
+
+		return estimate;
+	}
+
+	// Server-built texts keyed by count (plural form per count); falls back to the last one.
+	function pdfCountText(texts, count) {
+		var keys;
+
+		if (!texts || typeof texts !== 'object') {
+			return String(texts || '');
+		}
+		if (Object.prototype.hasOwnProperty.call(texts, String(count))) {
+			return String(texts[String(count)]);
+		}
+		keys = Object.keys(texts);
+
+		return keys.length ? String(texts[keys[keys.length - 1]]) : '';
+	}
+
+	// The list's running task that uses attached PDFs (state E), else null.
+	function pdfRunningTask(config) {
+		var task = config && config.activeTask ? config.activeTask : null;
+
+		return task && 'attached' === task.sourceMode && !isTaskTerminal(task) ? task : null;
+	}
+
+	function pdfBreakdownHtml(pdf, estimate) {
+		var strings = pdf.strings || {};
+		var items = [];
+
+		['saved', 'read', 'none'].forEach(function (bucket) {
+			var count = Number(estimate.lines[bucket] || 0);
+
+			if (count > 0) {
+				items.push(escapeHtml(pdfCountText(strings.lines[bucket], count)).replace('%1$s', '<b>' + count + '</b>'));
+			}
+		});
+		if (Number(estimate.lines.unusable || 0) > 0) {
+			var count = Number(estimate.lines.unusable);
+			var key = String(count);
+			var line = strings.unusable && strings.unusable[key] ? strings.unusable[key] : strings.unusable[Object.keys(strings.unusable || {}).pop()];
+			var show = strings.show && strings.show[key] ? strings.show[key] : strings.show[Object.keys(strings.show || {}).pop()];
+
+			items.push(escapeHtml(line).replace('%1$s', '<b>' + count + '</b>') + ' <a href="' + escapeHtml(String(pdf.unusableUrl || '')) + '">' + escapeHtml(show) + '</a>');
+		}
+
+		return '<ul><li>' + items.join('</li><li>') + '</li></ul><p class="ic-ai-pdf-hint">' + escapeHtml(strings.hint) + '</p>';
+	}
+
+	function pdfWarningHtml(pdf) {
+		var strings = pdf.strings || {};
+		var html = '<div class="ic-ai-source-msg ic-ai-source-msg-warning"><p class="ic-ai-source-msg-head"><span class="ic-ai-source-msg-icon" aria-hidden="true">!</span>' + escapeHtml(strings.lowHead) + '</p><p>' + escapeHtml(strings.lowBody) + '</p>';
+
+		if (pdf.buyUrl) {
+			html += '<p><a href="' + escapeHtml(String(pdf.buyUrl)) + '">' + escapeHtml(strings.buy) + '</a></p>';
+		}
+
+		return html + '</div>';
+	}
+
+	// Returns {use_pdf, expected_total} when the attached-PDF option is on, else null.
+	function pdfStartFields(config, ids) {
+		var $toggle = listActionsContainer().find('.ic-ai-pdf-toggle').first();
+		var estimate;
+
+		if (!config || !config.pdf || !$toggle.length || $toggle.hasClass('ic-ai-hidden') || !$toggle.find('.ic-ai-use-pdf').prop('checked')) {
+			return null;
+		}
+		estimate = pdfEstimate(config, ids);
+
+		return estimate && estimate.withPdf > 0 ? { use_pdf: 1, expected_total: Number(estimate.totalOn || 0) } : null;
+	}
+
+	function updatePdfControls(config, ids, $usage) {
+		var pdf = config && config.pdf ? config.pdf : null;
+		var $actions = listActionsContainer();
+		var $panel = $actions.closest('.ic-ai-list-panel');
+		var $toggle = $actions.find('.ic-ai-pdf-toggle').first();
+		var $breakdown = $panel.find('.ic-ai-pdf-breakdown').first();
+		var $warning = $panel.find('.ic-ai-pdf-warning').first();
+		var running = pdfRunningTask(config);
+		var estimate;
+		var visible;
+		var ticked;
+		var shown;
+		var label;
+
+		if (!pdf || !$toggle.length) {
+			return;
+		}
+		estimate = pdfEstimate(config, ids);
+		visible = !!estimate && Number(estimate.withPdf) > 0;
+		$toggle.toggleClass('ic-ai-hidden', !visible && !running);
+		if (visible) {
+			$toggle.find('.ic-ai-pdf-toggle-text').text(pdfFormat(pdf.strings.toggle, [estimate.withPdf, estimate.total]));
+		}
+		if (running) {
+			// State E: ticked and locked, the run's confirmed total, no breakdown.
+			$toggle.find('.ic-ai-use-pdf').prop('checked', true).prop('disabled', true);
+			if ($usage.length) {
+				label = running.confirmedUsageLabel ? String(running.confirmedUsageLabel) : '';
+				$usage.html(creditUsageContentHtml(label));
+				$usage.toggleClass('ic-ai-hidden', '' === label);
+			}
+			$breakdown.empty().prop('hidden', true);
+			$warning.empty().prop('hidden', true);
+			return;
+		}
+		ticked = visible && $toggle.find('.ic-ai-use-pdf').prop('checked');
+		shown = ticked ? Number(estimate.totalOn || 0) : Number(visible ? estimate.totalOff : 0);
+		if (ticked && $usage.length) {
+			label = pdf.usageLabelsPdf && Object.prototype.hasOwnProperty.call(pdf.usageLabelsPdf, String(shown)) ? String(pdf.usageLabelsPdf[String(shown)]) : '';
+			$usage.html(creditUsageContentHtml(label));
+			$usage.toggleClass('ic-ai-hidden', '' === label);
+		}
+		if (ticked) {
+			$breakdown.html(pdfBreakdownHtml(pdf, estimate)).prop('hidden', false);
+		} else {
+			$breakdown.empty().prop('hidden', true);
+		}
+		if (visible && pdf.remaining !== null && pdf.remaining !== undefined && Number(pdf.remaining) < shown) {
+			$warning.html(pdfWarningHtml(pdf)).prop('hidden', false);
+		} else {
+			$warning.empty().prop('hidden', true);
+		}
+	}
+
 	function updatePrimaryListButton() {
 		var config = listScreen();
 		var $actions = listActionsContainer();
@@ -2525,6 +2900,12 @@
 			usageLabel = listUsageLabel(config, ids.length);
 			$usage.html(creditUsageContentHtml(usageLabel));
 			$usage.toggleClass('ic-ai-hidden', '' === usageLabel);
+		}
+		if (config.pdf) {
+			updatePdfControls(config, ids, $usage);
+		}
+		if (config.check) {
+			renderCheckLine(config, checkCounts(config, ids));
 		}
 	}
 
@@ -2591,6 +2972,12 @@
 
 	function taskWords(task) {
 		var words = Array.isArray(icAIAdmin.taskWords) && icAIAdmin.taskWords.length ? icAIAdmin.taskWords.slice() : [];
+		var check = listScreen() && listScreen().check ? listScreen().check : null;
+
+		// Bulk check: only "Reading PDFs".
+		if (task && 'check' === task.operation && check && check.strings && check.strings.running) {
+			return [String(check.strings.running)];
+		}
 
 		words.unshift( task && task.operation === 'refine' ? icAIAdmin.messages.refineTaskRunning : icAIAdmin.messages.taskRunning );
 
@@ -2694,7 +3081,7 @@
 	}
 
 	function writeTaskProgress(task) {
-		var $progress = listActionsContainer().find('.ic-ai-list-progress').first();
+		var $progress = task && 'check' === task.operation ? $('.ic-ai-check-progress').first() : listActionsContainer().find('.ic-ai-list-progress').first();
 		var isRunning = !task || !isTaskTerminal(task);
 		var hasError = !!(task && task.lastError);
 		var $wording;
@@ -2744,6 +3131,9 @@
 		var $actions = listActionsContainer();
 
 		$actions.find( '.ic-ai-list-start, .ic-ai-start-refine' ).toggleClass( 'disabled', ! ! disabled ).prop( 'disabled', ! ! disabled );
+		$actions.find( '.ic-ai-use-pdf' ).prop( 'disabled', ! ! disabled );
+		$( '.ic-ai-check-start' ).toggleClass( 'disabled', ! ! disabled ).prop( 'disabled', ! ! disabled );
+		$( '.ic-ai-run-summary button' ).prop( 'disabled', ! ! disabled );
 		$( '.ic-ai-edit-answers' ).toggleClass( 'ic-ai-hidden', ! ! disabled );
 		$( '.ic-ai-review-card' ).each(
 			function () {
@@ -2856,6 +3246,17 @@
 
 		writeTaskProgress(task);
 		var config = listScreen();
+		var $checkLine = $('.ic-ai-check-line').first();
+		if (task && 'check' === task.operation && $checkLine.length) {
+			// A check run: the line shows the run's products and confirmed cost, without the detail.
+			if (task.checkLabel) {
+				$checkLine.find('.ic-ai-check-start').text(String(task.checkLabel));
+			}
+			if (task.checkUsage) {
+				$checkLine.find('.ic-ai-check-usage').html(creditUsageContentHtml(task.checkUsage));
+			}
+			$checkLine.prop('hidden', false).find('.ic-ai-check-detail, .ic-ai-check-hint, .ic-ai-check-warning').prop('hidden', true);
+		}
 		if ( config && task && task.reviewCount !== undefined ) {
 			config.reviewCount = Number( task.reviewCount ) || 0;
 			config.activeTask = task;
@@ -2868,7 +3269,17 @@
 		if (isTaskTerminal(task)) {
 			stopTaskWordRotation();
 			setTaskButtonsDisabled(false);
-			if ((task.status === 'completed' || task.status === 'stopped') && shouldAutoReload) {
+			writeRunSummary(task);
+			if ('attached' === task.sourceMode && config && config.pdf) {
+				listActionsContainer().find('.ic-ai-use-pdf').prop('checked', false);
+				updatePrimaryListButton();
+			}
+			if ('check' === task.operation && task.checkSummaryHtml && $checkLine.length) {
+				$checkLine.find('.ic-ai-check-summary').remove();
+				$checkLine.append(String(task.checkSummaryHtml));
+			}
+			// A finished check reloads the list for every end, so its counts come from the server.
+			if ((task.status === 'completed' || task.status === 'stopped' || 'check' === task.operation) && shouldAutoReload) {
 				window.setTimeout(function () {
 					window.location.reload();
 				}, reloadDelayMs);
@@ -2877,6 +3288,23 @@
 		}
 
 		setTaskButtonsDisabled(true);
+		if (pdfRunningTask(config) && config.pdf) {
+			updatePrimaryListButton();
+		}
+	}
+
+	// Shows the finished-run summary of a run that used attached PDFs (server-rendered).
+	function writeRunSummary(task) {
+		var $panel = listActionsContainer().closest('.ic-ai-list-panel');
+		var html = task && task.pdfSummaryHtml ? String(task.pdfSummaryHtml) : '';
+
+		if (!html || !$panel.length) {
+			return;
+		}
+		$panel.find('.ic-ai-run-summary').remove();
+		$panel.append(html);
+		$panel.find('.ic-ai-use-pdf').prop('checked', false);
+		updatePrimaryListButton();
 	}
 
 	function updateReviewControls(task) {
@@ -3096,7 +3524,7 @@
 			var skippedKeys;
 			var feedback = { decisions: {} };
 			var navigate = function () {
-				if (data.next_url && review && !review.singleMode) { window.location = data.next_url; return; }
+				if (data.next_url && review && !review.singleMode) { window.location = reviewFilterUrl(data.next_url); return; }
 				if (review && review.listUrl && (review.singleMode || Number(data.review_count) === 0)) {
 					window.location = review.listUrl;
 					return;
@@ -3234,25 +3662,35 @@
 		}
 	}
 
-	function startListTask(scope, ids) {
+	// extra: optional POST fields of a summary action (use_pdf, expected_total,
+	// from_task); without it the attached-PDF option decides. $origin: the
+	// summary button that started it.
+	function startListTask(scope, ids, extra, $origin) {
 		var config = listScreen();
 		var $progress = listActionsContainer().find('.ic-ai-list-progress').first();
+		var postData;
+		var pdfFields;
 
 		if (!config) {
 			return;
 		}
 
-		setTaskButtonsDisabled(true);
-		startTaskWordRotation({ status: 'running', processed: 0, total: Number(config.scopeCount || 0) });
-		renderTaskProgress();
-		$.post(icAIAdmin.ajaxUrl, {
+		postData = {
 			action: 'ic_ai_start_list_task',
 			nonce: icAIAdmin.nonce,
 			target_key: targetKey(config.targetKey),
 			scope: scope,
 			post_ids: Array.isArray(ids) ? ids : [],
 			query: config.queryString || window.location.search
-		}).done(function (response) {
+		};
+		pdfFields = extra && typeof extra === 'object' ? extra : pdfStartFields(config, Array.isArray(ids) && 'selected' === scope ? ids : []);
+		if (pdfFields) {
+			postData = $.extend(postData, pdfFields);
+		}
+		setTaskButtonsDisabled(true);
+		startTaskWordRotation({ status: 'running', processed: 0, total: Number(config.scopeCount || 0) });
+		renderTaskProgress();
+		$.post(icAIAdmin.ajaxUrl, postData).done(function (response) {
 			var task = response && response.success && response.data ? response.data.task : null;
 
 			if (!task || !task.id) {
@@ -3262,6 +3700,7 @@
 				return;
 			}
 
+			listActionsContainer().closest('.ic-ai-list-panel').find('.ic-ai-run-summary').remove();
 			handleTaskUpdate(task);
 			pollTask(task.id);
 		}).fail(function (xhr) {
@@ -3269,8 +3708,38 @@
 
 			stopTaskWordRotation();
 			setTaskButtonsDisabled(false);
+			if (data && 'ic_ai_credit_cost_changed' === data.code && data.pdf) {
+				applyCostChanged(config, scope, ids, data.pdf, $origin);
+			}
 			renderListTaskStartError($progress, data);
 		});
+	}
+
+	// The server's total is higher than the clicked one: show it, so the user clicks again.
+	function applyCostChanged(config, scope, ids, estimate, $origin) {
+		var total = Number(estimate.totalOn || 0);
+		var label = estimate.usageLabel ? String(estimate.usageLabel) : '';
+
+		if ($origin && $origin.length) {
+			$origin.attr('data-credits', String(total));
+			if (label) {
+				$origin.next('.ic-ai-credit-usage').html(creditUsageContentHtml(label));
+			}
+			return;
+		}
+		if (!config.pdf) {
+			return;
+		}
+		if (label) {
+			config.pdf.usageLabelsPdf = config.pdf.usageLabelsPdf || {};
+			config.pdf.usageLabelsPdf[String(total)] = label;
+		}
+		if ('selected' === scope && Array.isArray(ids) && ids.length) {
+			config.pdf.selectionOverride = { key: ids.join(','), estimate: estimate };
+		} else {
+			config.pdf.scope = $.extend({}, config.pdf.scope, estimate);
+		}
+		updatePrimaryListButton();
 	}
 
 	function startRefineTask() {
@@ -3355,6 +3824,75 @@
 				return;
 			}
 			startListTask(ids.length ? 'selected' : 'query', ids);
+		});
+
+		$(document).on('change', '.ic-ai-use-pdf', function () {
+			updatePrimaryListButton();
+		});
+		$(document).on('click', '.ic-ai-check-start', function (event) {
+			var ids = selectedPostIds();
+			var counts = checkCounts(listScreen(), ids);
+			var fields;
+
+			event.preventDefault();
+			if ($(this).prop('disabled') || $(this).hasClass('disabled')) {
+				return;
+			}
+			if (counts.toReadIn < 1) {
+				startBulkCheck($(this));
+				return;
+			}
+			// The click is the permission to send the PDFs that aren't read yet.
+			fields = ids.length ? { mode: 'ids', ids: ids.join(',') } : { mode: 'query', query: config.queryString ? String(config.queryString) : '' };
+			fields.expected_total = counts.cost;
+			startCheckRun(fields, null);
+		});
+		$(document).on('click', '.ic-ai-check-only', function (event) {
+			event.preventDefault();
+			startBulkCheck($('.ic-ai-check-line .ic-ai-check-start').first());
+		});
+		$(document).on('click', '.ic-ai-check-retry, .ic-ai-check-read-waiting', function (event) {
+			var $button = $(this);
+
+			event.preventDefault();
+			if ($button.prop('disabled') || !String($button.attr('data-ids') || '')) {
+				return;
+			}
+			startCheckRun({ mode: 'ids', ids: String($button.attr('data-ids') || ''), expected_total: Number($button.attr('data-credits') || 0), from_task: String($button.attr('data-from-task') || '') }, $button);
+		});
+		$(document).on('click', '.ic-ai-summary-retry, .ic-ai-summary-with-pdf, .ic-ai-summary-without-pdf', function (event) {
+			var $button = $(this);
+			var ids = String($button.attr('data-ids') || '').split(',').map(Number).filter(function (id) {
+				return id > 0;
+			});
+			var extra = { from_task: String($button.attr('data-from-task') || '') };
+
+			event.preventDefault();
+			if ($button.prop('disabled') || !ids.length) {
+				return;
+			}
+			if (!$button.hasClass('ic-ai-summary-without-pdf')) {
+				extra.use_pdf = 1;
+				extra.expected_total = Number($button.attr('data-credits') || 0);
+			}
+			startListTask('selected', ids, extra, $button);
+		});
+		$(document).on('click', '.ic-ai-summary-dismiss', function (event) {
+			var $summary = $(this).closest('.ic-ai-run-summary');
+
+			event.preventDefault();
+			$.post(icAIAdmin.ajaxUrl, {
+				action: 'ic_ai_dismiss_list_summary',
+				nonce: icAIAdmin.nonce,
+				target_key: targetKey(config.targetKey)
+			}).done(function (response) {
+				if (response && response.success) {
+					$summary.remove();
+					if ($summary.hasClass('ic-ai-check-summary')) {
+						renderCheckLine(config, checkCounts(config, selectedPostIds()));
+					}
+				}
+			});
 		});
 
 		$(document).on('click', '.ic-ai-review-link.disabled', function (event) {
@@ -3517,7 +4055,7 @@
 			var data = response && response.success && response.data ? response.data : null;
 			var review = reviewScreen();
 			if (review && review.singleMode && review.listUrl) { window.location = review.listUrl; return; }
-			if (data && data.next_url) { window.location = data.next_url; return; }
+			if (data && data.next_url) { window.location = reviewFilterUrl(data.next_url); return; }
 			window.location.reload();
 		}).fail(function (xhr) {
 			var data = xhr && xhr.responseJSON && xhr.responseJSON.data ? xhr.responseJSON.data : null;
@@ -3873,6 +4411,533 @@
 		});
 	}
 
+	// Bulk "Check against PDFs": the list panel's second line, planned like IC_AI_Bulk_Check::plan().
+	function checkCounts(config, ids) {
+		var counts = { read: 0, unusable: 0, toRead: 0, checked: 0, readIn: 0, toReadIn: 0, cost: 0, readings: 0, over: 0 };
+		var check = config && config.check ? config.check : null;
+		var rows = [];
+		var seen = {};
+		var limit;
+		var reading;
+		var key;
+
+		if (!check) {
+			return counts;
+		}
+		if (!ids.length) {
+			Object.keys(counts).forEach(function (name) {
+				counts[name] = Number(check[name] || 0);
+			});
+			return counts;
+		}
+		key = ids.slice().sort(function (a, b) {
+			return a - b;
+		}).join(',');
+		if (check.selectionOverride && check.selectionOverride.key === key) {
+			return $.extend(counts, check.selectionOverride.counts);
+		}
+		limit = Math.max(1, Number(check.limit || 1));
+		reading = Number(check.costs && check.costs.reading ? check.costs.reading : 0);
+		$('.ic-ai-list-cell[data-ic-ai-pdf]').each(function () {
+			var $cell = $(this);
+			var id = Number($cell.attr('data-post-id'));
+
+			if (id > 0 && ids.indexOf(id) !== -1) {
+				rows.push({ id: id, bucket: String($cell.attr('data-ic-ai-pdf') || 'none'), local: '1' === String($cell.attr('data-ic-ai-pdf-read') || ''), group: String($cell.attr('data-ic-ai-pdf-group') || '') });
+			}
+		});
+		rows.sort(function (a, b) {
+			return a.id - b.id;
+		});
+		rows.forEach(function (row) {
+			var local = 'saved' === row.bucket && row.local;
+
+			if ('unusable' === row.bucket) {
+				counts.unusable += 1;
+				return;
+			}
+			if ('saved' !== row.bucket && 'read' !== row.bucket) {
+				return;
+			}
+			counts[local ? 'read' : 'toRead'] += 1;
+			if (counts.checked >= limit) {
+				counts.over += 1;
+				return;
+			}
+			counts.checked += 1;
+			if (local) {
+				counts.readIn += 1;
+				return;
+			}
+			counts.toReadIn += 1;
+			// The same PDF with the same fields is read once; facts the service keeps are free.
+			if ('read' === row.bucket && !(row.group && seen[row.group])) {
+				counts.cost += reading;
+				counts.readings += 1;
+				seen[row.group] = true;
+			}
+		});
+
+		return counts;
+	}
+
+	// A check run of this list that hasn't finished, else null.
+	function checkRunningTask(config) {
+		var task = config && config.activeTask ? config.activeTask : null;
+
+		return task && 'check' === task.operation && !isTaskTerminal(task) ? task : null;
+	}
+
+	function checkBold(template, count) {
+		return escapeHtml(String(template || '')).replace(/%(1\$)?s/, '<b>' + escapeHtml(String(count)) + '</b>');
+	}
+
+	function renderCheckLine(config, counts) {
+		var check = config && config.check ? config.check : null;
+		var $line = $('.ic-ai-check-line').first();
+		var strings;
+		var limit;
+		var detail;
+		var parts = [];
+		var reading;
+		var only;
+		var toRead;
+
+		if (!check || !$line.length || checkRunningTask(config) || $line.find('.ic-ai-check-summary').length) {
+			return;
+		}
+		strings = check.strings || {};
+		limit = Math.max(1, Number(check.limit || 1));
+		reading = Number(check.costs && check.costs.reading ? check.costs.reading : 0);
+		$line.prop('hidden', counts.checked < 1);
+		if (counts.checked < 1) {
+			return;
+		}
+		$line.find('.ic-ai-check-start').text(pdfCountText(check.labels && check.labels.count ? check.labels.count : {}, counts.checked));
+		$line.find('.ic-ai-check-usage').html(creditUsageContentHtml(counts.toReadIn > 0 && counts.cost > 0 ? pdfCountText(check.labels && check.labels.usage ? check.labels.usage : {}, counts.cost) : strings.noCredit));
+		if (counts.toReadIn < 1) {
+			// A: everything is read already; the click opens the results page.
+			detail = escapeHtml(strings.intro);
+			if (counts.unusable > 0) {
+				detail += ' ' + escapeHtml(pdfCountText(strings.unusable, counts.unusable)) + ' <a href="' + escapeHtml(safeNavigationUrl(check.unusableUrl)) + '">' + escapeHtml(pdfCountText(strings.show, counts.unusable)) + '</a>';
+			}
+			if (counts.over > 0) {
+				detail += ' ' + escapeHtml(strings.over);
+			}
+			$line.find('.ic-ai-check-detail').html(detail).prop('hidden', false);
+			$line.find('.ic-ai-check-hint, .ic-ai-check-warning').empty().prop('hidden', true);
+			return;
+		}
+		// B: some PDFs are read first.
+		if (counts.readIn > 0) {
+			parts.push(checkBold(strings.readLine, counts.readIn));
+		}
+		if (counts.cost < 1) {
+			toRead = checkBold(strings.toReadFree, counts.toReadIn);
+		} else if (counts.toReadIn * reading === counts.cost) {
+			toRead = checkBold(pdfCountText(strings.toRead, counts.toReadIn), counts.toReadIn);
+		} else {
+			toRead = checkBold(String(strings.toReadTotal || '').replace('%2$s', pdfCountText(strings.credits, counts.cost)), counts.toReadIn);
+		}
+		parts.push(toRead);
+		if (counts.unusable > 0) {
+			parts.push(escapeHtml(pdfCountText(strings.unusable, counts.unusable)) + ' <a href="' + escapeHtml(safeNavigationUrl(check.unusableUrl)) + '">' + escapeHtml(pdfCountText(strings.show, counts.unusable)) + '</a>');
+		}
+		detail = parts.join(escapeHtml(strings.sep || ' · '));
+		if (counts.over > 0) {
+			detail += ' ' + escapeHtml(strings.over);
+		}
+		$line.find('.ic-ai-check-detail').html(detail).prop('hidden', false);
+		only = Math.min(counts.read, limit);
+		$line.find('.ic-ai-check-hint').html(escapeHtml(strings.hint) + (only > 0 ? ' <a href="#" class="ic-ai-check-only">' + escapeHtml(pdfCountText(check.labels && check.labels.only ? check.labels.only : {}, only)) + '</a>' : '')).prop('hidden', false);
+		if (null !== check.remaining && undefined !== check.remaining && Number(check.remaining) < counts.cost) {
+			$line.find('.ic-ai-check-warning').html(pdfWarningHtml(check)).prop('hidden', false);
+		} else {
+			$line.find('.ic-ai-check-warning').empty().prop('hidden', true);
+		}
+	}
+
+	// Starts reading the PDFs that aren't read yet (state C); the results page follows from the summary (D).
+	function startCheckRun(fields, $origin) {
+		var config = listScreen();
+		var $line = $('.ic-ai-check-line').first();
+		var data = $.extend({
+			action: 'ic_ai_bulk_check_start',
+			nonce: icAIAdmin.nonce,
+			target_key: targetKey($line.attr('data-target-key') || (config ? config.targetKey : ''))
+		}, fields);
+
+		$line.find('.ic-ai-check-error').remove();
+		setTaskButtonsDisabled(true);
+		$.post(icAIAdmin.ajaxUrl, data).done(function (response) {
+			var task = response && response.success && response.data ? response.data.task : null;
+
+			if (!task || !task.id) {
+				setTaskButtonsDisabled(false);
+				checkLineError($line, null);
+				return;
+			}
+			if (config) {
+				config.activeTask = task;
+			}
+			$('.ic-ai-run-summary').remove();
+			startTaskWordRotation(task);
+			handleTaskUpdate(task);
+			pollTask(task.id);
+		}).fail(function (xhr) {
+			var body = xhr && xhr.responseJSON && xhr.responseJSON.data ? xhr.responseJSON.data : null;
+
+			setTaskButtonsDisabled(false);
+			if (body && 'ic_ai_bulk_check_nothing_to_read' === body.code && !fields.from_task) {
+				startBulkCheck($line.find('.ic-ai-check-start').first());
+				return;
+			}
+			if (body && 'ic_ai_credit_cost_changed' === body.code && body.check && config && config.check) {
+				applyCheckCostChanged(config, fields, body.check, $origin);
+			}
+			checkLineError($line, body);
+		});
+	}
+
+	// The server's total is higher than the clicked one: show it, so the user clicks again.
+	function applyCheckCostChanged(config, fields, counts, $origin) {
+		var check = config.check;
+		var cost = Number(counts.credits || counts.cost || 0);
+
+		if ($origin && $origin.length) {
+			$origin.attr('data-credits', String(cost));
+			if (counts.usageLabel) {
+				$origin.next('.ic-ai-credit-usage').html(creditUsageContentHtml(counts.usageLabel));
+			}
+			return;
+		}
+		check.labels = check.labels || {};
+		check.labels.usage = check.labels.usage || {};
+		if (counts.usageLabel) {
+			check.labels.usage[String(cost)] = String(counts.usageLabel);
+		}
+		if ('ids' === fields.mode) {
+			check.selectionOverride = { key: String(fields.ids).split(',').map(Number).sort(function (a, b) {
+				return a - b;
+			}).join(','), counts: counts };
+		} else {
+			Object.keys(counts).forEach(function (name) {
+				if ('number' === typeof counts[name]) {
+					check[name] = counts[name];
+				}
+			});
+		}
+		renderCheckLine(config, checkCounts(config, selectedPostIds()));
+	}
+
+	function checkLineError($line, body) {
+		$line.append('<p class="notice notice-error inline ic-ai-check-error">' + escapeHtml(body && body.message ? body.message : icAIAdmin.messages.error) + '</p>');
+	}
+
+	function startBulkCheck($button) {
+		var config = listScreen();
+		var ids = selectedPostIds();
+		var $line = $button.closest('.ic-ai-check-line');
+		var data = {
+			action: 'ic_ai_bulk_check_scope',
+			nonce: icAIAdmin.nonce,
+			target_key: targetKey($line.attr('data-target-key') || (config ? config.targetKey : ''))
+		};
+
+		if (ids.length) {
+			data.mode = 'ids';
+			data.ids = ids.join(',');
+		} else {
+			data.mode = 'query';
+			data.query = config && config.queryString ? String(config.queryString) : '';
+		}
+		$line.find('.ic-ai-check-error').remove();
+		$button.prop('disabled', true);
+		$.post(icAIAdmin.ajaxUrl, data).done(function (response) {
+			var url = response && response.success && response.data ? safeNavigationUrl(response.data.url) : '';
+
+			if (url) {
+				window.location.assign(url);
+				return;
+			}
+			$button.prop('disabled', false);
+			$line.append('<p class="notice notice-error inline ic-ai-check-error">' + escapeHtml(response && response.data && response.data.message ? response.data.message : icAIAdmin.messages.error) + '</p>');
+		}).fail(function (xhr) {
+			var body = xhr && xhr.responseJSON && xhr.responseJSON.data ? xhr.responseJSON.data : null;
+
+			$button.prop('disabled', false);
+			$line.append('<p class="notice notice-error inline ic-ai-check-error">' + escapeHtml(body && body.message ? body.message : icAIAdmin.messages.error) + '</p>');
+		});
+	}
+
+	// Bulk "Check against PDFs": the results page.
+	function bulkCheckConfig() {
+		return icAIAdmin.bulkCheck && typeof icAIAdmin.bulkCheck === 'object' ? icAIAdmin.bulkCheck : null;
+	}
+
+	// One product's picks in the shape of the review tab's apply request.
+	function bulkCheckProduct($body) {
+		var item = { id: Number($body.attr('data-post-id') || 0), basis: String($body.attr('data-basis') || ''), replace: [], fill: [], choice: {}, shown: {} };
+		var rows = [];
+
+		$body.find('tr.ic-ai-check-row').each(function () {
+			var $row = $(this);
+			var key = String($row.attr('data-key') || '');
+			var type = String($row.attr('data-type') || '');
+			var picked = false;
+			var choice;
+
+			if (!key || 'manual' === type || !$row.find('input').length) {
+				return;
+			}
+			if ('several' === type) {
+				choice = String($row.find('input[type="radio"]:checked').val() || '');
+				picked = /^[0-9]+$/.test(choice);
+				if (picked) {
+					item.choice[key] = choice;
+				}
+			} else {
+				picked = $row.find('input.ic-ai-check-toggle').is(':checked');
+				if (picked) {
+					item[('replace' === type ? 'replace' : 'fill')].push(key);
+				}
+			}
+			if (picked) {
+				item.shown[key] = String($row.attr('data-shown') || '');
+			}
+			rows.push({ key: key, type: type, picked: picked });
+		});
+		item.count = item.replace.length + item.fill.length + Object.keys(item.choice).length;
+
+		return { item: item, rows: rows };
+	}
+
+	function bulkCheckState() {
+		var products = [];
+		var changes = 0;
+
+		$('.ic-ai-bulk-check tbody.ic-ai-bulk-product').each(function () {
+			var product = bulkCheckProduct($(this));
+
+			if (product.item.count > 0) {
+				changes += product.item.count;
+				products.push(product);
+			}
+		});
+
+		return { products: products, changes: changes };
+	}
+
+	function bulkCheckCountText(texts, count) {
+		return Object.prototype.hasOwnProperty.call(texts || {}, String(count)) ? String(texts[String(count)]) : pdfCountText(texts, count).replace(/\d+/, String(count));
+	}
+
+	function updateBulkCheckApply() {
+		var config = bulkCheckConfig();
+		var strings = config && config.strings ? config.strings : {};
+		var state = bulkCheckState();
+		var $toggles = $('.ic-ai-bulk-check tr.ic-ai-check-row[data-type="replace"] input.ic-ai-check-toggle');
+		var $tick = $('.ic-ai-bulk-check .ic-ai-bulk-tick');
+		var allOn = $toggles.length > 0 && $toggles.filter(':checked').length === $toggles.length;
+
+		$('.ic-ai-bulk-check .ic-ai-bulk-apply')
+			.text(pdfFormat(strings.apply, [bulkCheckCountText(strings.changes, state.changes), bulkCheckCountText(strings.products, state.products.length)]))
+			.prop('disabled', state.changes < 1);
+		$tick.prop('hidden', !$toggles.length).text(allOn ? String($tick.attr('data-untick') || '') : String($tick.attr('data-tick') || ''));
+
+		return state;
+	}
+
+	function bulkCheckRow($input) {
+		var $row = $input.closest('tr.ic-ai-check-row');
+		var on = $input.is(':checked');
+
+		$row.toggleClass('is-on', on && 'replace' === String($row.attr('data-type') || ''));
+		$row.find('.ic-ai-bulk-will').prop('hidden', !on);
+	}
+
+	function bulkCheckPost(data) {
+		var config = bulkCheckConfig();
+		var params = new URLSearchParams(window.location.search);
+
+		return $.post(icAIAdmin.ajaxUrl, $.extend({
+			nonce: icAIAdmin.nonce,
+			target_key: targetKey(config ? config.targetKey : ''),
+			scope: config ? String(config.scope || '') : '',
+			view: params.get('view') || '',
+			field: params.get('field') || '',
+			paged: params.get('paged') || ''
+		}, data));
+	}
+
+	function bulkCheckError(xhr, response) {
+		var body = xhr && xhr.responseJSON && xhr.responseJSON.data ? xhr.responseJSON.data : (response && response.data ? response.data : null);
+
+		$('.ic-ai-bulk-check .ic-ai-bulk-error').remove();
+		$('.ic-ai-bulk-check .ic-ai-bulk-feedback').append('<div class="notice notice-error inline ic-ai-bulk-error"><p>' + escapeHtml(body && body.message ? body.message : icAIAdmin.messages.error) + '</p></div>');
+
+		return body;
+	}
+
+	var bulkCheckDirty = false;
+
+	function bulkCheckNavigate(url) {
+		var target = safeNavigationUrl(url);
+
+		bulkCheckDirty = false;
+		if (target) {
+			window.location.assign(target);
+		} else {
+			window.location.reload();
+		}
+	}
+
+	function applyBulkCheck($button) {
+		var config = bulkCheckConfig();
+		var state = bulkCheckState();
+		var items = state.products.map(function (product) {
+			var item = $.extend({}, product.item);
+
+			delete item.count;
+			return item;
+		});
+
+		if (!items.length) {
+			return;
+		}
+		$button.prop('disabled', true);
+		bulkCheckPost({ action: 'ic_ai_bulk_check_apply', items: JSON.stringify(items) }).done(function (response) {
+			var payload = response && response.success && response.data ? response.data : null;
+			var feedback = [];
+
+			if (!payload) {
+				$button.prop('disabled', false);
+				bulkCheckError(null, response);
+				return;
+			}
+			bulkCheckDirty = false;
+			// One feedback event per product that was applied and had picked rows, as on the review tab.
+			// Stored and sent from the next page, so it opens as soon as the apply answers.
+			state.products.forEach(function (product) {
+				var result = payload.products ? payload.products[String(product.item.id)] : null;
+
+				if (!result || 'applied' !== result.state) {
+					return;
+				}
+				feedback.push($.extend({
+					targetKey: targetKey(config ? config.targetKey : ''),
+					objectId: product.item.id,
+					operation: 'classify',
+					surface: 'review'
+				}, sourceCheckDecisions(product.rows, null, Array.isArray(result.skipped_keys) ? result.skipped_keys.map(String) : [])));
+			});
+			queueSourceFeedback(feedback);
+			bulkCheckNavigate(payload.url);
+		}).fail(function (xhr) {
+			var body = bulkCheckError(xhr, null);
+
+			$button.prop('disabled', false);
+			if (body && body.code === 'ic_ai_review_locked' && body.list_url) {
+				$button.prop('disabled', true);
+			}
+		});
+	}
+
+	function bindBulkCheckInteractions() {
+		if (!bulkCheckConfig() || !$('.ic-ai-bulk-check').length) {
+			return;
+		}
+		$('.ic-ai-bulk-check tr.ic-ai-check-row input.ic-ai-check-toggle').each(function () {
+			bulkCheckRow($(this));
+		});
+		updateBulkCheckApply();
+		$(document).on('change', '.ic-ai-bulk-check tr.ic-ai-check-row input', function () {
+			bulkCheckDirty = true;
+			if ($(this).hasClass('ic-ai-check-toggle')) {
+				bulkCheckRow($(this));
+			}
+			updateBulkCheckApply();
+		});
+		$(document).on('click', '.ic-ai-bulk-check .ic-ai-bulk-tick', function (event) {
+			var $toggles = $('.ic-ai-bulk-check tr.ic-ai-check-row[data-type="replace"] input.ic-ai-check-toggle');
+			var on = $toggles.filter(':checked').length !== $toggles.length;
+
+			event.preventDefault();
+			bulkCheckDirty = true;
+			$toggles.prop('checked', on).each(function () {
+				bulkCheckRow($(this));
+			});
+			updateBulkCheckApply();
+		});
+		$(document).on('change', '.ic-ai-bulk-check .ic-ai-bulk-field', function () {
+			var url = String($(this).attr('data-url') || '');
+			var value = String($(this).val() || '');
+
+			if (!url) {
+				return;
+			}
+			url = new URL(url, window.location.origin);
+			if (value) {
+				url.searchParams.set('field', value);
+			}
+			bulkCheckNavigate(url.toString());
+		});
+		$(document).on('click', '.ic-ai-bulk-check .ic-ai-bulk-apply', function (event) {
+			event.preventDefault();
+			if (!$(this).prop('disabled')) {
+				applyBulkCheck($(this));
+			}
+		});
+		$(document).on('click', '.ic-ai-bulk-check .ic-ai-bulk-keep', function (event) {
+			var $body = $(this).closest('tbody.ic-ai-bulk-product');
+
+			event.preventDefault();
+			bulkCheckPost({ action: 'ic_ai_bulk_check_keep', post_id: Number($body.attr('data-post-id') || 0), fingerprint: String($body.attr('data-fingerprint') || '') }).done(function (response) {
+				if (response && response.success && response.data) {
+					bulkCheckNavigate(response.data.url);
+					return;
+				}
+				bulkCheckError(null, response);
+			}).fail(function (xhr) {
+				var body = xhr && xhr.responseJSON && xhr.responseJSON.data ? xhr.responseJSON.data : null;
+
+				if (xhr && 409 === xhr.status && body && body.url) {
+					bulkCheckNavigate(body.url);
+					return;
+				}
+				bulkCheckError(xhr, null);
+			});
+		});
+		$(document).on('click', '.ic-ai-bulk-check .ic-ai-bulk-undo', function (event) {
+			var $link = $(this);
+
+			event.preventDefault();
+			if ($link.attr('aria-disabled')) {
+				return;
+			}
+			$link.attr('aria-disabled', 'true');
+			bulkCheckPost({ action: 'ic_ai_bulk_check_undo', batch: String($link.attr('data-batch') || '') }).done(function (response) {
+				if (response && response.success && response.data) {
+					bulkCheckNavigate(response.data.url);
+					return;
+				}
+				$link.removeAttr('aria-disabled');
+				bulkCheckError(null, response);
+			}).fail(function (xhr) {
+				$link.removeAttr('aria-disabled');
+				bulkCheckError(xhr, null);
+			});
+		});
+		// The browser's own leave warning, only after the user changed a pick and changes wait.
+		$(window).on('beforeunload', function (event) {
+			if (bulkCheckDirty && bulkCheckState().changes > 0) {
+				event.preventDefault();
+				event.returnValue = '';
+				return '';
+			}
+		});
+	}
+
 	$(function () {
 		bindSourceInteractions();
 		bindSourceReviewInteractions();
@@ -4043,6 +5108,7 @@
 		relocateListPanel();
 		bindListInteractions();
 		bindReviewInteractions();
+		bindBulkCheckInteractions();
 	});
 
 	function initReviewQuestionBox() {

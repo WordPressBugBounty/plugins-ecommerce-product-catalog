@@ -39,6 +39,13 @@ if ( ! class_exists( 'IC_AI_Source_Schema', false ) ) {
 		const UNIT_BYTES = 16;
 
 		/**
+		 * Results of schema_for() keyed by "target key|post ID" while memoizing, else null.
+		 *
+		 * @var array|null
+		 */
+		private static $memo = null;
+
+		/**
 		 * Whether the ic/source members this class uses are loaded.
 		 *
 		 * @return bool
@@ -103,6 +110,46 @@ if ( ! class_exists( 'IC_AI_Source_Schema', false ) ) {
 		 * @return array Canonical schema entries, or an empty array when unavailable.
 		 */
 		public static function schema_for( $target, $post_id = null ) {
+			if ( ! is_array( self::$memo ) || ! self::valid_target( $target ) ) {
+				return self::build_schema_for( $target, $post_id );
+			}
+			$key = $target->key() . '|' . ( null === $post_id ? 0 : absint( $post_id ) );
+			if ( ! array_key_exists( $key, self::$memo ) ) {
+				self::$memo[ $key ] = self::build_schema_for( $target, $post_id );
+			}
+			return self::$memo[ $key ];
+		}
+
+		/**
+		 * Turns the request memo of schema_for() on (empty) or off (cleared).
+		 *
+		 * Off by default. Only a read-only computation over many products turns it
+		 * on, and turns it off in a finally block; nothing may write while it is on.
+		 *
+		 * @param bool $on Whether to memoize.
+		 * @return void
+		 */
+		public static function memoize( $on ) {
+			self::$memo = $on ? array() : null;
+		}
+
+		/**
+		 * Whether the schema_for() memo is on.
+		 *
+		 * @return bool
+		 */
+		public static function memoizing() {
+			return is_array( self::$memo );
+		}
+
+		/**
+		 * Builds the canonical source schema of a post target (schema_for() without the memo).
+		 *
+		 * @param IC_AI_Target $target  Target.
+		 * @param int|null     $post_id Post ID, or null (0) for the catalogue profile.
+		 * @return array Canonical schema entries, or an empty array when unavailable.
+		 */
+		private static function build_schema_for( $target, $post_id = null ) {
 			if ( ! self::source_available() || ! self::valid_target( $target ) ) {
 				return array();
 			}

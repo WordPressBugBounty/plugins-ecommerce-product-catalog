@@ -123,8 +123,10 @@ class IC_AI_Admin {
 	 * @param IC_AI_Target $target Target object.
 	 *
 	 * @return bool
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
 	 */
-	private function can_manage_target_settings( $target ) {
+	public function can_manage_target_settings( $target ) {
 		if ( ! $target instanceof IC_AI_Target || ! $target->integration() ) {
 			return false;
 		}
@@ -138,8 +140,10 @@ class IC_AI_Admin {
 	 * @param IC_AI_Target $target Target object.
 	 *
 	 * @return bool
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
 	 */
-	private function target_ui_available( $target ) {
+	public function target_ui_available( $target ) {
 		return $target instanceof IC_AI_Target
 			&& $target->is_valid()
 			&& ( $this->manager->client()->is_enabled( $target ) || $this->can_manage_target_settings( $target ) );
@@ -208,8 +212,10 @@ class IC_AI_Admin {
 	 * Rejects review mutations while a target-wide bulk task is active.
 	 *
 	 * @param IC_AI_Target|false $target Target object.
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
 	 */
-	private function reject_locked_review_action( $target ) {
+	public function reject_locked_review_action( $target ) {
 		if ( ! $target instanceof IC_AI_Target ) {
 			return;
 		}
@@ -259,8 +265,10 @@ class IC_AI_Admin {
 	 * @param int          $object_id Object ID.
 	 *
 	 * @return bool
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
 	 */
-	private function can_edit_target( $target, $object_id ) {
+	public function can_edit_target( $target, $object_id ) {
 		$object = $this->request_target_object( $target, $object_id );
 		if ( ! $object ) {
 			return false;
@@ -327,9 +335,9 @@ class IC_AI_Admin {
 		}
 		$response['fields'] = $fields;
 		if ( 'taxonomy' === $target->kind() ) {
-			update_term_meta( $object_id, self::SAVED_PREVIEW_META_KEY, $response );
+			update_term_meta( $object_id, self::SAVED_PREVIEW_META_KEY, wp_slash( $response ) );
 		} else {
-			update_post_meta( $object_id, self::SAVED_PREVIEW_META_KEY, $response );
+			update_post_meta( $object_id, self::SAVED_PREVIEW_META_KEY, wp_slash( $response ) );
 		}
 		return $response;
 	}
@@ -390,6 +398,34 @@ class IC_AI_Admin {
 	private $display_scope_counts = array();
 
 	/**
+	 * Per-request memo of query-scope post IDs, keyed like $display_scope_counts.
+	 *
+	 * @var array<string, int[]>
+	 */
+	private $display_scope_ids = array();
+
+	/**
+	 * Per-request memo of the list panel's attached-PDF state, keyed by scope.
+	 *
+	 * @var array<string, array|null>
+	 */
+	private $list_pdf_states = array();
+
+	/**
+	 * Per-request memo of the attached-PDF buckets of the visible list rows.
+	 *
+	 * @var array|null
+	 */
+	private $list_pdf_row_buckets = null;
+
+	/**
+	 * Per-request memo of unusable-PDF product IDs, keyed by target and task.
+	 *
+	 * @var array<string, array>
+	 */
+	private $unusable_pdf_ids = array();
+
+	/**
 	 * Constructor.
 	 *
 	 * @param IC_AI_Manager $manager Manager.
@@ -420,6 +456,7 @@ class IC_AI_Admin {
 		add_action( 'wp_ajax_ic_ai_start_refine_task', array( $this, 'ajax_start_refine_task' ) );
 		add_action( 'wp_ajax_ic_ai_list_task_status', array( $this, 'ajax_list_task_status' ) );
 		add_action( 'wp_ajax_ic_ai_stop_list_task', array( $this, 'ajax_stop_list_task' ) );
+		add_action( 'wp_ajax_ic_ai_dismiss_list_summary', array( $this, 'ajax_dismiss_list_summary' ) );
 		add_action( 'wp_ajax_ic_ai_resume_accepted_jobs', array( $this, 'ajax_resume_accepted_jobs' ) );
 		add_action( self::LIST_TASK_HOOK, array( $this, 'process_list_task' ), 10, 1 );
 	}
@@ -669,6 +706,30 @@ class IC_AI_Admin {
 				'columnVisible'     => ! $list_column_hidden,
 				'activeTask'        => $this->active_task_summary( $integration, $list_target ),
 			);
+			$list_pdf           = $list_is_taxonomy ? null : $this->list_pdf_client_config( $integration, $list_row_limit );
+			if ( null !== $list_pdf ) {
+				$list_config['pdf'] = $list_pdf;
+			}
+			$bulk_check = $list_is_taxonomy ? null : $this->manager->bulk_check();
+			if ( null !== $bulk_check ) {
+				$pdf_state  = $this->list_pdf_state( $integration );
+				$list_check = null === $pdf_state || ! isset( $pdf_state['scope']['check'] ) ? null : $bulk_check->list_client_config(
+					$integration,
+					$list_row_limit,
+					$pdf_state['scope']['check'] + array(
+						'remaining' => $pdf_state['remaining'],
+						'buyUrl'    => $pdf_state['buyUrl'],
+					),
+					$pdf_state['unusableUrl']
+				);
+				if ( null !== $list_check ) {
+					$list_config['check'] = $list_check;
+				}
+			}
+			if ( class_exists( 'IC_AI_List_Task_Cleanup', false ) ) {
+				// Also removes rows of finished runs left by released versions.
+				IC_AI_List_Task_Cleanup::maybe_run();
+			}
 		} elseif ( 'review' === $mode ) {
 			if ( ! empty( $context['target'] ) && $context['target'] instanceof IC_AI_Target && 'taxonomy' === $context['target']->kind() ) {
 				$review_config = array(
@@ -831,6 +892,9 @@ class IC_AI_Admin {
 				'continueAccepted'    => __( 'Continue checking accepted jobs', 'ecommerce-product-catalog' ),
 			),
 		);
+		if ( 'check' === $mode && null !== $this->manager->bulk_check() ) {
+			$localized['bulkCheck'] = $this->manager->bulk_check()->client_config( $integration );
+		}
 		if ( null !== $source_document ) {
 			wp_enqueue_media();
 			if ( IC_AI_Source_Document::check_available() ) {
@@ -882,8 +946,10 @@ class IC_AI_Admin {
 	 * @param IC_AI_Target|null $target      Optional target.
 	 *
 	 * @return string
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
 	 */
-	private function target_list_url( $integration, $target = null ) {
+	public function target_list_url( $integration, $target = null ) {
 		if ( $target instanceof IC_AI_Target && 'taxonomy' === $target->kind() ) {
 			return add_query_arg(
 				array(
@@ -1009,6 +1075,16 @@ class IC_AI_Admin {
 			);
 		}
 
+		foreach ( class_exists( 'IC_AI_Bulk_Check', false ) ? $this->manager->integrations() : array() as $registered_integration ) {
+			$check_target = $registered_integration->target( 'post' );
+			if ( IC_AI_Bulk_Check::page_slug( $registered_integration ) === $page && IC_AI_Bulk_Check::available( $check_target ) ) {
+				return array(
+					'mode'        => 'check',
+					'integration' => $registered_integration,
+					'target'      => $check_target,
+				);
+			}
+		}
 		foreach ( $this->manager->integrations() as $registered_integration ) {
 			if ( $page === $this->review_page_slug( $registered_integration ) ) {
 				// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only review routing.
@@ -1262,8 +1338,9 @@ class IC_AI_Admin {
 		$locked        = $this->task_blocks_target_review( $integration->target( 'post' ) );
 		$state         = $this->enhancement_state( $post_id, $integration );
 		$button_label  = 'none' === $state ? __( 'Enhance', 'ecommerce-product-catalog' ) : __( 'Enhance Again', 'ecommerce-product-catalog' );
+		$pdf_cell      = $this->list_pdf_cell( $integration, (int) $post_id );
 		?>
-		<div class="ic-ai-list-cell" data-post-id="<?php echo esc_attr( (string) $post_id ); ?>" data-post-type="<?php echo esc_attr( $integration->post_type() ); ?>" data-target-key="<?php echo esc_attr( $integration->target( 'post' ) ? $integration->target( 'post' )->key() : '' ); ?>">
+		<div class="ic-ai-list-cell" data-post-id="<?php echo esc_attr( (string) $post_id ); ?>" data-post-type="<?php echo esc_attr( $integration->post_type() ); ?>" data-target-key="<?php echo esc_attr( $integration->target( 'post' ) ? $integration->target( 'post' )->key() : '' ); ?>"<?php echo $pdf_cell['attrs']; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Attributes are escaped by list_pdf_cell(). ?>>
 			<p class="ic-ai-list-cell-actions">
 				<?php if ( $has_preview ) : ?>
 					<a class="button button-secondary ic-ai-list-action<?php echo $locked ? ' disabled' : ''; ?>" data-action="review"<?php echo $locked ? ' aria-disabled="true" tabindex="-1"' : ''; ?> data-review-url="<?php echo esc_url( $this->single_review_url( $integration, $post_id ) ); ?>" href="<?php echo esc_url( $this->single_review_url( $integration, $post_id ) ); ?>">
@@ -1277,6 +1354,7 @@ class IC_AI_Admin {
 						<?php echo $this->credit_usage_indicator( 1 ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Indicator markup is escaped by credit_usage_indicator(). ?>
 					</span>
 				<?php endif; ?>
+				<?php echo $pdf_cell['html']; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Tag and reason are escaped by list_pdf_cell(). ?>
 				<?php if ( 'stale' === $state ) : ?>
 					<span class="ic-ai-enhance-state"><?php esc_html_e( 'Edited since last enhancement', 'ecommerce-product-catalog' ); ?></span>
 				<?php endif; ?>
@@ -1284,6 +1362,43 @@ class IC_AI_Admin {
 			<div class="ic-ai-list-feedback" aria-live="polite"></div>
 		</div>
 		<?php
+	}
+
+	/**
+	 * Returns a list row's attached-PDF tag and reason (states B and C), or an empty string.
+	 *
+	 * @param IC_AI_Integration $integration Integration.
+	 * @param int               $post_id     Post ID.
+	 *
+	 * @return array {attrs, html}
+	 */
+	private function list_pdf_cell( $integration, $post_id ) {
+		$out    = array(
+			'attrs' => '',
+			'html'  => '',
+		);
+		$target = $integration->target( 'post' );
+		if ( ! $this->bulk_pdf_available( $target ) ) {
+			return $out;
+		}
+		$rows = $this->list_pdf_rows( $target );
+		$row  = isset( $rows[ $post_id ] ) ? $rows[ $post_id ] : null;
+		if ( null !== $row && 'none' !== $row['bucket'] ) {
+			$out['attrs'] = sprintf( ' data-ic-ai-pdf="%1$s" data-ic-ai-pdf-cost="%2$d" data-ic-ai-pdf-group="%3$s"', esc_attr( $row['bucket'] ), (int) $row['cost'], esc_attr( $row['group'] ) ) . ( ! empty( $row['local'] ) ? ' data-ic-ai-pdf-read="1"' : '' );
+			$out['html']  = '<span class="ic-ai-pdf-tag">' . esc_html( $this->bulk_pdf_text( 'tag' ) ) . '</span>';
+		}
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only list-table filter selection.
+		$filter = isset( $_GET['ic_ai_pdf'] ) && is_string( $_GET['ic_ai_pdf'] ) ? sanitize_key( wp_unslash( $_GET['ic_ai_pdf'] ) ) : '';
+		if ( 'unusable' === $filter ) {
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only list-table filter selection.
+			$task     = isset( $_GET['ic_ai_pdf_task'] ) && is_string( $_GET['ic_ai_pdf_task'] ) ? sanitize_key( wp_unslash( $_GET['ic_ai_pdf_task'] ) ) : '';
+			$unusable = $this->unusable_pdf_ids( $target, $task );
+			if ( isset( $unusable[ $post_id ] ) ) {
+				$out['html'] .= ' <span class="ic-ai-pdf-reason">' . esc_html( $this->bulk_pdf_reason( $unusable[ $post_id ] ) ) . '</span>';
+			}
+		}
+
+		return $out;
 	}
 
 	/**
@@ -1326,9 +1441,16 @@ class IC_AI_Admin {
 		$review_attrs = $locked ? ' disabled aria-disabled="true" tabindex="-1"' : '';
 		$review_class = ( $review_count ? '' : ' disabled' ) . ( $locked ? ' disabled' : '' );
 		$hidden_attr  = $this->is_ai_list_ui_hidden() ? ' hidden' : '';
+		$pdf_toggle   = $this->render_list_pdf_toggle( $integration, $locked, $locked && $this->task_runs_attached_pdfs( $target ) );
+		$pdf_after    = ( '' !== $pdf_toggle ? '<div class="ic-ai-pdf-breakdown" hidden></div><div class="ic-ai-pdf-warning" hidden></div>' : '' ) . $this->render_list_run_summary( $target );
+		$bulk_check   = $this->manager->bulk_check();
+		if ( null !== $bulk_check ) {
+			$pdf_state  = $this->list_pdf_state( $integration );
+			$pdf_after .= $bulk_check->render_list_line( $integration, $locked, isset( $pdf_state['scope']['check'] ) ? $pdf_state['scope']['check'] : null );
+		}
 
 		return sprintf(
-			'<div class="ic-ai-list-panel"%13$s data-target-key="%2$s"><span class="ic-ai-list-panel-label">%1$s</span><span class="ic-ai-list-actions" data-post-type="%3$s" data-target-key="%2$s" data-scope-count="%4$d" data-scope-label="%5$s" data-review-count="%6$d"><a href="#" class="button button-primary ic-ai-list-start">%7$s</a> %12$s <a href="%8$s" class="button button-secondary ic-ai-review-link%9$s"%10$s>%11$s</a> <span class="ic-ai-list-progress" aria-live="polite"></span></span></div>',
+			'<div class="ic-ai-list-panel"%13$s data-target-key="%2$s"><span class="ic-ai-list-panel-label">%1$s</span><span class="ic-ai-list-actions" data-post-type="%3$s" data-target-key="%2$s" data-scope-count="%4$d" data-scope-label="%5$s" data-review-count="%6$d"><a href="#" class="button button-primary ic-ai-list-start">%7$s</a> %12$s <a href="%8$s" class="button button-secondary ic-ai-review-link%9$s"%10$s>%11$s</a> <span class="ic-ai-list-progress" aria-live="polite"></span></span>%14$s</div>',
 			esc_html__( 'impleCode AI', 'ecommerce-product-catalog' ),
 			esc_attr( $target instanceof IC_AI_Target ? $target->key() : '' ),
 			esc_attr( $integration->post_type() ),
@@ -1340,8 +1462,9 @@ class IC_AI_Admin {
 			$review_class,
 			$review_attrs,
 			esc_html( $this->build_review_action_label( $review_count ) ),
-			$this->credit_usage_indicator( $scope_count ),
-			$hidden_attr
+			$this->credit_usage_indicator( $scope_count ) . $pdf_toggle,
+			$hidden_attr,
+			$pdf_after
 		);
 	}
 
@@ -1399,6 +1522,15 @@ class IC_AI_Admin {
 		$integration = $post_type ? $this->manager->integration( $post_type ) : false;
 		if ( ! $integration || ! $this->target_list_enabled( $integration ) ) {
 			return;
+		}
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only list-table filter selection.
+		$pdf_filter = isset( $_GET['ic_ai_pdf'] ) && is_string( $_GET['ic_ai_pdf'] ) ? sanitize_key( wp_unslash( $_GET['ic_ai_pdf'] ) ) : '';
+		if ( 'unusable' === $pdf_filter && $this->bulk_pdf_available( $integration->target( 'post' ) ) ) {
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only list-table filter selection.
+			$pdf_task = isset( $_GET['ic_ai_pdf_task'] ) && is_string( $_GET['ic_ai_pdf_task'] ) ? sanitize_key( wp_unslash( $_GET['ic_ai_pdf_task'] ) ) : '';
+			$unusable = array_keys( $this->unusable_pdf_ids( $integration->target( 'post' ), $pdf_task ) );
+			$query->set( 'post__in', empty( $unusable ) ? array( 0 ) : $unusable );
 		}
 
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only list-table filter selection.
@@ -1596,13 +1728,14 @@ class IC_AI_Admin {
 		}
 		$post           = $edit_post_id ? get_post( $edit_post_id ) : $this->next_review_post( $post_type );
 		$pending_count  = $this->pending_review_count( $post_type );
-		$skipped_count  = max( 0, $item_count - $pending_count );
+		$review_filter  = '' !== $this->requested_review_filter() || $all_preview_count > 0 ? $this->review_queue_filter( $post_type ) : null;
+		$skipped_count  = max( 0, $item_count - ( null !== $review_filter ? count( $review_filter['all'] ) : $pending_count ) );
 		$remaining_text = $this->review_remaining_text( $pending_count, $skipped_count );
 		?>
 		<div class="wrap ic-ai-review-screen">
 			<h1><?php echo esc_html( $this->build_review_action_label( $all_preview_count ) ); ?></h1>
 			<p><a href="<?php echo esc_url( $list_url ); ?>"><?php esc_html_e( 'Back to list', 'ecommerce-product-catalog' ); ?></a></p>
-			<?php if ( 0 === $all_preview_count ) : ?>
+			<?php echo null !== $review_filter && ! $edit_post_id ? $this->render_review_filter_line( $integration, $review_filter ) : ''; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Filter line is escaped by render_review_filter_line(). ?><?php if ( 0 === $all_preview_count ) : ?>
 				<div class="notice notice-info inline"><p><?php esc_html_e( 'There are no suggestions pending review right now.', 'ecommerce-product-catalog' ); ?></p></div>
 			<?php elseif ( ! $post instanceof WP_Post ) : ?>
 				<?php if ( $skipped_count > 0 ) : ?>
@@ -1931,7 +2064,7 @@ class IC_AI_Admin {
 	 * @return WP_Post|null
 	 */
 	private function next_review_post( $post_type ) {
-		$post_ids = $this->queued_review_post_ids( $post_type, $this->review_skipped_ids( $post_type ) );
+		$post_ids = $this->filtered_review_queue( $post_type );
 
 		return ! empty( $post_ids[0] ) ? get_post( $post_ids[0] ) : null;
 	}
@@ -1978,8 +2111,10 @@ class IC_AI_Admin {
 	 * @param int               $post_id     Post ID.
 	 *
 	 * @return string
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
 	 */
-	private function single_review_url( $integration, $post_id ) {
+	public function single_review_url( $integration, $post_id ) {
 		return add_query_arg( 'post_id', absint( $post_id ), $this->review_page_url( $integration ) );
 	}
 
@@ -2039,10 +2174,31 @@ class IC_AI_Admin {
 			)
 		);
 		if ( ! isset( $this->display_scope_counts[ $key ] ) ) {
-			$this->display_scope_counts[ $key ] = $is_taxonomy ? count( $this->query_scope_term_ids( $taxonomy, $query ) ) : count( $this->query_scope_post_ids( $integration, $query ) );
+			if ( $is_taxonomy ) {
+				$this->display_scope_counts[ $key ] = count( $this->query_scope_term_ids( $taxonomy, $query ) );
+			} else {
+				$this->display_scope_ids[ $key ]    = $this->query_scope_post_ids( $integration, $query );
+				$this->display_scope_counts[ $key ] = count( $this->display_scope_ids[ $key ] );
+			}
 		}
 
 		return $this->display_scope_counts[ $key ];
+	}
+
+	/**
+	 * Returns the query-scope post IDs behind display_scope_count(), memoized per request.
+	 *
+	 * @param IC_AI_Integration $integration Integration.
+	 *
+	 * @return int[]
+	 */
+	private function display_scope_post_ids( $integration ) {
+		$key = implode( '|', array( 'post:' . $integration->post_type(), get_current_user_id(), wp_cache_get_last_changed( 'posts' ), $this->current_list_query_string() ) );
+		if ( ! isset( $this->display_scope_ids[ $key ] ) ) {
+			$this->display_scope_count( $integration );
+		}
+
+		return isset( $this->display_scope_ids[ $key ] ) ? $this->display_scope_ids[ $key ] : array();
 	}
 
 	/**
@@ -2145,7 +2301,7 @@ class IC_AI_Admin {
 	 * @return int
 	 */
 	private function pending_review_count( $post_type ) {
-		return count( $this->queued_review_post_ids( $post_type, $this->review_skipped_ids( $post_type ) ) );
+		return count( $this->filtered_review_queue( $post_type ) );
 	}
 
 	/**
@@ -2351,8 +2507,10 @@ class IC_AI_Admin {
 	 * @param IC_AI_Target|string $target_or_key Target object or key.
 	 *
 	 * @return array
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
 	 */
-	private function resolve_target_active_task( $target_or_key ) {
+	public function resolve_target_active_task( $target_or_key ) {
 		$target = $this->normalize_review_target( $target_or_key );
 		$key    = $target instanceof IC_AI_Target ? $target->key() : sanitize_text_field( (string) $target_or_key );
 		if ( '' === $key ) {
@@ -2409,6 +2567,18 @@ class IC_AI_Admin {
 	private function task_blocks_target_review( $target ) {
 		$state = $this->resolve_target_active_task( $target );
 		return ! empty( $state ) && ( ! in_array( (string) ( $state['status'] ?? '' ), array( 'completed', 'failed', 'stopped' ), true ) || ! empty( $state['pending_jobs'] ) );
+	}
+
+	/**
+	 * Determines whether a target's running (not finished) task uses attached PDFs.
+	 *
+	 * @param IC_AI_Target|false $target Target object.
+	 *
+	 * @return bool
+	 */
+	private function task_runs_attached_pdfs( $target ) {
+		$state = $this->resolve_target_active_task( $target );
+		return ! empty( $state ) && 'attached' === ( $state['source_mode'] ?? '' ) && ! in_array( (string) ( $state['status'] ?? '' ), array( 'completed', 'failed', 'stopped' ), true );
 	}
 
 	/**
@@ -2474,8 +2644,10 @@ class IC_AI_Admin {
 	 * @param IC_AI_Target|null $taxonomy    Taxonomy target for term lists, null for post lists.
 	 *
 	 * @return array{singular: string, plural: string}
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
 	 */
-	private function item_labels( $integration, $taxonomy = null ) {
+	public function item_labels( $integration, $taxonomy = null ) {
 		if ( $taxonomy instanceof IC_AI_Target && 'taxonomy' === $taxonomy->kind() ) {
 			$plural   = (string) $taxonomy->label();
 			$singular = (string) $taxonomy->singular_label();
@@ -2561,8 +2733,10 @@ class IC_AI_Admin {
 	 * @param int $count Number of items the action processes.
 	 *
 	 * @return string
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
 	 */
-	private function credit_usage_text( $count ) {
+	public function credit_usage_text( $count ) {
 		$count = absint( $count );
 
 		return sprintf(
@@ -2581,8 +2755,10 @@ class IC_AI_Admin {
 	 * @param int $max Largest selection count to prepare.
 	 *
 	 * @return array<string, string>
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
 	 */
-	private function credit_usage_label_map( $max ) {
+	public function credit_usage_label_map( $max ) {
 		$labels = array();
 		$max    = absint( $max );
 		for ( $count = 1; $count <= $max; $count++ ) {
@@ -2596,8 +2772,10 @@ class IC_AI_Admin {
 	 * Returns the decorative single-token AI Credit icon.
 	 *
 	 * @return string
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
 	 */
-	private function credit_usage_icon() {
+	public function credit_usage_icon() {
 		return '<span class="dashicons dashicons-tickets-alt" aria-hidden="true"></span>';
 	}
 
@@ -2931,52 +3109,73 @@ class IC_AI_Admin {
 		foreach ( $panel['sections'] as $section ) {
 			$html .= '<tr class="ic-ai-check-grp"><td colspan="4">' . esc_html( $section['title'] . ' (' . $section['count'] . ')' ) . '</td></tr>';
 			foreach ( $section['items'] as $item ) {
-				$type  = $section['type'];
-				$key   = (string) $item['key'];
-				$shown = 'manual' === $type ? '' : ' data-shown="' . esc_attr( hash( 'sha256', isset( $live[ $key ] ) && is_scalar( $live[ $key ] ) ? (string) $live[ $key ] : '' ) ) . '"';
-				$tag   = '' !== (string) $item['tag'] ? ' <span class="ic-ai-source-tag-sm">' . esc_html( $item['tag'] ) . '</span>' : '';
-				if ( 'several' === $type ) {
-					$pdf      = $this->review_check_or_list( wp_list_pluck( $item['options'], 'display' ) );
-					$evidence = $this->review_check_evidence( wp_list_pluck( $item['options'], 'evidence' ) );
-					$name     = 'ic-ai-check-choice-' . ( ++$radio );
-					$action   = '';
-					if ( is_array( $item['keep'] ) ) {
-						$action .= '<label class="ic-ai-check-opt"><input type="radio" name="' . esc_attr( $name ) . '" value="keep" checked="checked" /> <span>' . esc_html(
-							sprintf(
-								/* translators: %s: this product's value. */
-								__( 'Keep %s', 'ecommerce-product-catalog' ),
-								$item['keep']['value']
-							)
-						) . '</span></label>';
-					} elseif ( null !== $item['leave'] ) {
-						$action .= '<label class="ic-ai-check-opt"><input type="radio" name="' . esc_attr( $name ) . '" value="keep" checked="checked" /> <span>' . esc_html( (string) $item['leave'] ) . '</span></label>';
-					}
-					foreach ( $item['options'] as $index => $option ) {
-						if ( ! empty( $option['same'] ) ) {
-							// This product's value is one of the PDF values: that option keeps it (value "keep").
-							$action .= '<label class="ic-ai-check-opt"><input type="radio" name="' . esc_attr( $name ) . '" value="keep" checked="checked" /> <span>' . esc_html( (string) $option['text'] ) . '</span></label>';
-							continue;
-						}
-						$action .= '<label class="ic-ai-check-opt"><input type="radio" name="' . esc_attr( $name ) . '" value="' . esc_attr( (string) $index ) . '" /> <span>' . esc_html( $option['display'] ) . '</span></label>';
-					}
-				} else {
-					$pdf      = (string) $item['pdf'];
-					$evidence = $this->review_check_evidence( array( $item['evidence'] ) );
-					if ( 'manual' === $type ) {
-						// The review page shows only the reason (mockup R); the sidebar card adds "Check it yourself.".
-						$action = '<span class="ic-ai-check-why">' . esc_html( $item['reason'] ) . '</span>';
-					} else {
-						$action = '<label class="ic-ai-check-opt"><input type="checkbox" class="ic-ai-check-toggle"' . ( ! empty( $item['control']['checked'] ) ? ' checked="checked"' : '' ) . ' /> <span>' . esc_html( $item['control']['label'] ) . '</span></label>';
-					}
-				}
-				$html .= '<tr class="ic-ai-check-row" data-key="' . esc_attr( $key ) . '" data-type="' . esc_attr( $type ) . '"' . $shown . '>';
-				$html .= '<td data-label="' . esc_attr( $field ) . '"><b>' . esc_html( $item['label'] ) . '</b>' . $tag . '</td>';
-				$html .= '<td data-label="' . esc_attr( $labels['product'] ) . '">' . esc_html( (string) $item['current'] ) . '</td>';
-				$html .= '<td data-label="' . esc_attr( $labels['pdf'] ) . '"><b>' . esc_html( $pdf ) . '</b>' . $evidence . '</td>';
-				$html .= '<td class="ic-ai-check-act">' . $action . '</td></tr>';
+				$type     = $section['type'];
+				$key      = (string) $item['key'];
+				$shown    = 'manual' === $type ? '' : ' data-shown="' . esc_attr( hash( 'sha256', isset( $live[ $key ] ) && is_scalar( $live[ $key ] ) ? (string) $live[ $key ] : '' ) ) . '"';
+				$tag      = '' !== (string) $item['tag'] ? ' <span class="ic-ai-source-tag-sm">' . esc_html( $item['tag'] ) . '</span>' : '';
+				$cells    = $this->check_row_cells( $type, $item, 'several' === $type ? 'ic-ai-check-choice-' . ( ++$radio ) : '' );
+				$pdf      = $cells['pdf'];
+				$evidence = $cells['evidence'];
+				$action   = $cells['action'];
+				$html    .= '<tr class="ic-ai-check-row" data-key="' . esc_attr( $key ) . '" data-type="' . esc_attr( $type ) . '"' . $shown . '>';
+				$html    .= '<td data-label="' . esc_attr( $field ) . '"><b>' . esc_html( $item['label'] ) . '</b>' . $tag . '</td>';
+				$html    .= '<td data-label="' . esc_attr( $labels['product'] ) . '">' . esc_html( (string) $item['current'] ) . '</td>';
+				$html    .= '<td data-label="' . esc_attr( $labels['pdf'] ) . '"><b>' . esc_html( $pdf ) . '</b>' . $evidence . '</td>';
+				$html    .= '<td class="ic-ai-check-act">' . $action . '</td></tr>';
 			}
 		}
 		return $html . '</tbody></table>';
+	}
+
+	/**
+	 * Returns the PDF value, evidence and action cells of one check row (review table and bulk check).
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
+	 *
+	 * @param string $type Section type: replace, fill, several or manual.
+	 * @param array  $item Panel item.
+	 * @param string $name Radio group name of a several-values row.
+	 * @return array {pdf: plain text, evidence: HTML, action: HTML}.
+	 */
+	public function check_row_cells( $type, array $item, $name ) {
+		if ( 'several' === $type ) {
+			$pdf      = $this->review_check_or_list( wp_list_pluck( $item['options'], 'display' ) );
+			$evidence = $this->review_check_evidence( wp_list_pluck( $item['options'], 'evidence' ) );
+			$action   = '';
+			if ( is_array( $item['keep'] ) ) {
+				$action .= '<label class="ic-ai-check-opt"><input type="radio" name="' . esc_attr( $name ) . '" value="keep" checked="checked" /> <span>' . esc_html(
+					sprintf(
+						/* translators: %s: this product's value. */
+						__( 'Keep %s', 'ecommerce-product-catalog' ),
+						$item['keep']['value']
+					)
+				) . '</span></label>';
+			} elseif ( null !== $item['leave'] ) {
+				$action .= '<label class="ic-ai-check-opt"><input type="radio" name="' . esc_attr( $name ) . '" value="keep" checked="checked" /> <span>' . esc_html( (string) $item['leave'] ) . '</span></label>';
+			}
+			foreach ( $item['options'] as $index => $option ) {
+				if ( ! empty( $option['same'] ) ) {
+					// This product's value is one of the PDF values: that option keeps it (value "keep").
+					$action .= '<label class="ic-ai-check-opt"><input type="radio" name="' . esc_attr( $name ) . '" value="keep" checked="checked" /> <span>' . esc_html( (string) $option['text'] ) . '</span></label>';
+					continue;
+				}
+				$action .= '<label class="ic-ai-check-opt"><input type="radio" name="' . esc_attr( $name ) . '" value="' . esc_attr( (string) $index ) . '" /> <span>' . esc_html( $option['display'] ) . '</span></label>';
+			}
+		} else {
+			$pdf      = (string) $item['pdf'];
+			$evidence = $this->review_check_evidence( array( $item['evidence'] ) );
+			if ( 'manual' === $type ) {
+				// The review page shows only the reason (mockup R); the sidebar card adds "Check it yourself.".
+				$action = '<span class="ic-ai-check-why">' . esc_html( $item['reason'] ) . '</span>';
+			} else {
+				$action = '<label class="ic-ai-check-opt"><input type="checkbox" class="ic-ai-check-toggle"' . ( ! empty( $item['control']['checked'] ) ? ' checked="checked"' : '' ) . ' /> <span>' . esc_html( $item['control']['label'] ) . '</span></label>';
+			}
+		}
+		return array(
+			'pdf'      => $pdf,
+			'evidence' => $evidence,
+			'action'   => $action,
+		);
 	}
 
 	/**
@@ -3519,18 +3718,7 @@ class IC_AI_Admin {
 		if ( ! $this->source_sidebar_available( $target, $object_id ) || ! IC_AI_Source_Document::check_available() ) {
 			wp_send_json_error( array( 'source' => $this->source_view( $target, $object_id ) ), 400 );
 		}
-		$entry   = IC_AI_Source_Document::entry( $object_id );
-		$stored  = isset( $entry['analysis']['result']['at'] ) && is_string( $entry['analysis']['result']['at'] ) ? $entry['analysis']['result']['at'] : '';
-		$basis   = isset( $_POST['basis'] ) ? sanitize_text_field( wp_unslash( $_POST['basis'] ) ) : '';
-		$display = IC_AI_Source_Document::display( $target, $object_id );
-		if ( '' === $stored || $basis !== $stored || ! is_array( $display ) || empty( $display['trusted'] ) ) {
-			// The facts changed since the panel was shown: show the current ones, apply nothing.
-			$stale = array( 'source' => $this->source_view( $target, $object_id, array( 'check' => 'result' ) ) );
-			if ( 'review' === $context ) {
-				$stale['html'] = $this->review_check_panel_html( $target, $object_id );
-			}
-			wp_send_json_error( $stale, 409 );
-		}
+		$basis     = isset( $_POST['basis'] ) ? sanitize_text_field( wp_unslash( $_POST['basis'] ) ) : '';
 		$keys      = static function ( $name ) {
 			// phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Verified above; the values are unslashed and sanitized as text.
 			$list = isset( $_POST[ $name ] ) && is_array( $_POST[ $name ] ) ? array_map( 'sanitize_text_field', array_filter( wp_unslash( $_POST[ $name ] ), 'is_string' ) ) : array();
@@ -3549,86 +3737,74 @@ class IC_AI_Admin {
 			}
 		}
 		if ( 'review' === $context ) {
-			$raw  = IC_AI_Source_Document::stored_values( $target, $object_id );
-			$live = IC_AI_Source_Document::current_values( $target, $object_id, $raw );
 			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Only 64-character hex values are used.
-			$shown = isset( $_POST['shown'] ) && is_array( $_POST['shown'] ) ? wp_unslash( $_POST['shown'] ) : array();
-		} else {
-			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Query-string payload is parsed and normalized before use.
-			$form_data = isset( $_POST['form_data'] ) ? (string) wp_unslash( $_POST['form_data'] ) : '';
-			$parsed    = array();
-			wp_parse_str( $form_data, $parsed );
-			$raw  = $this->source_request_values( $target, $object_id, $parsed );
-			$live = IC_AI_Source_Document::current_values( $target, $object_id, $raw );
+			$shown  = isset( $_POST['shown'] ) && is_array( $_POST['shown'] ) ? wp_unslash( $_POST['shown'] ) : array();
+			$result = $this->apply_check_selection( $target, $object_id, $selection, $basis, $shown );
+			switch ( $result['state'] ) {
+				case 'forbidden':
+					wp_send_json_error( array( 'message' => __( 'You cannot edit this post.', 'ecommerce-product-catalog' ) ), 403 );
+					break;
+				case 'unavailable':
+					wp_send_json_error( array( 'source' => $this->source_view( $target, $object_id ) ), 400 );
+					break;
+				case 'stale':
+					// The facts changed since the panel was shown: show the current ones, apply nothing.
+					wp_send_json_error(
+						array(
+							'source' => $this->source_view( $target, $object_id, array( 'check' => 'result' ) ),
+							'html'   => $this->review_check_panel_html( $target, $object_id ),
+						),
+						409
+					);
+					break;
+				case 'empty':
+					wp_send_json_error( array( 'message' => __( 'Select at least one suggested change to apply.', 'ecommerce-product-catalog' ) ), 400 );
+					break;
+				case 'error':
+					wp_send_json_error( array( 'message' => $result['error']->get_error_message() ), 400 );
+					break;
+			}
+			$panel = $this->source_check_applied_panel( $result['written'], $result['skipped'], 'review' );
+			// The re-rendered R panel; the page shows the D message and the skipped lines in it.
+			$done = array(
+				'html'    => $this->review_check_panel_html( $target, $object_id ),
+				'message' => $panel['message'],
+				'notes'   => $panel['notes'],
+			);
+			if ( ! empty( $result['skipped_keys'] ) ) {
+				// Field keys of the skipped values, for the feedback event.
+				$done['skipped_keys'] = $result['skipped_keys'];
+			}
+			wp_send_json_success( $done );
 		}
-		// The review page classifies against the stored values (OQ-8), the sidebar against the check-time snapshot.
-		$values = IC_AI_Source_Document::check_values( $target, $object_id, $selection, 'review' === $context ? $live : null );
+		$entry   = IC_AI_Source_Document::entry( $object_id );
+		$stored  = isset( $entry['analysis']['result']['at'] ) && is_string( $entry['analysis']['result']['at'] ) ? $entry['analysis']['result']['at'] : '';
+		$display = IC_AI_Source_Document::display( $target, $object_id );
+		if ( '' === $stored || $basis !== $stored || ! is_array( $display ) || empty( $display['trusted'] ) ) {
+			// The facts changed since the panel was shown: show the current ones, apply nothing.
+			wp_send_json_error( array( 'source' => $this->source_view( $target, $object_id, array( 'check' => 'result' ) ) ), 409 );
+		}
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Query-string payload is parsed and normalized before use.
+		$form_data = isset( $_POST['form_data'] ) ? (string) wp_unslash( $_POST['form_data'] ) : '';
+		$parsed    = array();
+		wp_parse_str( $form_data, $parsed );
+		$raw  = $this->source_request_values( $target, $object_id, $parsed );
+		$live = IC_AI_Source_Document::current_values( $target, $object_id, $raw );
+		// The sidebar classifies against the check-time snapshot.
+		$values = IC_AI_Source_Document::check_values( $target, $object_id, $selection, null );
 		if ( empty( $values ) ) {
 			wp_send_json_error( array( 'message' => __( 'Select at least one suggested change to apply.', 'ecommerce-product-catalog' ) ), 400 );
 		}
-		$labels   = $this->source_schema_labels( $target, $object_id );
 		$snapshot = isset( $display['current'] ) && is_array( $display['current'] ) ? $display['current'] : array();
-		$apply    = array();
-		$skipped  = array();
-		$sk_keys  = array();
-		foreach ( $values as $value ) {
-			$key   = $value['key'];
-			$label = isset( $labels[ $key ] ) ? $labels[ $key ] : $key;
-			$now   = isset( $live[ $key ] ) ? (string) $live[ $key ] : '';
-			if ( 'review' === $context ) {
-				$hash    = isset( $shown[ $key ] ) && is_string( $shown[ $key ] ) ? strtolower( $shown[ $key ] ) : '';
-				$changed = 1 !== preg_match( '/^[0-9a-f]{64}$/', $hash ) || ! hash_equals( $hash, hash( 'sha256', $now ) );
-			} else {
-				$changed = ( isset( $snapshot[ $key ] ) && is_scalar( $snapshot[ $key ] ) ? (string) $snapshot[ $key ] : '' ) !== $now;
-			}
-			$config = isset( $labels[ $key ] ) ? $this->source_field_config( $target, $key, $labels[ $key ] ) : null;
-			if ( null === $config ) {
-				continue;
-			}
-			if ( $changed ) {
-				// Apply re-check: the field was edited after the check, so its value stays.
-				$skipped[] = $label;
-				$sk_keys[] = $key;
-				continue;
-			}
-			$value['label']  = $label;
-			$value['config'] = $config;
-			$value['raw']    = isset( $raw[ $key ] ) && is_scalar( $raw[ $key ] ) ? (string) $raw[ $key ] : '';
-			$apply[]         = $value;
-		}
-		$written = array();
-		$error   = null;
-		if ( 'review' === $context && ! empty( $apply ) ) {
-			$post_update = array( 'ID' => $object_id );
-			$post_dirty  = false;
-			$enhanced    = false;
-			$this->start_managed_write( $object_id );
-			foreach ( $apply as $value ) {
-				$parts  = explode( '.', $value['key'], 2 );
-				$field  = $this->source_field_definition( $target, $value['key'] );
-				$result = null === $field ? null : $this->apply_saved_preview_field_to_post( $object_id, isset( $parts[1] ) ? $parts[1] : $parts[0], $field, $value['value'], $post_update, $post_dirty, $enhanced );
-				if ( is_wp_error( $result ) ) {
-					$error = $result;
-					break;
-				}
-				if ( null !== $field ) {
-					$written[] = $value;
-				}
-			}
-			if ( $post_dirty ) {
-				wp_update_post( $post_update );
-			}
-			// The draft is kept and the post is not marked enhanced: these values come from the PDF, not from AI.
-			$this->refresh_post_read_caches( $object_id );
-			$this->finish_managed_write( $object_id );
-		} else {
-			$written = $apply;
-		}
-		$audit = array();
-		$user  = get_current_user_id();
-		$time  = gmdate( 'c' );
+		$recheck  = $this->source_check_recheck( $target, $object_id, $values, $raw, $live, 'sidebar', $snapshot );
+		$written  = $recheck['apply'];
+		$skipped  = $recheck['skipped'];
+		$sk_keys  = $recheck['skipped_keys'];
+		$audit    = array();
+		$user     = get_current_user_id();
+		$time     = gmdate( 'c' );
 		foreach ( $written as $value ) {
-			$row = array(
+			$audit[] = array(
 				'target'    => $value['key'],
 				'old'       => $value['raw'],
 				'new'       => $value['value'],
@@ -3636,31 +3812,12 @@ class IC_AI_Admin {
 				'loc'       => $value['loc'],
 				'user'      => $user,
 				'time'      => $time,
+				'stage'     => 'form',
 			);
-			if ( 'sidebar' === $context ) {
-				$row['stage'] = 'form';
-			}
-			$audit[] = $row;
 		}
 		IC_AI_Source_Document::record_applied( $object_id, $audit );
 		IC_AI_Source_Document::mark_applied_current( $target, $object_id, $written );
-		if ( null !== $error ) {
-			wp_send_json_error( array( 'message' => $error->get_error_message() ), 400 );
-		}
-		$panel = $this->source_check_applied_panel( $written, $skipped, $context );
-		if ( 'review' === $context ) {
-			// The re-rendered R panel; the page shows the D message and the skipped lines in it.
-			$done = array(
-				'html'    => $this->review_check_panel_html( $target, $object_id ),
-				'message' => $panel['message'],
-				'notes'   => $panel['notes'],
-			);
-			if ( ! empty( $sk_keys ) ) {
-				// Field keys of the skipped values, for the feedback event.
-				$done['skipped_keys'] = $sk_keys;
-			}
-			wp_send_json_success( $done );
-		}
+		$panel = $this->source_check_applied_panel( $written, $skipped, 'sidebar' );
 		$items = array();
 		foreach ( $written as $value ) {
 			$items[] = array(
@@ -3683,6 +3840,276 @@ class IC_AI_Admin {
 			$done['skipped_keys'] = $sk_keys;
 		}
 		wp_send_json_success( $done );
+	}
+
+	/**
+	 * Applies a "Check against PDF" selection to a post: the review page and the bulk check (0 credits).
+	 *
+	 * Values come from the stored classification, never from the request. Checks in order:
+	 * edit_post, the check is available, the stored result time equals $basis and the facts are
+	 * trusted, then each field's shown hash against the stored value (an edited field is
+	 * skipped). Writes the fields until the first error, then the audit rows and the applied
+	 * snapshot (also after an error). Never reads a memoized schema.
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
+	 *
+	 * @param IC_AI_Target $target       Post target.
+	 * @param int          $post_id      Post ID.
+	 * @param array        $selection    {replace: string[], fill: string[], choice: {key: int}}.
+	 * @param string       $basis        Stored result time the user saw.
+	 * @param array        $shown        Field key => sha256 of the value that was shown.
+	 * @param bool         $name_dropped Bulk check: also skip and name a picked field that is no longer
+	 *                                   a change because it was edited after the check.
+	 * @return array {state: forbidden|unavailable|stale|empty|error|applied, written, skipped, skipped_keys, error, undo}.
+	 */
+	public function apply_check_selection( $target, $post_id, array $selection, $basis, array $shown, $name_dropped = false ) {
+		$out = array(
+			'state'        => 'applied',
+			'written'      => array(),
+			'skipped'      => array(),
+			'skipped_keys' => array(),
+			'error'        => null,
+			'undo'         => array(),
+		);
+		if ( class_exists( 'IC_AI_Source_Schema', false ) ) {
+			// A write never reads a memoized schema.
+			IC_AI_Source_Schema::memoize( false );
+		}
+		if ( ! $target instanceof IC_AI_Target || 'post' !== $target->kind() || ! $this->can_edit_target( $target, $post_id ) ) {
+			$out['state'] = 'forbidden';
+			return $out;
+		}
+		if ( ! $this->source_sidebar_available( $target, $post_id ) || ! IC_AI_Source_Document::check_available() ) {
+			$out['state'] = 'unavailable';
+			return $out;
+		}
+		$entry   = IC_AI_Source_Document::entry( $post_id );
+		$stored  = isset( $entry['analysis']['result']['at'] ) && is_string( $entry['analysis']['result']['at'] ) ? $entry['analysis']['result']['at'] : '';
+		$display = IC_AI_Source_Document::display( $target, $post_id );
+		if ( '' === $stored || (string) $basis !== $stored || ! is_array( $display ) || empty( $display['trusted'] ) ) {
+			$out['state'] = 'stale';
+			return $out;
+		}
+		$raw  = IC_AI_Source_Document::stored_values( $target, $post_id );
+		$live = IC_AI_Source_Document::current_values( $target, $post_id, $raw );
+		// The review page classifies against the stored values (OQ-8).
+		$values  = IC_AI_Source_Document::check_values( $target, $post_id, $selection, $live );
+		$dropped = $name_dropped ? $this->source_check_dropped( $target, $post_id, $selection, $values, $live, $shown ) : array(
+			'skipped'      => array(),
+			'skipped_keys' => array(),
+		);
+		if ( empty( $values ) && empty( $dropped['skipped_keys'] ) ) {
+			$out['state'] = 'empty';
+			return $out;
+		}
+		$recheck             = $this->source_check_recheck( $target, $post_id, $values, $raw, $live, 'review', $shown );
+		$apply               = $recheck['apply'];
+		$out['skipped']      = array_merge( $recheck['skipped'], $dropped['skipped'] );
+		$out['skipped_keys'] = array_merge( $recheck['skipped_keys'], $dropped['skipped_keys'] );
+		$written             = array();
+		$error               = null;
+		$before              = array();
+		if ( ! empty( $apply ) ) {
+			$post_update = array( 'ID' => $post_id );
+			$post_dirty  = false;
+			$enhanced    = false;
+			$handled     = false;
+			$observe     = static function ( $adapted ) use ( &$handled ) {
+				// Another plugin wrote the field: the bulk check's undo can't restore it.
+				$handled = is_array( $adapted ) && ! empty( $adapted['handled'] );
+				return $adapted;
+			};
+			$this->start_managed_write( $post_id );
+			add_filter( 'ic_ai_apply_saved_preview_post_field', $observe, PHP_INT_MAX );
+			foreach ( $apply as $value ) {
+				$parts   = explode( '.', $value['key'], 2 );
+				$name    = isset( $parts[1] ) ? $parts[1] : $parts[0];
+				$field   = $this->source_field_definition( $target, $value['key'] );
+				$type    = null === $field ? '' : $this->field_type( $field );
+				$handled = false;
+				if ( 'meta' === $type || 'custom_meta' === $type ) {
+					// The stored value before the write, for the bulk check's undo.
+					$meta_key                = ! empty( $field['meta_key'] ) ? (string) $field['meta_key'] : $name;
+					$before[ $value['key'] ] = array(
+						'meta_key' => $meta_key, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Array key of the undo record; no query runs here.
+						'had'      => metadata_exists( 'post', $post_id, $meta_key ),
+						'before'   => get_post_meta( $post_id, $meta_key, true ),
+					);
+				}
+				$result = null === $field ? null : $this->apply_saved_preview_field_to_post( $post_id, $name, $field, $value['value'], $post_update, $post_dirty, $enhanced );
+				if ( is_wp_error( $result ) ) {
+					$error = $result;
+					break;
+				}
+				if ( null !== $field ) {
+					if ( $handled || ( 'meta' !== $type && 'custom_meta' !== $type ) ) {
+						$value['handled'] = true;
+					}
+					$written[] = $value;
+				}
+			}
+			remove_filter( 'ic_ai_apply_saved_preview_post_field', $observe, PHP_INT_MAX );
+			if ( $post_dirty ) {
+				wp_update_post( $post_update );
+			}
+			// The draft is kept and the post is not marked enhanced: these values come from the PDF, not from AI.
+			$this->refresh_post_read_caches( $post_id );
+			$this->finish_managed_write( $post_id );
+		}
+		$audit = array();
+		$user  = get_current_user_id();
+		$time  = gmdate( 'c' );
+		foreach ( $written as $value ) {
+			$audit[] = array(
+				'target'    => $value['key'],
+				'old'       => $value['raw'],
+				'new'       => $value['value'],
+				'bundle_id' => $value['bundle_id'],
+				'loc'       => $value['loc'],
+				'user'      => $user,
+				'time'      => $time,
+			);
+			if ( ! empty( $value['handled'] ) ) {
+				// Written outside one plain meta row: named by the undo, never half restored.
+				$out['undo'][] = array(
+					'key'        => $value['key'],
+					'label'      => $value['label'],
+					'restorable' => false,
+				);
+				continue;
+			}
+			if ( ! isset( $before[ $value['key'] ] ) ) {
+				continue;
+			}
+			$row   = $before[ $value['key'] ];
+			$after = get_post_meta( $post_id, $row['meta_key'], true );
+			if ( $row['had'] && maybe_serialize( $row['before'] ) === maybe_serialize( $after ) ) {
+				continue; // Nothing changed in the stored row: nothing to undo.
+			}
+			$out['undo'][] = array(
+				'key'       => $value['key'],
+				'label'     => $value['label'],
+				'meta_key'  => $row['meta_key'], // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Array key of the undo record; no query runs here.
+				'had'       => $row['had'],
+				'before'    => $row['before'],
+				'after'     => $after,
+				'old'       => isset( $value['old'] ) && is_scalar( $value['old'] ) ? (string) $value['old'] : '',
+				'new'       => $value['value'],
+				'unit'      => isset( $value['unit'] ) && is_scalar( $value['unit'] ) ? (string) $value['unit'] : '',
+				'bundle_id' => $value['bundle_id'],
+				'loc'       => $value['loc'],
+			);
+		}
+		IC_AI_Source_Document::record_applied( $post_id, $audit );
+		IC_AI_Source_Document::mark_applied_current( $target, $post_id, $written );
+		$out['written'] = $written;
+		if ( null !== $error ) {
+			$out['state'] = 'error';
+			$out['error'] = $error;
+		}
+		return $out;
+	}
+
+	/**
+	 * Re-checks each value to apply against the value that was shown.
+	 *
+	 * The review page compares the sha256 of the shown value with the stored value, the
+	 * sidebar the posted form value with the check-time snapshot. An edited field is skipped
+	 * and named; a value without a field configuration is dropped.
+	 *
+	 * @param IC_AI_Target $target  Post target.
+	 * @param int          $post_id Post ID.
+	 * @param array        $values  check_values() result.
+	 * @param array        $raw     Raw current values by key.
+	 * @param array        $live    Current values (wire shape) by key.
+	 * @param string       $context review or sidebar.
+	 * @param array        $shown   Review: key => sha256 of the shown value; sidebar: the check-time snapshot.
+	 * @return array {apply, skipped: labels, skipped_keys}.
+	 */
+	private function source_check_recheck( $target, $post_id, array $values, array $raw, array $live, $context, array $shown ) {
+		$labels  = $this->source_schema_labels( $target, $post_id );
+		$apply   = array();
+		$skipped = array();
+		$sk_keys = array();
+		foreach ( $values as $value ) {
+			$key   = $value['key'];
+			$label = isset( $labels[ $key ] ) ? $labels[ $key ] : $key;
+			$now   = isset( $live[ $key ] ) ? (string) $live[ $key ] : '';
+			if ( 'review' === $context ) {
+				$hash    = isset( $shown[ $key ] ) && is_string( $shown[ $key ] ) ? strtolower( $shown[ $key ] ) : '';
+				$changed = 1 !== preg_match( '/^[0-9a-f]{64}$/', $hash ) || ! hash_equals( $hash, hash( 'sha256', $now ) );
+			} else {
+				$changed = ( isset( $shown[ $key ] ) && is_scalar( $shown[ $key ] ) ? (string) $shown[ $key ] : '' ) !== $now;
+			}
+			$config = isset( $labels[ $key ] ) ? $this->source_field_config( $target, $key, $labels[ $key ] ) : null;
+			if ( null === $config ) {
+				continue;
+			}
+			if ( $changed ) {
+				// Apply re-check: the field was edited after the check, so its value stays.
+				$skipped[] = $label;
+				$sk_keys[] = $key;
+				continue;
+			}
+			$value['label']  = $label;
+			$value['config'] = $config;
+			$value['raw']    = isset( $raw[ $key ] ) && is_scalar( $raw[ $key ] ) ? (string) $raw[ $key ] : '';
+			$apply[]         = $value;
+		}
+		return array(
+			'apply'        => $apply,
+			'skipped'      => $skipped,
+			'skipped_keys' => $sk_keys,
+		);
+	}
+
+	/**
+	 * Returns the picked fields that check_values() dropped because they were edited after the check.
+	 *
+	 * A ticked fill whose field got a value, a replacement whose field was emptied or now equals
+	 * the PDF, a choice whose row changed: no longer a change, so nothing is written. The bulk
+	 * check names each one whose current value differs from the shown value.
+	 *
+	 * @param IC_AI_Target $target    Post target.
+	 * @param int          $post_id   Post ID.
+	 * @param array        $selection {replace, fill, choice}.
+	 * @param array        $values    check_values() result.
+	 * @param array        $live      Current values (wire shape) by key.
+	 * @param array        $shown     Field key => sha256 of the value that was shown.
+	 * @return array {skipped: labels, skipped_keys}.
+	 */
+	private function source_check_dropped( $target, $post_id, array $selection, array $values, array $live, array $shown ) {
+		$picked = array();
+		foreach ( array( 'replace', 'fill' ) as $kind ) {
+			if ( isset( $selection[ $kind ] ) && is_array( $selection[ $kind ] ) ) {
+				$picked = array_merge( $picked, array_map( 'strval', $selection[ $kind ] ) );
+			}
+		}
+		if ( isset( $selection['choice'] ) && is_array( $selection['choice'] ) ) {
+			$picked = array_merge( $picked, array_map( 'strval', array_keys( $selection['choice'] ) ) );
+		}
+		$kept = array();
+		foreach ( $values as $value ) {
+			$kept[ (string) $value['key'] ] = true;
+		}
+		$labels = $this->source_schema_labels( $target, $post_id );
+		$out    = array(
+			'skipped'      => array(),
+			'skipped_keys' => array(),
+		);
+		foreach ( array_unique( $picked ) as $key ) {
+			if ( isset( $kept[ $key ] ) || ! isset( $labels[ $key ] ) || ! isset( $shown[ $key ] ) || ! is_string( $shown[ $key ] ) ) {
+				continue;
+			}
+			$hash = strtolower( $shown[ $key ] );
+			$now  = isset( $live[ $key ] ) && is_scalar( $live[ $key ] ) ? (string) $live[ $key ] : '';
+			if ( 1 !== preg_match( '/^[0-9a-f]{64}$/', $hash ) || hash_equals( $hash, hash( 'sha256', $now ) ) ) {
+				continue;
+			}
+			$out['skipped'][]      = $labels[ $key ];
+			$out['skipped_keys'][] = $key;
+		}
+		return $out;
 	}
 
 	/**
@@ -4172,6 +4599,29 @@ class IC_AI_Admin {
 	}
 
 	/**
+	 * Returns the parts of the "different product" line of a stored check: the identifier type label,
+	 * the identifiers in the PDF and this product's identifier.
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
+	 *
+	 * @param IC_AI_Target $target Target.
+	 * @param array        $entry  Stored source entry.
+	 * @return array {type, pdf, product}.
+	 */
+	public function check_mismatch_args( $target, array $entry ) {
+		$result   = isset( $entry['analysis']['result'] ) && is_array( $entry['analysis']['result'] ) ? $entry['analysis']['result'] : array();
+		$identity = isset( $result['identity'] ) && is_array( $result['identity'] ) ? $result['identity'] : array();
+		$product  = isset( $result['product_identity'] ) && is_array( $result['product_identity'] ) ? $result['product_identity'] : array();
+		$compared = isset( $identity['details']['comparable'] ) && is_array( $identity['details']['comparable'] ) ? array_values( $identity['details']['comparable'] ) : array();
+		$type     = isset( $compared[0] ) ? (string) $compared[0] : 'mpn';
+		return array(
+			'type'    => $this->source_type_label( $target, $type ),
+			'pdf'     => $this->source_list( $this->source_groups_values( $this->source_entry_groups( $entry ), $type ) ),
+			'product' => $this->source_product_value( $product, $type ),
+		);
+	}
+
+	/**
 	 * Returns the "Check against PDF" result panel of a display classification (states C, E, F; H/I use the Phase 5 cards).
 	 *
 	 * Replacements are never preselected, fills are ticked, several values keep this product's value,
@@ -4182,8 +4632,10 @@ class IC_AI_Admin {
 	 * @param array        $display IC_AI_Source_Document::display() result.
 	 * @param string       $state   Sidebar state letter (H or I for several products in the PDF).
 	 * @return array|null {kind, message, decision, sections, lists, labels, apply, basis, operation}.
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
 	 */
-	private function source_check_panel( $target, $post_id, array $display, $state ) {
+	public function source_check_panel( $target, $post_id, array $display, $state ) {
 		$entry  = IC_AI_Source_Document::entry( $post_id );
 		$entry  = is_array( $entry ) ? $entry : array();
 		$result = isset( $entry['analysis']['result'] ) && is_array( $entry['analysis']['result'] ) ? $entry['analysis']['result'] : array();
@@ -4206,16 +4658,13 @@ class IC_AI_Admin {
 		if ( empty( $display['trusted'] ) ) {
 			$verdict = isset( $display['result'] ) ? (string) $display['result'] : '';
 			if ( 'MISMATCH' === $verdict ) {
-				$identity = isset( $result['identity'] ) && is_array( $result['identity'] ) ? $result['identity'] : array();
-				$product  = isset( $result['product_identity'] ) && is_array( $result['product_identity'] ) ? $result['product_identity'] : array();
-				$compared = isset( $identity['details']['comparable'] ) && is_array( $identity['details']['comparable'] ) ? array_values( $identity['details']['comparable'] ) : array();
-				$type     = isset( $compared[0] ) ? (string) $compared[0] : 'mpn';
-				$text     = sprintf(
+				$args = $this->check_mismatch_args( $target, $entry );
+				$text = sprintf(
 					/* translators: 1: identifier type, for example MPN, 2: identifiers in the PDF, 3: this product's identifier. */
 					__( 'This PDF is for %1$s %2$s; this product is %3$s.', 'ecommerce-product-catalog' ),
-					$this->source_type_label( $target, $type ),
-					$this->source_list( $this->source_groups_values( $this->source_entry_groups( $entry ), $type ) ),
-					$this->source_product_value( $product, $type )
+					$args['type'],
+					$args['pdf'],
+					$args['product']
 				);
 				$decision = $this->source_decision( $target, $post_id, 'G', $result, $entry, $costs );
 				$reading  = (int) $costs['source_analysis'];
@@ -4627,8 +5076,10 @@ class IC_AI_Admin {
 	 * @param array        $entry   Source entry.
 	 * @param array        $display IC_AI_Source_Document::display() result.
 	 * @return string
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
 	 */
-	private function source_check_identity_line( $target, array $result, array $entry, array $display ) {
+	public function source_check_identity_line( $target, array $result, array $entry, array $display ) {
 		$identity = isset( $result['identity'] ) && is_array( $result['identity'] ) ? $result['identity'] : array();
 		if ( ! empty( $display['overridden'] ) ) {
 			$groups   = $this->source_entry_groups( $entry );
@@ -5016,6 +5467,9 @@ class IC_AI_Admin {
 	private function source_evidence( $evidence ) {
 		$page  = is_array( $evidence ) && isset( $evidence['page'] ) && is_int( $evidence['page'] ) ? $evidence['page'] : null;
 		$quote = is_array( $evidence ) && isset( $evidence['snippet'] ) && is_scalar( $evidence['snippet'] ) ? (string) $evidence['snippet'] : '';
+		// Shown without the spaces around it; the stored facts keep the snippet as read.
+		$trimmed = preg_replace( '/^[\s\x{00A0}\x{FEFF}]+|[\s\x{00A0}\x{FEFF}]+$/u', '', $quote );
+		$quote   = null === $trimmed ? trim( $quote ) : $trimmed;
 		if ( null === $page && '' === $quote ) {
 			return null;
 		}
@@ -5151,14 +5605,96 @@ class IC_AI_Admin {
 			case 'I':
 				return $this->source_contradiction_message( $target, $product, $groups, $compared );
 			case 'J':
-				$text = sprintf(
-					/* translators: %s: identifier types with an article, for example "an MPN or GTIN". */
-					__( 'Neither the PDF nor this product has %s to compare.', 'ecommerce-product-catalog' ),
-					$this->source_strong_types_text( $target )
-				) . ' ' . __( 'Check the filled values.', 'ecommerce-product-catalog' );
-				return $this->source_message( 'J', '', 'info', __( 'PDF used, not verified', 'ecommerce-product-catalog' ), array( $text ) );
+				$j = $this->source_unverified_message( $target, $product, $groups );
+				return $this->source_message( 'J', '', 'info', __( 'PDF used, not verified', 'ecommerce-product-catalog' ), array( $j['text'] ), false, $j['actions'] );
 		}
 		return null;
+	}
+
+	/**
+	 * Returns the state J line: what the PDF and the product have, so the user sees what is missing.
+	 *
+	 * A labelled product/article/order code counts as the PDF's MPN (source_group_values()).
+	 *
+	 * @param IC_AI_Target $target  Target.
+	 * @param array        $product Product identity.
+	 * @param array        $groups  Identity groups.
+	 * @return array {text: string, actions: array}
+	 */
+	private function source_unverified_message( $target, array $product, array $groups ) {
+		$strong = $this->source_strong_types( $target );
+		if ( empty( $strong ) ) {
+			$strong = array( 'mpn' );
+		}
+		$pdf_types = array( 'mpn', 'gtin' );
+		if ( in_array( 'sku', $strong, true ) ) {
+			$pdf_types[] = 'sku';
+		}
+		$pdf_parts = array();
+		$pdf_named = array();
+		$taken     = array();
+		foreach ( $pdf_types as $type ) {
+			$values = array();
+			foreach ( $this->source_groups_values( $groups, $type ) as $value ) {
+				$key = strtoupper( trim( $value ) );
+				if ( isset( $taken[ $key ] ) ) {
+					continue;
+				}
+				$taken[ $key ] = true;
+				$values[]      = $value;
+			}
+			if ( ! empty( $values ) ) {
+				$pdf_parts[] = $this->source_type_label( $target, $type ) . ' ' . $this->source_list( $values );
+				$pdf_named[] = $type;
+			}
+		}
+		$mine_parts = array();
+		foreach ( $strong as $type ) {
+			$value = $this->source_product_value( $product, $type );
+			if ( '' !== $value ) {
+				$mine_parts[] = $this->source_type_label( $target, $type ) . ' ' . $value;
+			}
+		}
+		$types   = $this->source_strong_types_join( $target );
+		$actions = array();
+		if ( empty( $pdf_parts ) && empty( $mine_parts ) ) {
+			$text = sprintf(
+				/* translators: %s: identifier types with an article, for example "an MPN or GTIN". */
+				__( 'Neither the PDF nor this product has %s to compare.', 'ecommerce-product-catalog' ),
+				$this->source_strong_types_text( $target )
+			);
+		} elseif ( empty( $mine_parts ) ) {
+			$text = sprintf(
+				/* translators: 1: identifiers in the PDF, for example "MPN 60033512", 2: identifier types, for example "MPN or GTIN". */
+				__( 'The PDF is for %1$s, but this product has no %2$s to compare.', 'ecommerce-product-catalog' ),
+				$this->source_list( $pdf_parts ),
+				$types
+			);
+			foreach ( $pdf_named as $type ) {
+				$actions = $this->source_go_field( $target, $type );
+				if ( ! empty( $actions ) ) {
+					break;
+				}
+			}
+		} elseif ( empty( $pdf_parts ) ) {
+			$text = sprintf(
+				/* translators: 1: identifier types, for example "MPN or GTIN", 2: this product's identifiers, for example "MPN XL13". */
+				__( "The PDF has no %1\$s to compare with this product's %2\$s.", 'ecommerce-product-catalog' ),
+				$types,
+				$this->source_list( $mine_parts )
+			);
+		} else {
+			$text = sprintf(
+				/* translators: 1: identifiers in the PDF, for example "GTIN 4006381333931", 2: this product's identifiers, for example "MPN XL13". */
+				__( "The PDF has %1\$s and this product has %2\$s, so they can't be compared.", 'ecommerce-product-catalog' ),
+				$this->source_list( $pdf_parts ),
+				$this->source_list( $mine_parts )
+			);
+		}
+		return array(
+			'text'    => $text . ' ' . __( 'Check the filled values.', 'ecommerce-product-catalog' ),
+			'actions' => $actions,
+		);
 	}
 
 	/**
@@ -5762,9 +6298,11 @@ class IC_AI_Admin {
 	/**
 	 * Returns the list item separator.
 	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
+	 *
 	 * @return string
 	 */
-	private function source_list_separator() {
+	public function source_list_separator() {
 		return function_exists( 'wp_get_list_item_separator' ) ? wp_get_list_item_separator() : ', ';
 	}
 
@@ -5891,17 +6429,21 @@ class IC_AI_Admin {
 	 * @param array        $parsed               Parsed form data.
 	 * @param string       $intent               enhance, refine or analyze_again.
 	 * @param int          $expected             Credits the user clicked.
+	 * @param int          $batch_total          Total number of items in the batch.
+	 * @param bool         $queue_only           Whether a fresh request should only enqueue.
+	 * @param string       $batch_group_id       Same-task batch group identifier.
+	 * @param bool         $force_file           Send the file (form a) without the local cost guard.
 	 * @return array|WP_Error
 	 */
-	private function source_enhancement( $target, $post_id, $payload, $context, $job_id, $editor_type, $qa_context, $questions_suppressed, $parsed, $intent, $expected ) {
+	private function source_enhancement( $target, $post_id, $payload, $context, $job_id, $editor_type, $qa_context, $questions_suppressed, $parsed, $intent, $expected, $batch_total = 1, $queue_only = false, $batch_group_id = '', $force_file = false ) {
 		$client   = $this->manager->client();
 		$values   = $this->source_request_values( $target, $post_id, $parsed );
-		$prepared = IC_AI_Source_Document::prepare( $target, $post_id, $intent, $expected, $values, $values );
+		$prepared = IC_AI_Source_Document::prepare( $target, $post_id, $intent, $expected, $values, $values, $force_file );
 		if ( is_wp_error( $prepared ) ) {
 			return $prepared;
 		}
 		if ( null === $prepared['form'] ) {
-			return $client->request_enhancement( $target, $payload, $context, $job_id, 1, false, '', $qa_context, $questions_suppressed, $editor_type, array(), $post_id );
+			return $client->request_enhancement( $target, $payload, $context, $job_id, $batch_total, $queue_only, $batch_group_id, $qa_context, $questions_suppressed, $editor_type, array(), $post_id );
 		}
 		if ( 'a' === $prepared['form'] ) {
 			IC_AI_Source_Document::record_consent( $post_id, get_current_user_id() );
@@ -5911,9 +6453,9 @@ class IC_AI_Admin {
 			$payload,
 			$context,
 			$job_id,
-			1,
-			false,
-			'',
+			$batch_total,
+			$queue_only,
+			$batch_group_id,
 			$qa_context,
 			$questions_suppressed,
 			$editor_type,
@@ -5937,9 +6479,9 @@ class IC_AI_Admin {
 			$payload,
 			$context,
 			$job_id,
-			1,
-			false,
-			'',
+			$batch_total,
+			$queue_only,
+			$batch_group_id,
 			$qa_context,
 			$questions_suppressed,
 			$editor_type,
@@ -5975,8 +6517,10 @@ class IC_AI_Admin {
 	 *
 	 * @param WP_Error $error Error.
 	 * @return string
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
 	 */
-	private function source_error_code( $error ) {
+	public function source_error_code( $error ) {
 		if ( ! is_wp_error( $error ) ) {
 			return '';
 		}
@@ -6003,8 +6547,10 @@ class IC_AI_Admin {
 	 * @param WP_Error     $error    Request error.
 	 * @param int          $expected Credits the user clicked.
 	 * @return array|null {message, args} (args for source_view()), or null when unmapped.
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
 	 */
-	private function source_request_error( $target, $post_id, $error, $expected ) {
+	public function source_request_error( $target, $post_id, $error, $expected ) {
 		if ( ! is_wp_error( $error ) || ! class_exists( 'IC_AI_Source_Document', false ) ) {
 			return null;
 		}
@@ -6533,8 +7079,10 @@ class IC_AI_Admin {
 	 * @param IC_AI_Target|null $target        Optional target.
 	 *
 	 * @return array
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
 	 */
-	private function enhancement_error_payload( $integration, $error, $site_settings, $target = null ) {
+	public function enhancement_error_payload( $integration, $error, $site_settings, $target = null ) {
 		$target = $target instanceof IC_AI_Target ? $target : ( is_object( $integration ) && method_exists( $integration, 'target' ) ? $integration->target( 'post' ) : false );
 		if ( IC_AI_Client::SITE_ADDRESS_CODE === $error->get_error_code() ) {
 			return array(
@@ -6736,8 +7284,10 @@ class IC_AI_Admin {
 	 * @param string            $mode        Billing mode.
 	 *
 	 * @return string
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
 	 */
-	private function billing_settings_url( $integration, $mode ) {
+	public function billing_settings_url( $integration, $mode ) {
 		$mode = 'enhancements' === sanitize_key( $mode ) ? 'enhancements' : 'upgrade';
 
 		return add_query_arg(
@@ -7111,7 +7661,56 @@ class IC_AI_Admin {
 			wp_send_json_error( $payload, 409 );
 		}
 
-		$task = $this->start_list_task( $integration, $scope, $post_ids, $force, $query, 'preview', $target );
+		$use_pdf        = isset( $_POST['use_pdf'] ) && 1 === absint( wp_unslash( $_POST['use_pdf'] ) );
+		$expected_total = isset( $_POST['expected_total'] ) ? absint( wp_unslash( $_POST['expected_total'] ) ) : 0;
+		$from_task      = isset( $_POST['from_task'] ) ? sanitize_key( wp_unslash( $_POST['from_task'] ) ) : '';
+		if ( '' !== $from_task ) {
+			// Summary actions: only products of the current user's own finished run.
+			$from_state = $this->get_task_state( $from_task );
+			$from_state = empty( $from_state ) ? array() : $this->normalize_task_state( $from_state );
+			if ( empty( $from_state ) || absint( $from_state['user_id'] ?? 0 ) !== get_current_user_id() || $from_state['target_key'] !== $target->key() ) {
+				wp_send_json_error( array( 'message' => __( 'You are not allowed to run AI enhance here.', 'ecommerce-product-catalog' ) ), 403 );
+			}
+			$scope    = 'selected';
+			$post_ids = array_values( array_intersect( $post_ids, array_map( 'absint', array_keys( $from_state['items'] ) ) ) );
+			if ( empty( $post_ids ) ) {
+				wp_send_json_error( array( 'message' => __( 'No items matched the AI enhance task.', 'ecommerce-product-catalog' ) ), 400 );
+			}
+		}
+		if ( $use_pdf ) {
+			$task = $this->start_list_task(
+				$integration,
+				$scope,
+				$post_ids,
+				$force,
+				$query,
+				'preview',
+				$target,
+				array(
+					'use_pdf'        => 1,
+					'expected_total' => $expected_total,
+					'from_task'      => $from_task,
+				)
+			);
+		} else {
+			$task = $this->start_list_task( $integration, $scope, $post_ids, $force, $query, 'preview', $target );
+		}
+		if ( is_wp_error( $task ) && 'ic_ai_credit_cost_changed' === $task->get_error_code() ) {
+			$data = $task->get_error_data();
+			$pdf  = is_array( $data ) && isset( $data['pdf'] ) && is_array( $data['pdf'] ) ? $data['pdf'] : array();
+			unset( $pdf['rows'] );
+			if ( isset( $pdf['totalOn'] ) ) {
+				$pdf['usageLabel'] = $this->credit_usage_text( $pdf['totalOn'] );
+			}
+			wp_send_json_error(
+				array(
+					'code'    => 'ic_ai_credit_cost_changed',
+					'message' => $this->bulk_pdf_text( 'cost_changed' ),
+					'pdf'     => $pdf,
+				),
+				409
+			);
+		}
 		if ( is_wp_error( $task ) ) {
 			wp_send_json_error( array( 'message' => $task->get_error_message() ), 400 );
 		}
@@ -7253,6 +7852,7 @@ class IC_AI_Admin {
 			$state['terminal_code']           = 'ic_ai_quota_blocked';
 			$state['last_error_action_label'] = __( 'Continue checking accepted jobs', 'ecommerce-product-catalog' );
 			$state['updated_at']              = gmdate( 'c' );
+			$this->maybe_write_list_summary( $state );
 			$this->save_task_state( $state );
 			$this->clear_task_events( $task_id );
 			$this->maybe_release_target_active_task( $state );
@@ -7265,7 +7865,8 @@ class IC_AI_Admin {
 			return;
 		}
 
-		set_transient( $this->task_lock_name( $task_id ), 1, MINUTE_IN_SECONDS * 5 );
+		$lock_token = wp_generate_password( 12, false, false );
+		set_transient( $this->task_lock_name( $task_id ), $lock_token, MINUTE_IN_SECONDS * 5 );
 		$target      = ! empty( $state['target_key'] ) ? $this->manager->target( $state['target_key'] ) : false;
 		$integration = $target instanceof IC_AI_Target ? $target->integration() : false;
 		$stop_marker = get_option( 'ic_ai_list_task_stop_' . $task_id, array() );
@@ -7289,6 +7890,7 @@ class IC_AI_Admin {
 			$state['status']                  = 'stopped';
 			$state['poll_only']               = true;
 			$state['last_error_action_label'] = __( 'Continue checking accepted jobs', 'ecommerce-product-catalog' );
+			$this->maybe_write_list_summary( $state );
 			$this->save_task_state( $state );
 			$this->clear_task_events( $task_id );
 			$this->maybe_release_target_active_task( $state );
@@ -7318,18 +7920,20 @@ class IC_AI_Admin {
 		if ( absint( $state['submittable_batch_total'] ) !== $batch_total ) {
 			$state['submittable_batch_total'] = $batch_total;
 		}
-		$started_at         = time();
+		$started_at         = $this->task_clock();
 		$time_budget        = $this->task_time_budget();
 		$pending_cap        = $this->task_pending_cap();
 		$retry_delay        = 0;
 		$pending_poll_delay = 0;
 		$refused            = false;
 		$calls_made         = 0;
+		$bulk_check         = 'check' === $state['operation'] ? $this->manager->bulk_check() : null;
 
 		// Phase 1: poll previously submitted jobs, oldest first (submission order).
 		foreach ( $state['pending_jobs'] as $object_id => $job_id ) {
 			$object_id = absint( $object_id );
 			if ( 'refine' === $state['operation'] && ! $this->refine_task_snapshot_is_current( $object_id, 'taxonomy' === $target->kind() ? $target : $integration, $state ) ) {
+				$this->skip_source_item( $state, $object_id );
 				$state['skipped']                 = absint( $state['skipped'] ) + 1;
 				$state['processed']               = absint( $state['processed'] ) + 1;
 				$state['last_error']              = '';
@@ -7338,14 +7942,56 @@ class IC_AI_Admin {
 				unset( $state['pending_jobs'][ $object_id ] );
 				continue;
 			}
-			if ( $calls_made > 0 && ( time() - $started_at ) >= $time_budget ) {
+			if ( $calls_made > 0 && ( $this->task_clock() - $started_at ) >= $time_budget ) {
 				break;
+			}
+			if ( null !== $bulk_check ) {
+				$step = $bulk_check->poll_item( $state, $object_id, $job_id, $target );
+				++$calls_made;
+				if ( ! $this->task_lock_kept( $task_id, $lock_token ) ) {
+					return;
+				}
+				if ( 'pending' === $step['flow'] ) {
+					$pending_poll_delay = $pending_poll_delay ? min( $pending_poll_delay, $step['retry'] ) : $step['retry'];
+				} else {
+					unset( $state['pending_jobs'][ $object_id ] );
+				}
+				continue;
 			}
 			if ( ! empty( $state['poll_only'] ) && '' === $job_id ) {
 				continue; }
-			$result = 'taxonomy' === $target->kind() ? $this->request_task_term( $object_id, $target, $state, $job_id, $batch_total ) : $this->request_task_post( $object_id, $integration, $state, $job_id, $batch_total );
+			$source_item = 'taxonomy' !== $target->kind() && isset( $state['items'][ $object_id ] );
+			$gone        = 'taxonomy' === $target->kind() ? ! $this->request_target_object( $target, $object_id ) : get_post_type( $object_id ) !== $integration->post_type();
+			if ( $gone ) {
+				// Deleted (or moved) while its job was pending, ticked or not, product or category:
+				// collect the job's answer, write nothing, and let the next product with the same PDF go on.
+				$result = $this->poll_skipped_source_job( $object_id, $target, $state, $job_id, $batch_total );
+				++$calls_made;
+				if ( is_wp_error( $result ) && $this->is_queueable_error( $result ) && '' !== $this->queueable_job_id( $result ) ) {
+					$job_retry_delay    = $this->queueable_poll_after( $result );
+					$pending_poll_delay = $pending_poll_delay ? min( $pending_poll_delay, $job_retry_delay ) : $job_retry_delay;
+					continue;
+				}
+				$this->skip_source_item( $state, $object_id, $result );
+				$state['skipped']   = absint( $state['skipped'] ) + 1;
+				$state['processed'] = absint( $state['processed'] ) + 1;
+				unset( $state['pending_jobs'][ $object_id ] );
+				continue;
+			}
+			if ( $source_item && in_array( $state['items'][ $object_id ]['b'], array( 'saved', 'read' ), true ) ) {
+				$result = $this->request_source_item( $object_id, $target, $state, $job_id, $batch_total, $task_id );
+			} else {
+				$result = 'taxonomy' === $target->kind() ? $this->request_task_term( $object_id, $target, $state, $job_id, $batch_total ) : $this->request_task_post( $object_id, $integration, $state, $job_id, $batch_total );
+			}
 			++$calls_made;
+			if ( $source_item && 'waiting' === $this->apply_source_item_result( $state, $object_id, $result, true ) ) {
+				$state['waiting']   = absint( $state['waiting'] ) + 1;
+				$state['processed'] = absint( $state['processed'] ) + 1;
+				unset( $state['pending_jobs'][ $object_id ] );
+				continue;
+			}
 			if ( $this->is_refine_changed_error( $result ) ) {
+				$this->skip_source_item( $state, $object_id );
 				$state['skipped']                 = absint( $state['skipped'] ) + 1;
 				$state['processed']               = absint( $state['processed'] ) + 1;
 				$state['last_error']              = '';
@@ -7396,7 +8042,7 @@ class IC_AI_Admin {
 		if ( ! empty( $state['submit_not_before'] ) && time() < absint( $state['submit_not_before'] ) ) {
 			$refused = true;
 		}
-		while ( ! $refused && ! $state['poll_only'] && 'quota' !== $state['stop_reason'] && absint( $state['index'] ) < absint( $state['total'] ) ) {
+		while ( ! $refused && ! $state['poll_only'] && ! in_array( $state['stop_reason'], array( 'quota', 'unavailable' ), true ) && absint( $state['index'] ) < absint( $state['total'] ) ) {
 			if ( $pending_cap && count( $state['pending_jobs'] ) >= $pending_cap ) {
 				break;
 			}
@@ -7404,12 +8050,14 @@ class IC_AI_Admin {
 			$post_id = ! empty( $ids[ $index ] ) ? absint( $ids[ $index ] ) : 0;
 
 			if ( ! $post_id || ( 'taxonomy' === $target->kind() ? ! $this->request_target_object( $target, $post_id ) : get_post_type( $post_id ) !== $integration->post_type() ) ) {
+				$this->skip_source_item( $state, $post_id );
 				$state['skipped']   = absint( $state['skipped'] ) + 1;
 				$state['processed'] = absint( $state['processed'] ) + 1;
 				$state['index']     = $index + 1;
 				continue;
 			}
 			if ( 'refine' === $state['operation'] && ! $this->refine_task_snapshot_is_current( $post_id, 'taxonomy' === $target->kind() ? $target : $integration, $state ) ) {
+				$this->skip_source_item( $state, $post_id );
 				$state['skipped']                 = absint( $state['skipped'] ) + 1;
 				$state['processed']               = absint( $state['processed'] ) + 1;
 				$state['index']                   = $index + 1;
@@ -7419,12 +8067,13 @@ class IC_AI_Admin {
 				continue;
 			}
 			if ( 'preview' === $state['operation'] && empty( $state['force'] ) && $this->is_currently_enhanced( $post_id, $integration ) ) {
+				$this->skip_source_item( $state, $post_id );
 				$state['skipped']   = absint( $state['skipped'] ) + 1;
 				$state['processed'] = absint( $state['processed'] ) + 1;
 				$state['index']     = $index + 1;
 				continue;
 			}
-			if ( $calls_made > 0 && ( time() - $started_at ) >= $time_budget ) {
+			if ( $calls_made > 0 && ( $this->task_clock() - $started_at ) >= $time_budget ) {
 				break;
 			}
 
@@ -7435,7 +8084,52 @@ class IC_AI_Admin {
 				$state['status']      = 'stopping';
 				break;
 			}
-			$result = 'taxonomy' === $target->kind() ? $this->request_task_term( $post_id, $target, $state, '', $batch_total, true, $task_id ) : $this->request_task_post( $post_id, $integration, $state, '', $batch_total, true, $task_id );
+			if ( null !== $bulk_check ) {
+				// Bulk check: only the PDF is read; no Enhance request.
+				$step = $bulk_check->submit_item( $state, $post_id, $target );
+				if ( $step['called'] ) {
+					++$calls_made;
+					if ( ! $this->task_lock_kept( $task_id, $lock_token ) ) {
+						return;
+					}
+				}
+				if ( in_array( $step['flow'], array( 'next', 'pending' ), true ) ) {
+					$state['index']     = $index + 1;
+					$pending_poll_delay = 'pending' === $step['flow'] ? ( $pending_poll_delay ? min( $pending_poll_delay, $step['retry'] ) : $step['retry'] ) : $pending_poll_delay;
+					continue;
+				}
+				if ( in_array( $step['flow'], array( 'quota', 'unavailable' ), true ) ) {
+					$state['stop_reason']    = $step['flow'];
+					$state['last_error']     = $step['message'];
+					$state['drain_deadline'] = $state['drain_deadline'] ? $state['drain_deadline'] : time() + max( 1, absint( apply_filters( 'ic_ai_bulk_drain_timeout', HOUR_IN_SECONDS, $target, $state ) ) );
+					break;
+				}
+				$refused     = true;
+				$retry_delay = max( 1, $step['retry'] );
+				break;
+			}
+			$source_item = 'taxonomy' !== $target->kind() && isset( $state['items'][ $post_id ] );
+			$with_pdf    = $source_item && in_array( $state['items'][ $post_id ]['b'], array( 'saved', 'read' ), true );
+			if ( $with_pdf && ! user_can( absint( $state['user_id'] ), 'edit_post', $post_id ) ) {
+				$state['items'][ $post_id ]['s'] = 'k';
+				$state['items'][ $post_id ]['e'] = 'forbidden';
+				$this->release_reading( $state, $post_id );
+				$state['skipped']   = absint( $state['skipped'] ) + 1;
+				$state['processed'] = absint( $state['processed'] ) + 1;
+				$state['index']     = $index + 1;
+				continue;
+			}
+			if ( $with_pdf && $this->group_reading_pending( $state, $post_id ) ) {
+				// The same PDF is being read for another product: wait for its facts.
+				$refused     = true;
+				$retry_delay = max( 5, $retry_delay );
+				break;
+			}
+			if ( $with_pdf ) {
+				$result = $this->request_source_item( $post_id, $target, $state, '', $batch_total, $task_id );
+			} else {
+				$result = 'taxonomy' === $target->kind() ? $this->request_task_term( $post_id, $target, $state, '', $batch_total, true, $task_id ) : $this->request_task_post( $post_id, $integration, $state, '', $batch_total, true, $task_id );
+			}
 			++$calls_made;
 			$stop_marker = get_option( 'ic_ai_list_task_stop_' . $task_id, array() );
 			if ( is_array( $stop_marker ) && ! empty( $stop_marker['requested_at'] ) && 'quota' !== $state['stop_reason'] ) {
@@ -7443,7 +8137,20 @@ class IC_AI_Admin {
 				$state['poll_only']   = true;
 				$state['status']      = 'stopping';
 			}
+			if ( $source_item ) {
+				$outcome = $this->apply_source_item_result( $state, $post_id, $result, false );
+				if ( 'waiting' === $outcome ) {
+					$state['waiting']   = absint( $state['waiting'] ) + 1;
+					$state['processed'] = absint( $state['processed'] ) + 1;
+					$state['index']     = $index + 1;
+					continue;
+				}
+				if ( 'quota' === $outcome && ! $this->is_quota_blocked_error( $result ) ) {
+					$result = new WP_Error( 'ic_ai_quota_blocked', $result->get_error_message(), array( 'status' => 402 ) );
+				}
+			}
 			if ( $this->is_refine_changed_error( $result ) ) {
+				$this->skip_source_item( $state, $post_id );
 				$state['skipped']                 = absint( $state['skipped'] ) + 1;
 				$state['processed']               = absint( $state['processed'] ) + 1;
 				$state['index']                   = $index + 1;
@@ -7539,10 +8246,16 @@ class IC_AI_Admin {
 		}
 
 		// Phase 3: completion or reschedule.
-		$submissions_done = absint( $state['index'] ) >= absint( $state['total'] ) || in_array( $state['stop_reason'], array( 'quota', 'user' ), true );
-		if ( $submissions_done && empty( $state['pending_jobs'] ) ) {
-			$state['status']        = 'quota' === $state['stop_reason'] ? 'failed' : ( 'user' === $state['stop_reason'] ? 'stopped' : 'completed' );
-			$state['terminal_code'] = 'quota' === $state['stop_reason'] ? 'ic_ai_quota_blocked' : '';
+		$submissions_done = absint( $state['index'] ) >= absint( $state['total'] ) || in_array( $state['stop_reason'], array( 'quota', 'user', 'unavailable' ), true );
+		// A check run counts its results when it finishes; a tick without time left leaves that to the next tick.
+		$finish_later = null !== $bulk_check && $submissions_done && empty( $state['pending_jobs'] ) && $calls_made > 0 && ( $this->task_clock() - $started_at ) >= $time_budget;
+		if ( $finish_later ) {
+			$state['status'] = 'user' === $state['stop_reason'] ? 'stopping' : 'running';
+			$this->schedule_task_event( $task_id, 1 );
+		} elseif ( $submissions_done && empty( $state['pending_jobs'] ) ) {
+			$state['status']        = in_array( $state['stop_reason'], array( 'quota', 'unavailable' ), true ) ? 'failed' : ( 'user' === $state['stop_reason'] ? 'stopped' : 'completed' );
+			$state['terminal_code'] = 'quota' === $state['stop_reason'] ? 'ic_ai_quota_blocked' : ( 'unavailable' === $state['stop_reason'] ? 'ic_ai_check_unavailable' : '' );
+			$this->maybe_write_list_summary( $state );
 			$this->maybe_release_target_active_task( $state );
 			$this->clear_task_events( $task_id );
 			if ( 'user' === $state['stop_reason'] ) {
@@ -7555,7 +8268,27 @@ class IC_AI_Admin {
 
 		$state['updated_at'] = gmdate( 'c' );
 		$this->save_task_state( $state );
-		delete_transient( $this->task_lock_name( $task_id ) );
+		if ( null === $bulk_check || get_transient( $this->task_lock_name( $task_id ) ) === $lock_token ) {
+			delete_transient( $this->task_lock_name( $task_id ) );
+		}
+		if ( in_array( $state['status'], array( 'completed', 'failed', 'stopped' ), true ) && class_exists( 'IC_AI_List_Task_Cleanup', false ) ) {
+			IC_AI_List_Task_Cleanup::maybe_run();
+		}
+	}
+
+	/**
+	 * Whether this tick still holds the task lock (refreshed when it does).
+	 *
+	 * @param string $task_id Task ID.
+	 * @param string $token   This tick's lock token.
+	 * @return bool
+	 */
+	private function task_lock_kept( $task_id, $token ) {
+		if ( get_transient( $this->task_lock_name( $task_id ) ) !== $token ) {
+			return false;
+		}
+		set_transient( $this->task_lock_name( $task_id ), $token, MINUTE_IN_SECONDS * 5 );
+		return true;
 	}
 
 	/**
@@ -7568,10 +8301,13 @@ class IC_AI_Admin {
 	 * @param string            $query       Current list query.
 	 * @param string            $operation   Task operation: preview or refine.
 	 * @param IC_AI_Target|null $target      Optional target.
+	 * @param array             $source      Optional PDF options {use_pdf, expected_total, from_task}.
 	 *
 	 * @return array|WP_Error
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
 	 */
-	private function start_list_task( $integration, $scope, $post_ids, $force, $query, $operation = 'preview', $target = null ) {
+	public function start_list_task( $integration, $scope, $post_ids, $force, $query, $operation = 'preview', $target = null, $source = array() ) {
 		$target      = $target instanceof IC_AI_Target ? $target : $integration->target( 'post' );
 		$user_id     = get_current_user_id();
 		$target_key  = $target ? $target->key() : $integration->post_type();
@@ -7581,7 +8317,7 @@ class IC_AI_Admin {
 			return $active_task;
 		}
 
-		$operation = 'refine' === sanitize_key( (string) $operation ) ? 'refine' : 'preview';
+		$operation = in_array( sanitize_key( (string) $operation ), array( 'refine', 'check' ), true ) ? sanitize_key( (string) $operation ) : 'preview';
 		if ( 'refine' === $operation ) {
 			$scope_ids = ( $target instanceof IC_AI_Target && 'taxonomy' === $target->kind() ) ? $this->awaiting_taxonomy_review_ids( $target ) : $this->awaiting_refine_post_ids( $integration->post_type() );
 		} elseif ( $target && 'taxonomy' === $target->kind() ) {
@@ -7605,6 +8341,26 @@ class IC_AI_Admin {
 			$scope_ids = array_values( array_map( 'absint', array_keys( $refine_snapshots ) ) );
 			if ( empty( $scope_ids ) ) {
 				return new WP_Error( 'ic_ai_no_items', __( 'No saved answers are ready to refine.', 'ecommerce-product-catalog' ) );
+			}
+		}
+
+		$check = array();
+		if ( 'check' === $operation ) {
+			// Bulk check: only the PDFs to read first; the bulk check builds the items.
+			$check = null !== $this->manager->bulk_check() ? $this->manager->bulk_check()->task_items( $target, $scope_ids, $user_id, $source ) : new WP_Error( 'ic_ai_no_items', __( 'No items matched the AI enhance task.', 'ecommerce-product-catalog' ) );
+			if ( is_wp_error( $check ) ) {
+				return $check;
+			}
+			$scope_ids = $check['ids'];
+		}
+		$pdf = array();
+		if ( ! empty( $source['use_pdf'] ) && 'preview' === $operation && $this->bulk_pdf_available( $target ) ) {
+			$pdf = $this->bulk_pdf_task_items( $target, $scope_ids, $user_id, $source );
+			if ( is_wp_error( $pdf ) ) {
+				return $pdf;
+			}
+			if ( ! empty( $pdf ) ) {
+				$scope_ids = $pdf['ids'];
 			}
 		}
 
@@ -7644,8 +8400,23 @@ class IC_AI_Admin {
 			'created_at'              => gmdate( 'c' ),
 			'updated_at'              => gmdate( 'c' ),
 		);
+		if ( ! empty( $pdf ) ) {
+			$state['source_mode']     = 'attached';
+			$state['confirmed_total'] = $pdf['confirmed'];
+			$state['waiting']         = 0;
+			$state['items']           = $pdf['items'];
+		}
+		if ( ! empty( $check ) ) {
+			$state['force']           = 1;
+			$state['source_mode']     = 'check';
+			$state['confirmed_total'] = $check['confirmed'];
+			$state['waiting']         = 0;
+			$state['items']           = $check['items'];
+			$state['check']           = $check['check'];
+		}
 
 		$this->save_task_state( $state );
+		delete_option( $this->list_summary_option_name( $state['target_key'], $user_id ) );
 		if ( ! add_option( $active_name, $task_id, '', false ) ) {
 			$incumbent = $this->resolve_target_active_task( $target_key );
 			if ( empty( $incumbent ) && add_option( $active_name, $task_id, '', false ) ) {
@@ -7739,8 +8510,10 @@ class IC_AI_Admin {
 	 * @param string            $query       Raw query string.
 	 *
 	 * @return int[]
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
 	 */
-	private function query_scope_post_ids( $integration, $query ) {
+	public function query_scope_post_ids( $integration, $query ) {
 		$args        = array(
 			'post_type'           => $integration->post_type(),
 			'post_status'         => array_values( get_post_stati( array( 'show_in_admin_all_list' => true ), 'names' ) ),
@@ -7797,6 +8570,11 @@ class IC_AI_Admin {
 		if ( ! empty( $tax_queries ) ) {
 			// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_tax_query -- Admin scope tasks must mirror the visible list-table taxonomy filters.
 			$args['tax_query'] = $tax_queries;
+		}
+		if ( isset( $raw_args['ic_ai_pdf'] ) && is_string( $raw_args['ic_ai_pdf'] ) && 'unusable' === sanitize_key( $raw_args['ic_ai_pdf'] ) && $this->bulk_pdf_available( $post_target ) ) {
+			// The scope equals the visible list filtered to products whose PDF can't be used.
+			$unusable         = array_keys( $this->unusable_pdf_ids( $post_target, isset( $raw_args['ic_ai_pdf_task'] ) && is_string( $raw_args['ic_ai_pdf_task'] ) ? $raw_args['ic_ai_pdf_task'] : '' ) );
+			$args['post__in'] = empty( $unusable ) ? array( 0 ) : $unusable;
 		}
 
 		$post_ids = array_values( array_map( 'absint', get_posts( $args ) ) );
@@ -7895,8 +8673,10 @@ class IC_AI_Admin {
 	 * @param string $task_id Task ID.
 	 *
 	 * @return array
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
 	 */
-	private function get_task_state( $task_id ) {
+	public function get_task_state( $task_id ) {
 		$state = get_option( $this->task_option_name( $task_id ), array() );
 
 		return is_array( $state ) ? $state : array();
@@ -8013,8 +8793,10 @@ class IC_AI_Admin {
 	 * @param array $state Task state.
 	 *
 	 * @return array
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
 	 */
-	private function task_summary( $state ) {
+	public function task_summary( $state ) {
 		$state        = $this->normalize_task_state( $state );
 		$failed_count = isset( $state['failed'] ) ? absint( $state['failed'] ) : 0;
 		$last_error   = ! empty( $state['last_error'] ) ? (string) $state['last_error'] : '';
@@ -8026,7 +8808,7 @@ class IC_AI_Admin {
 		$review_target = ! empty( $state['target_key'] ) ? $this->normalize_review_target( $state['target_key'] ) : false;
 		$review_count  = $review_target instanceof IC_AI_Target ? $this->saved_preview_count( $review_target ) : 0;
 
-		return array(
+		$summary = array(
 			'id'                   => isset( $state['id'] ) ? sanitize_key( $state['id'] ) : '',
 			'targetKey'            => ! empty( $state['target_key'] ) ? sanitize_text_field( $state['target_key'] ) : '',
 			'postType'             => ! empty( $state['post_type'] ) ? sanitize_key( $state['post_type'] ) : '',
@@ -8056,6 +8838,45 @@ class IC_AI_Admin {
 			'reviewLabel'          => $this->build_review_action_label( $review_count ),
 			'canStop'              => absint( $state['user_id'] ?? 0 ) === get_current_user_id() && ! in_array( $status, array( 'stopped', 'stopping', 'completed', 'failed' ), true ),
 			'owner'                => absint( $state['user_id'] ?? 0 ) === get_current_user_id(),
+			'sourceMode'           => $state['source_mode'],
+		) + $this->task_pdf_run( $state ) + $this->task_pdf_summary( $state, $status );
+		// A check run's own keys (they replace the reload keys).
+		return 'check' === $state['operation'] && null !== $this->manager->bulk_check() ? array_merge( $summary, $this->manager->bulk_check()->task_fields( $state, $status ) ) : $summary;
+	}
+
+	/**
+	 * Returns the confirmed cost of a task that uses attached PDFs (state E).
+	 *
+	 * @param array $state Normalized task state.
+	 * @return array {confirmedTotal, confirmedUsageLabel} or an empty array.
+	 */
+	private function task_pdf_run( array $state ) {
+		if ( 'attached' !== $state['source_mode'] ) {
+			return array();
+		}
+
+		return array(
+			'confirmedTotal'      => (int) $state['confirmed_total'],
+			'confirmedUsageLabel' => $this->credit_usage_text( $state['confirmed_total'] ),
+		);
+	}
+
+	/**
+	 * Returns the finished-run summary markup of a task that used attached PDFs, for its owner only.
+	 *
+	 * Other editors polling the status get no summary key (it names products and IDs).
+	 *
+	 * @param array  $state  Normalized task state.
+	 * @param string $status Displayed status.
+	 * @return array {pdfSummaryHtml} or an empty array.
+	 */
+	private function task_pdf_summary( array $state, $status ) {
+		if ( 'attached' !== $state['source_mode'] || ! in_array( $status, array( 'stopped', 'failed', 'completed' ), true ) || absint( $state['user_id'] ?? 0 ) !== get_current_user_id() ) {
+			return array();
+		}
+
+		return array(
+			'pdfSummaryHtml' => $this->list_run_summary_html( $state ),
 		);
 	}
 
@@ -8115,8 +8936,10 @@ class IC_AI_Admin {
 	 * @param WP_Error $error Error object.
 	 *
 	 * @return bool
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
 	 */
-	private function is_queueable_error( $error ) {
+	public function is_queueable_error( $error ) {
 		$data = is_wp_error( $error ) ? $error->get_error_data() : array();
 
 		return ! empty( $data['status'] ) && 429 === absint( $data['status'] ) && ! empty( $data['body']['queueable'] );
@@ -8154,8 +8977,10 @@ class IC_AI_Admin {
 	 * @param array $state Task state.
 	 *
 	 * @return array
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
 	 */
-	private function normalize_task_state( $state ) {
+	public function normalize_task_state( $state ) {
 		$pending_jobs = array();
 		if ( ! empty( $state['pending_jobs'] ) && is_array( $state['pending_jobs'] ) ) {
 			foreach ( $state['pending_jobs'] as $object_id => $job_id ) {
@@ -8178,7 +9003,7 @@ class IC_AI_Admin {
 		$state['pending_jobs']            = $pending_jobs;
 		$state['target_key']              = ! empty( $state['target_key'] ) ? sanitize_text_field( (string) $state['target_key'] ) : ( ! empty( $state['post_type'] ) ? 'post:' . sanitize_key( $state['post_type'] ) : '' );
 		$state['refine_snapshots']        = $refine_snapshots;
-		$state['operation']               = ! empty( $state['operation'] ) && 'refine' === sanitize_key( $state['operation'] ) ? 'refine' : 'preview';
+		$state['operation']               = ! empty( $state['operation'] ) && in_array( sanitize_key( $state['operation'] ), array( 'refine', 'check' ), true ) ? sanitize_key( $state['operation'] ) : 'preview';
 		$state['refined']                 = ! empty( $state['refined'] ) ? absint( $state['refined'] ) : 0;
 		$state['submittable_batch_total'] = ! empty( $state['submittable_batch_total'] ) ? max( 1, absint( $state['submittable_batch_total'] ) ) : 0;
 		$state['stop_reason']             = ! empty( $state['stop_reason'] ) ? sanitize_key( $state['stop_reason'] ) : '';
@@ -8194,8 +9019,1180 @@ class IC_AI_Admin {
 		$state['notice_code']             = ! empty( $state['notice_code'] ) ? sanitize_key( (string) $state['notice_code'] ) : '';
 		$state['notice_action_url']       = ! empty( $state['notice_action_url'] ) ? esc_url_raw( (string) $state['notice_action_url'] ) : '';
 		$state['notice_action_label']     = ! empty( $state['notice_action_label'] ) ? sanitize_text_field( (string) $state['notice_action_label'] ) : '';
+		$state['source_mode']             = isset( $state['source_mode'] ) && in_array( $state['source_mode'], array( 'attached', 'check' ), true ) ? $state['source_mode'] : 'none';
+		$state['confirmed_total']         = ! empty( $state['confirmed_total'] ) ? absint( $state['confirmed_total'] ) : 0;
+		$state['waiting']                 = ! empty( $state['waiting'] ) ? absint( $state['waiting'] ) : 0;
+		$items                            = array();
+		if ( 'none' !== $state['source_mode'] && ! empty( $state['items'] ) && is_array( $state['items'] ) ) {
+			foreach ( $state['items'] as $item_id => $item ) {
+				$item_id = absint( $item_id );
+				if ( $item_id && is_array( $item ) ) {
+					$items[ $item_id ] = $this->normalize_task_item( $item );
+				}
+			}
+		}
+		$state['items'] = $items;
+		if ( 'check' === $state['source_mode'] ) {
+			$state['check'] = class_exists( 'IC_AI_Bulk_Check', false ) ? IC_AI_Bulk_Check::normalize_meta( $state['check'] ?? array() ) : array();
+		}
 
 		return $state;
+	}
+
+	/**
+	 * Returns every user-facing text of bulk Enhance with attached PDFs.
+	 *
+	 * The one place to change this wording. Plural entries are _n_noop() pairs,
+	 * resolved by bulk_pdf_text() with their count.
+	 *
+	 * @return array
+	 */
+	private function bulk_pdf_strings() {
+		return array(
+			/* translators: 1: products with a PDF, 2: products in the run. */
+			'toggle'           => __( 'Use attached PDFs (%1$d of %2$d)', 'ecommerce-product-catalog' ),
+			'tag'              => __( 'PDF', 'ecommerce-product-catalog' ),
+			/* translators: %d: AI Credits. */
+			'cost'             => _n_noop( '%d AI Credit', '%d AI Credits', 'ecommerce-product-catalog' ),
+			/* translators: 1: product count, 2: cost (per product when several). */
+			'line_saved'       => _n_noop( '%1$s with saved facts from its PDF: %2$s', '%1$s with saved facts from their PDF: %2$s each', 'ecommerce-product-catalog' ),
+			/* translators: 1: product count, 2: cost (per product when several). */
+			'line_read'        => _n_noop( '%1$s with a PDF to read first: %2$s', '%1$s with a PDF to read first: %2$s each', 'ecommerce-product-catalog' ),
+			/* translators: 1: product count, 2: cost (per product when several). */
+			'line_none'        => _n_noop( '%1$s without a PDF: %2$s', '%1$s without a PDF: %2$s each', 'ecommerce-product-catalog' ),
+			/* translators: 1: product count, 2: cost (per product when several). */
+			'line_unusable'    => _n_noop( '%1$s with a PDF that can\'t be used, enhanced without it: %2$s.', '%1$s with a PDF that can\'t be used, enhanced without it: %2$s each.', 'ecommerce-product-catalog' ),
+			'show'             => _n_noop( 'Show product', 'Show products', 'ecommerce-product-catalog' ),
+			'hint'             => __( 'PDFs are sent to impleCode AI only when you click Enhance. The files aren\'t stored.', 'ecommerce-product-catalog' ),
+			/* translators: %d: AI Credits left. */
+			'low_head'         => _n_noop( 'You have %d AI Credit left', 'You have %d AI Credits left', 'ecommerce-product-catalog' ),
+			'low_body'         => __( 'The run stops when they are used up. The remaining products stay unchanged and you can enhance them later.', 'ecommerce-product-catalog' ),
+			'buy'              => __( 'Buy AI Credits', 'ecommerce-product-catalog' ),
+			'cost_changed'     => __( 'The cost changed. Check the new total and click Enhance again.', 'ecommerce-product-catalog' ),
+			/* translators: 1: enhanced products, 2: products in the run. */
+			'done_head'        => _n_noop( '%1$d of %2$d product enhanced', '%1$d of %2$d products enhanced', 'ecommerce-product-catalog' ),
+			/* translators: %s: product count. */
+			'done_facts'       => _n_noop( '%s with facts from its PDF', '%s with facts from their PDF', 'ecommerce-product-catalog' ),
+			/* translators: %s: product count. */
+			'done_not_used'    => _n_noop( '%s without its PDF, because it seems to be for another product or covers several.', '%s without their PDF, because it seems to be for another product or covers several.', 'ecommerce-product-catalog' ),
+			'review_these'     => _n_noop( 'Review it', 'Review these', 'ecommerce-product-catalog' ),
+			/* translators: %s: product count. */
+			'done_unusable'    => _n_noop( '%s without its PDF, because it can\'t be used.', '%s without their PDF, because it can\'t be used.', 'ecommerce-product-catalog' ),
+			/* translators: %s: product count. */
+			'done_no_pdf'      => __( '%s without a PDF', 'ecommerce-product-catalog' ),
+			/* translators: %d: AI Credits. */
+			'credits_used'     => _n_noop( '%d AI Credit used.', '%d AI Credits used.', 'ecommerce-product-catalog' ),
+			'dismiss'          => __( 'Dismiss', 'ecommerce-product-catalog' ),
+			/* translators: %d: product count. */
+			'failed_head'      => _n_noop( '%d product wasn\'t enhanced', '%d products weren\'t enhanced', 'ecommerce-product-catalog' ),
+			/* translators: 1: product name, 2: reason. */
+			'failed_item'      => __( '%1$s: %2$s.', 'ecommerce-product-catalog' ),
+			'failed_free'      => __( 'No AI Credit was used.', 'ecommerce-product-catalog' ),
+			'failed_service'   => __( 'the AI service request failed', 'ecommerce-product-catalog' ),
+			'failed_forbidden' => __( 'you can no longer edit it', 'ecommerce-product-catalog' ),
+			/* translators: %d: product count. */
+			'failed_more'      => __( 'and %d more', 'ecommerce-product-catalog' ),
+			'try_again'        => __( 'Try again', 'ecommerce-product-catalog' ),
+			/* translators: %d: product count. */
+			'wait_head'        => _n_noop( '%d product is waiting: its PDF has to be read again', '%d products are waiting: their PDF has to be read again', 'ecommerce-product-catalog' ),
+			/* translators: %s: extra AI Credits. */
+			'wait_body'        => _n_noop( 'The PDF or the product\'s fields changed after you started, so it now costs %s more. Nothing was charged for it yet.', 'The PDF or the product\'s fields changed after you started, so they now cost %s more each. Nothing was charged for them yet.', 'ecommerce-product-catalog' ),
+			'with_pdf'         => __( 'Enhance with PDF', 'ecommerce-product-catalog' ),
+			'without_pdf'      => __( 'Enhance without PDF', 'ecommerce-product-catalog' ),
+			/* translators: %d: product count. */
+			'filter_all'       => __( 'All (%d)', 'ecommerce-product-catalog' ),
+			/* translators: %d: product count. */
+			'filter_decision'  => __( 'Need your decision (%d)', 'ecommerce-product-catalog' ),
+			/* translators: %d: product count. */
+			'filter_ready'     => __( 'Ready (%d)', 'ecommerce-product-catalog' ),
+			'reasons'          => array(
+				'ic_ai_source_too_many_pages'       => __( 'PDF has too many pages for your plan', 'ecommerce-product-catalog' ),
+				'ic_ai_source_too_many_tokens'      => __( 'PDF has more text than your plan can read', 'ecommerce-product-catalog' ),
+				'ic_ai_source_cost_limit'           => __( 'PDF has more text than your plan can read', 'ecommerce-product-catalog' ),
+				'ic_ai_source_image_only'           => __( 'PDF has no selectable text', 'ecommerce-product-catalog' ),
+				'ic_ai_source_encrypted'            => __( 'PDF is password-protected', 'ecommerce-product-catalog' ),
+				'ic_ai_source_malformed'            => __( 'PDF can\'t be read', 'ecommerce-product-catalog' ),
+				'ic_ai_source_extraction_failed'    => __( 'PDF can\'t be read', 'ecommerce-product-catalog' ),
+				'ic_ai_source_file_missing'         => __( 'PDF is no longer in the media library', 'ecommerce-product-catalog' ),
+				'ic_ai_source_attachment_invalid'   => __( 'PDF is no longer in the media library', 'ecommerce-product-catalog' ),
+				'ic_ai_source_attachment_forbidden' => __( 'PDF is no longer in the media library', 'ecommerce-product-catalog' ),
+				'ic_ai_source_too_large'            => __( 'PDF is larger than your plan allows', 'ecommerce-product-catalog' ),
+				'ic_ai_source_body_too_large'       => __( 'PDF is larger than your plan allows', 'ecommerce-product-catalog' ),
+				'ic_ai_source_not_pdf'              => __( 'Not a PDF', 'ecommerce-product-catalog' ),
+				'ic_ai_source_type_mismatch'        => __( 'Not a PDF', 'ecommerce-product-catalog' ),
+			),
+		);
+	}
+
+	/**
+	 * Returns one bulk PDF text, resolving plural pairs by count.
+	 *
+	 * @param string   $key   Text key.
+	 * @param int|null $count Count for plural pairs.
+	 * @return string
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
+	 */
+	public function bulk_pdf_text( $key, $count = null ) {
+		$strings = $this->bulk_pdf_strings();
+		$text    = isset( $strings[ $key ] ) ? $strings[ $key ] : '';
+		if ( is_array( $text ) && isset( $text['singular'] ) ) {
+			return translate_nooped_plural( $text, null === $count ? 1 : (int) $count, 'ecommerce-product-catalog' );
+		}
+		return is_string( $text ) ? $text : '';
+	}
+
+	/**
+	 * Returns the reason text of an unusable PDF.
+	 *
+	 * @param string $code Error code.
+	 * @return string
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
+	 */
+	public function bulk_pdf_reason( $code ) {
+		$reasons = $this->bulk_pdf_strings()['reasons'];
+		return isset( $reasons[ $code ] ) ? $reasons[ $code ] : $reasons['ic_ai_source_malformed'];
+	}
+
+	/**
+	 * Whether bulk Enhance may use attached PDFs for a target.
+	 *
+	 * @param IC_AI_Target|null $target Target.
+	 * @return bool
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
+	 */
+	public function bulk_pdf_available( $target ) {
+		if ( ! $target instanceof IC_AI_Target || 'post' !== $target->kind() || ! $target->list_enhance_enabled() ) {
+			return false;
+		}
+		if ( ! class_exists( 'IC_AI_Source_Document', false ) || ! class_exists( 'IC_AI_Source_Schema', false ) || ! IC_AI_Source_Schema::source_available() ) {
+			return false;
+		}
+		return ! empty( IC_AI_Source_Document::capability()['available'] );
+	}
+
+	/**
+	 * Returns the estimate totals of classified products.
+	 *
+	 * @param array $buckets Buckets after the shared rule, keyed by post ID.
+	 * @return array {withPdf, total, lines: {saved, read, none, unusable}, totalOn, totalOff, rows}.
+	 */
+	private function bulk_pdf_totals( array $buckets ) {
+		$costs  = IC_AI_Source_Document::credit_costs();
+		$totals = array(
+			'withPdf'  => 0,
+			'total'    => count( $buckets ),
+			'lines'    => array(
+				'saved'    => 0,
+				'read'     => 0,
+				'none'     => 0,
+				'unusable' => 0,
+			),
+			'totalOn'  => 0,
+			'totalOff' => count( $buckets ) * (int) $costs['enhance'],
+			'rows'     => array(),
+		);
+		foreach ( $buckets as $post_id => $bucket ) {
+			$name = isset( $totals['lines'][ $bucket['bucket'] ] ) ? $bucket['bucket'] : 'none';
+			++$totals['lines'][ $name ];
+			$totals['totalOn'] += (int) $bucket['cost'];
+			if ( 'none' !== $name ) {
+				++$totals['withPdf'];
+			}
+			$totals['rows'][ absint( $post_id ) ] = array(
+				'bucket' => $name,
+				'cost'   => (int) $bucket['cost'],
+				'group'  => (string) $bucket['group'],
+			);
+		}
+		return $totals;
+	}
+
+	/**
+	 * Returns the IDs of a post type's products that have an attached PDF entry, in ID order.
+	 *
+	 * @param string $post_type Post type.
+	 * @return int[]
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
+	 */
+	public function bulk_pdf_post_ids( $post_type ) {
+		global $wpdb;
+		$ids = $wpdb->get_col( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- One indexed lookup per list screen; the result is memoized by the callers.
+			$wpdb->prepare(
+				"SELECT DISTINCT pm.post_id FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key = %s AND p.post_type = %s ORDER BY pm.post_id ASC",
+				IC_AI_Source_Document::SOURCES_META_KEY,
+				(string) $post_type
+			)
+		);
+		return array_values( array_filter( array_map( 'absint', (array) $ids ) ) );
+	}
+
+	/**
+	 * Returns the most products with a PDF the list panel classifies for its estimate.
+	 *
+	 * @param IC_AI_Target $target Target.
+	 * @return int
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
+	 */
+	public function bulk_pdf_preflight_limit( $target ) {
+		/**
+		 * Filters how many products with an attached PDF the list estimate classifies.
+		 *
+		 * Products above the limit are counted as needing a reading, so the
+		 * estimate stays a maximum; starting the run recomputes it exactly.
+		 *
+		 * @param int          $limit  Products with a PDF. Default 750.
+		 * @param IC_AI_Target $target Target.
+		 */
+		return max( 1, absint( apply_filters( 'ic_ai_bulk_pdf_preflight_limit', 750, $target ) ) );
+	}
+
+	/**
+	 * Returns the products whose PDF can't be used, with the reason code.
+	 *
+	 * With a task ID, only that finished run's products enhanced without their
+	 * PDF because it couldn't be used (summary F), including a product whose file
+	 * vanished during the run. Without one, the products whose stored PDF can't
+	 * be used now (state C).
+	 *
+	 * @param IC_AI_Target $target  Target.
+	 * @param string       $task_id Optional task ID of the current user's run.
+	 * @return array Post ID => reason code.
+	 */
+	private function unusable_pdf_ids( $target, $task_id = '' ) {
+		if ( ! $target instanceof IC_AI_Target ) {
+			return array();
+		}
+		$task_id = sanitize_key( (string) $task_id );
+		$key     = $target->key() . '|' . get_current_user_id() . '|' . $task_id;
+		if ( isset( $this->unusable_pdf_ids[ $key ] ) ) {
+			return $this->unusable_pdf_ids[ $key ];
+		}
+		$out = array();
+		if ( '' !== $task_id ) {
+			$state = $this->get_task_state( $task_id );
+			$state = empty( $state ) ? array() : $this->normalize_task_state( $state );
+			if ( ! empty( $state ) && 'attached' === $state['source_mode'] && absint( $state['user_id'] ) === get_current_user_id() && $state['target_key'] === $target->key() ) {
+				$codes = array();
+				foreach ( $state['items'] as $post_id => $item ) {
+					if ( 'd' === $item['s'] && ( 'unusable' === $item['b'] || 'unusable' === $item['u'] ) && current_user_can( 'edit_post', $post_id ) ) {
+						$codes[ absint( $post_id ) ] = $item['e'];
+					}
+				}
+				$buckets = empty( $codes ) ? array() : IC_AI_Source_Document::bulk_buckets( $target, array_keys( $codes ) );
+				foreach ( $codes as $post_id => $code ) {
+					$out[ $post_id ] = isset( $buckets[ $post_id ] ) && 'unusable' === $buckets[ $post_id ]['bucket'] ? $buckets[ $post_id ]['reason'] : $code;
+				}
+			}
+		} else {
+			$ids = array_slice(
+				array_values(
+					array_filter(
+						$this->bulk_pdf_post_ids( $target->post_type() ),
+						static function ( $post_id ) {
+							return current_user_can( 'edit_post', $post_id );
+						}
+					)
+				),
+				0,
+				$this->bulk_pdf_preflight_limit( $target )
+			);
+			foreach ( empty( $ids ) ? array() : IC_AI_Source_Document::bulk_buckets( $target, $ids ) as $post_id => $bucket ) {
+				if ( 'unusable' === $bucket['bucket'] ) {
+					$out[ absint( $post_id ) ] = $bucket['reason'];
+				}
+			}
+		}
+		$this->unusable_pdf_ids[ $key ] = $out;
+		return $out;
+	}
+
+	/**
+	 * Returns the list panel's attached-PDF state for the current list scope.
+	 *
+	 * Local only: catalogue costs, stored PDF entries and the cached credit
+	 * balance. Null when the target can't use attached PDFs (state A).
+	 *
+	 * @param IC_AI_Integration $integration Integration.
+	 * @return array|null {costs, scope, remaining, buyUrl, unusableUrl}.
+	 */
+	private function list_pdf_state( $integration ) {
+		$target = $integration->target( 'post' );
+		if ( ! $this->bulk_pdf_available( $target ) ) {
+			return null;
+		}
+		$ids = $this->display_scope_post_ids( $integration );
+		$key = $target->key() . '|' . get_current_user_id() . '|' . md5( implode( ',', $ids ) );
+		if ( array_key_exists( $key, $this->list_pdf_states ) ) {
+			return $this->list_pdf_states[ $key ];
+		}
+		$costs    = IC_AI_Source_Document::credit_costs();
+		$enhance  = (int) $costs['enhance'];
+		$reading  = $enhance + (int) $costs['source_analysis'];
+		$with_pdf = array_flip( $this->bulk_pdf_post_ids( $target->post_type() ) );
+		$limit    = $this->bulk_pdf_preflight_limit( $target );
+		$classify = array();
+		$over     = array();
+		foreach ( $ids as $post_id ) {
+			if ( ! isset( $with_pdf[ $post_id ] ) ) {
+				continue;
+			}
+			if ( count( $classify ) < $limit ) {
+				$classify[] = $post_id;
+			} else {
+				$over[ $post_id ] = true;
+			}
+		}
+		$check   = class_exists( 'IC_AI_Bulk_Check', false ) && IC_AI_Bulk_Check::available( $target );
+		$buckets = empty( $classify ) ? array() : IC_AI_Source_Document::bulk_buckets( $target, $classify, 0, $check );
+		$ordered = array();
+		foreach ( $ids as $post_id ) {
+			if ( isset( $buckets[ $post_id ] ) ) {
+				$ordered[ $post_id ] = $buckets[ $post_id ];
+			} elseif ( isset( $over[ $post_id ] ) ) {
+				// Not classified: counted as a reading, so the estimate stays a maximum.
+				$ordered[ $post_id ] = array(
+					'bucket' => 'read',
+					'cost'   => $reading,
+					'group'  => 'over' . $post_id,
+					'reason' => '',
+				);
+			} else {
+				$ordered[ $post_id ] = array(
+					'bucket' => 'none',
+					'cost'   => $enhance,
+					'group'  => '',
+					'reason' => '',
+				);
+			}
+		}
+		$scope = $this->bulk_pdf_totals( IC_AI_Source_Document::shared_rule( $ids, $ordered ) );
+		unset( $scope['rows'] );
+		$scope['unclassified'] = count( $over );
+		if ( $check ) {
+			// The bulk check's line: products with facts stored here, unusable PDFs, the rest to read first (step 2).
+			$scope['check'] = IC_AI_Bulk_Check::scope_counts( $target, $buckets, count( $over ) );
+		}
+
+		$site_settings = $this->manager->client()->site_settings();
+		$quota         = isset( $site_settings['quota'] ) && is_array( $site_settings['quota'] ) ? $site_settings['quota'] : array();
+		$remaining     = null;
+		foreach ( array( 'included_enhancements_remaining', 'extra_enhancements_remaining' ) as $quota_key ) {
+			if ( isset( $quota[ $quota_key ] ) && is_numeric( $quota[ $quota_key ] ) ) {
+				$remaining = (int) $remaining + max( 0, (int) $quota[ $quota_key ] );
+			}
+		}
+		$query = $this->current_list_query_string();
+		parse_str( ltrim( $query, '?' ), $query_args );
+		$query_args = array_merge( is_array( $query_args ) ? $query_args : array(), array( 'post_type' => $integration->post_type() ) );
+		unset( $query_args['paged'], $query_args['ic_ai_pdf_task'], $query_args['ic_ai_locked'], $query_args['_wpnonce'], $query_args['_wp_http_referer'], $query_args['action'], $query_args['action2'], $query_args['post'] );
+		$query_args['ic_ai_pdf'] = 'unusable';
+
+		$this->list_pdf_states[ $key ] = array(
+			'costs'       => array(
+				'enhance'        => $enhance,
+				'sourceAnalysis' => (int) $costs['source_analysis'],
+			),
+			'scope'       => $scope,
+			'remaining'   => $remaining,
+			'buyUrl'      => $this->can_manage_target_settings( $target ) ? $this->billing_settings_url( $integration, 'enhancements' ) : '',
+			'unusableUrl' => add_query_arg( urlencode_deep( $query_args ), admin_url( 'edit.php' ) ),
+		);
+		return $this->list_pdf_states[ $key ];
+	}
+
+	/**
+	 * Returns the attached-PDF buckets of the visible list rows (before the shared rule).
+	 *
+	 * @param IC_AI_Target $target Target.
+	 * @return array Post ID => bucket.
+	 */
+	private function list_pdf_rows( $target ) {
+		global $wp_query;
+		if ( null !== $this->list_pdf_row_buckets ) {
+			return $this->list_pdf_row_buckets;
+		}
+		$ids = array();
+		foreach ( isset( $wp_query->posts ) && is_array( $wp_query->posts ) ? $wp_query->posts : array() as $post ) {
+			$post_id = $post instanceof WP_Post ? (int) $post->ID : absint( $post );
+			if ( $post_id && get_post_type( $post_id ) === $target->post_type() ) {
+				$ids[] = $post_id;
+			}
+		}
+		$check                      = class_exists( 'IC_AI_Bulk_Check', false ) && IC_AI_Bulk_Check::available( $target );
+		$this->list_pdf_row_buckets = empty( $ids ) ? array() : IC_AI_Source_Document::bulk_buckets( $target, $ids, 0, $check );
+		return $this->list_pdf_row_buckets;
+	}
+
+	/**
+	 * Returns the list script's attached-PDF config (localized, server-built texts).
+	 *
+	 * @param IC_AI_Integration $integration Integration.
+	 * @param int               $row_limit   Largest selection on this page.
+	 * @return array|null
+	 */
+	private function list_pdf_client_config( $integration, $row_limit ) {
+		$state = $this->list_pdf_state( $integration );
+		if ( null === $state || $state['scope']['withPdf'] < 1 ) {
+			return null;
+		}
+		$enhance  = (int) $state['costs']['enhance'];
+		$reading  = $enhance + (int) $state['costs']['sourceAnalysis'];
+		$page_max = 0;
+		$unusable = 0;
+		foreach ( $this->list_pdf_rows( $integration->target( 'post' ) ) as $row ) {
+			$page_max += (int) $row['cost'];
+			$unusable += 'unusable' === $row['bucket'] ? 1 : 0;
+		}
+		$page_max = max( $page_max, absint( $row_limit ) * $enhance );
+		$counts   = range( 1, max( 1, $unusable ) );
+		if ( $state['scope']['lines']['unusable'] > 0 ) {
+			$counts[] = (int) $state['scope']['lines']['unusable'];
+		}
+		$usage = $this->credit_usage_label_map( $page_max );
+		foreach ( array( $state['scope']['totalOn'], $state['scope']['totalOff'] ) as $total ) {
+			$usage[ (string) $total ] = $this->credit_usage_text( $total );
+		}
+		$unusable_lines = array();
+		$show_labels    = array();
+		foreach ( array_unique( $counts ) as $count ) {
+			$unusable_lines[ (string) $count ] = sprintf( translate_nooped_plural( $this->bulk_pdf_strings()['line_unusable'], $count, 'ecommerce-product-catalog' ), '%1$s', sprintf( $this->bulk_pdf_text( 'cost', $enhance ), $enhance ) );
+			$show_labels[ (string) $count ]    = $this->bulk_pdf_text( 'show', $count );
+		}
+		$lines      = array();
+		$line_costs = array(
+			'saved' => $enhance,
+			'read'  => $reading,
+			'none'  => $enhance,
+		);
+		foreach ( $line_costs as $bucket => $credits ) {
+			$line_counts = range( 1, max( 1, absint( $row_limit ) ) );
+			if ( $state['scope']['lines'][ $bucket ] > 0 ) {
+				$line_counts[] = (int) $state['scope']['lines'][ $bucket ];
+			}
+			foreach ( array_unique( $line_counts ) as $count ) {
+				$lines[ $bucket ][ (string) $count ] = sprintf( $this->bulk_pdf_text( 'line_' . $bucket, $count ), '%1$s', sprintf( $this->bulk_pdf_text( 'cost', $credits ), $credits ) );
+			}
+		}
+		return array(
+			'costs'          => $state['costs'],
+			'scope'          => $state['scope'],
+			'remaining'      => $state['remaining'],
+			'buyUrl'         => $state['buyUrl'],
+			'unusableUrl'    => $state['unusableUrl'],
+			'rowLimit'       => absint( $row_limit ),
+			'usageLabelsPdf' => $usage,
+			'strings'        => array(
+				'toggle'      => $this->bulk_pdf_text( 'toggle' ),
+				'lines'       => $lines,
+				'unusable'    => $unusable_lines,
+				'show'        => $show_labels,
+				'hint'        => $this->bulk_pdf_text( 'hint' ),
+				'lowHead'     => null === $state['remaining'] ? '' : sprintf( $this->bulk_pdf_text( 'low_head', $state['remaining'] ), $state['remaining'] ),
+				'lowBody'     => $this->bulk_pdf_text( 'low_body' ),
+				'buy'         => $this->bulk_pdf_text( 'buy' ),
+				'costChanged' => $this->bulk_pdf_text( 'cost_changed' ),
+			),
+		);
+	}
+
+	/**
+	 * Returns the list panel's attached-PDF checkbox (states B to G), or an empty string.
+	 *
+	 * @param IC_AI_Integration $integration Integration.
+	 * @param bool              $locked      Whether a task is running.
+	 * @param bool              $attached    Whether the running task uses attached PDFs (state E: ticked and locked).
+	 * @return string
+	 */
+	private function render_list_pdf_toggle( $integration, $locked, $attached = false ) {
+		$state = $this->list_pdf_state( $integration );
+		if ( null === $state || $state['scope']['withPdf'] < 1 ) {
+			return '';
+		}
+		return sprintf(
+			' <label class="ic-ai-pdf-toggle"><input type="checkbox" class="ic-ai-use-pdf"%1$s> <span class="ic-ai-pdf-toggle-text">%2$s</span></label>',
+			$locked ? ( $attached ? ' checked disabled' : ' disabled' ) : '',
+			esc_html( sprintf( $this->bulk_pdf_text( 'toggle' ), (int) $state['scope']['withPdf'], (int) $state['scope']['total'] ) )
+		);
+	}
+
+	/**
+	 * Returns the current user's finished-run summary block for a target (states F and G).
+	 *
+	 * @param IC_AI_Target $target Target.
+	 * @return string
+	 */
+	private function render_list_run_summary( $target ) {
+		$state = $this->list_summary_state( $target );
+		return empty( $state ) ? '' : $this->list_run_summary_html( $state );
+	}
+
+	/**
+	 * Returns the normalized task state of the current user's finished-run summary for a target, or array().
+	 *
+	 * @param IC_AI_Target $target Target.
+	 * @return array
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
+	 */
+	public function list_summary_state( $target ) {
+		if ( ! $target instanceof IC_AI_Target ) {
+			return array();
+		}
+		$task_id = get_option( $this->list_summary_option_name( $target->key(), get_current_user_id() ), '' );
+		$state   = is_string( $task_id ) && '' !== $task_id ? $this->get_task_state( sanitize_key( $task_id ) ) : array();
+		$state   = empty( $state ) ? array() : $this->normalize_task_state( $state );
+		return ! empty( $state ) && $state['target_key'] === $target->key() ? $state : array();
+	}
+
+	/**
+	 * Returns the summary markup of a finished run that used attached PDFs (states F and G).
+	 *
+	 * @param array      $state   Normalized task state.
+	 * @param array|null $summary Precomputed list_run_summary(), if any.
+	 * @return string
+	 */
+	private function list_run_summary_html( array $state, $summary = null ) {
+		if ( 'attached' !== $state['source_mode'] || ! in_array( $state['status'], array( 'completed', 'failed', 'stopped' ), true ) || absint( $state['user_id'] ) !== get_current_user_id() || empty( $state['id'] ) ) {
+			return '';
+		}
+		$summary = is_array( $summary ) ? $summary : $this->list_run_summary( $state );
+		$task_id = sanitize_key( $state['id'] );
+		$count   = static function ( $number ) {
+			return '<b>' . esc_html( number_format_i18n( (int) $number ) ) . '</b>';
+		};
+		$head    = static function ( $type, $icon, $text ) {
+			return '<div class="ic-ai-source-msg ic-ai-source-msg-' . $type . '"><p class="ic-ai-source-msg-head"><span class="ic-ai-source-msg-icon" aria-hidden="true">' . $icon . '</span>' . esc_html( $text ) . '</p>';
+		};
+		$dismiss = '<a href="#" class="ic-ai-summary-dismiss">' . esc_html( $this->bulk_pdf_text( 'dismiss' ) ) . '</a>';
+		// Only the waiting box (G) and nothing charged: Dismiss without "0 AI Credits used.".
+		$g_only = 0 === (int) $summary['creditsUsed'] && 0 === (int) $summary['enhanced'] && empty( $summary['failedIds'] ) && ! empty( $summary['waiting']['ids'] );
+		$used   = '<p>' . ( $g_only ? '' : esc_html( sprintf( $this->bulk_pdf_text( 'credits_used', $summary['creditsUsed'] ), $summary['creditsUsed'] ) ) . ' ' ) . $dismiss . '</p>';
+		$boxes  = array();
+		if ( $summary['enhanced'] > 0 ) {
+			$lines = array();
+			if ( $summary['withFacts'] > 0 ) {
+				$lines[] = sprintf( esc_html( $this->bulk_pdf_text( 'done_facts', $summary['withFacts'] ) ), $count( $summary['withFacts'] ) );
+			}
+			if ( $summary['withoutTheirPdf'] > 0 ) {
+				$lines[] = sprintf( esc_html( $this->bulk_pdf_text( 'done_not_used', $summary['withoutTheirPdf'] ) ), $count( $summary['withoutTheirPdf'] ) ) . ' <a href="' . esc_url( $summary['reviewDecisionUrl'] ) . '">' . esc_html( $this->bulk_pdf_text( 'review_these', $summary['withoutTheirPdf'] ) ) . '</a>';
+			}
+			if ( $summary['unusablePdf'] > 0 ) {
+				$lines[] = sprintf( esc_html( $this->bulk_pdf_text( 'done_unusable', $summary['unusablePdf'] ) ), $count( $summary['unusablePdf'] ) ) . ' <a href="' . esc_url( $summary['unusableUrl'] ) . '">' . esc_html( $this->bulk_pdf_text( 'show', $summary['unusablePdf'] ) ) . '</a>';
+			}
+			if ( $summary['withoutPdf'] > 0 ) {
+				$lines[] = sprintf( esc_html( $this->bulk_pdf_text( 'done_no_pdf' ) ), $count( $summary['withoutPdf'] ) );
+			}
+			$boxes[] = $head( 'ok', '&#10003;', sprintf( $this->bulk_pdf_text( 'done_head', $summary['total'] ), $summary['enhanced'], $summary['total'] ) ) . '<ul><li>' . implode( '</li><li>', $lines ) . '</li></ul>' . $used . '</div>';
+			$used    = '';
+		}
+		if ( ! empty( $summary['failedIds'] ) ) {
+			$items = array();
+			foreach ( $summary['failed'] as $failed ) {
+				$items[] = esc_html( sprintf( $this->bulk_pdf_text( 'failed_item' ), $failed['title'], $failed['reason'] ) . ( $failed['free'] ? ' ' . $this->bulk_pdf_text( 'failed_free' ) : '' ) );
+			}
+			$failed_count = count( $summary['failedIds'] );
+			$list         = 1 === count( $items ) && 0 === $summary['failedMore'] ? '<p>' . $items[0] . '</p>' : '<ul><li>' . implode( '</li><li>', $items ) . '</li></ul>';
+			if ( $summary['failedMore'] > 0 ) {
+				$list .= '<p>' . esc_html( sprintf( $this->bulk_pdf_text( 'failed_more' ), $summary['failedMore'] ) ) . '</p>';
+			}
+			$boxes[] = $head( 'error', '!', sprintf( $this->bulk_pdf_text( 'failed_head', $failed_count ), $failed_count ) ) . $list
+				. '<div class="ic-ai-run-summary-actions"><button type="button" class="button button-secondary ic-ai-summary-retry" data-ids="' . esc_attr( implode( ',', $summary['failedIds'] ) ) . '" data-credits="' . esc_attr( (string) (int) $summary['retryCredits'] ) . '" data-from-task="' . esc_attr( $task_id ) . '">' . esc_html( $this->bulk_pdf_text( 'try_again' ) ) . '</button> '
+				. $this->credit_usage_indicator( $summary['retryCredits'] ) . '</div>' . $used . '</div>';
+			$used    = '';
+		}
+		if ( ! empty( $summary['waiting']['ids'] ) ) {
+			$waiting = count( $summary['waiting']['ids'] );
+			$extra   = max( 1, (int) $summary['waiting']['extra'] );
+			$ids     = esc_attr( implode( ',', $summary['waiting']['ids'] ) );
+			$boxes[] = $head( 'warning', '!', sprintf( $this->bulk_pdf_text( 'wait_head', $waiting ), $waiting ) )
+				. '<p>' . esc_html( sprintf( $this->bulk_pdf_text( 'wait_body', $waiting ), sprintf( $this->bulk_pdf_text( 'cost', $extra ), $extra ) ) ) . '</p>'
+				. '<p>' . esc_html( implode( ', ', $summary['waiting']['names'] ) ) . '</p>'
+				. '<div class="ic-ai-run-summary-actions">'
+				. '<button type="button" class="button button-primary ic-ai-summary-with-pdf" data-ids="' . $ids . '" data-credits="' . esc_attr( (string) (int) $summary['waiting']['withCredits'] ) . '" data-from-task="' . esc_attr( $task_id ) . '">' . esc_html( $this->bulk_pdf_text( 'with_pdf' ) ) . '</button> '
+				. $this->credit_usage_indicator( $summary['waiting']['withCredits'] ) . ' '
+				. '<button type="button" class="button button-secondary ic-ai-summary-without-pdf" data-ids="' . $ids . '" data-credits="' . esc_attr( (string) (int) $summary['waiting']['withoutCredits'] ) . '" data-from-task="' . esc_attr( $task_id ) . '">' . esc_html( $this->bulk_pdf_text( 'without_pdf' ) ) . '</button> '
+				. $this->credit_usage_indicator( $summary['waiting']['withoutCredits'] ) . '</div>' . $used . '</div>';
+			$used    = '';
+		}
+		if ( empty( $boxes ) ) {
+			$boxes[] = '<div class="ic-ai-source-msg ic-ai-source-msg-info">' . $used . '</div>';
+		}
+		return '<div class="ic-ai-run-summary" data-task-id="' . esc_attr( $task_id ) . '">' . implode( '', $boxes ) . '</div>';
+	}
+
+	/**
+	 * Returns the review page's decision filter (state H): current value and queues.
+	 *
+	 * @param string $post_type Post type.
+	 * @return array {current: ''|decision|ready, all: int[], decision: int[]}.
+	 */
+	private function review_queue_filter( $post_type ) {
+		$all      = $this->queued_review_post_ids( $post_type, $this->review_skipped_ids( $post_type ) );
+		$decision = array();
+		if ( class_exists( 'IC_AI_Source_Document', false ) ) {
+			foreach ( $all as $post_id ) {
+				if ( IC_AI_Source_Document::needs_decision( $post_id ) ) {
+					$decision[] = $post_id;
+				}
+			}
+		}
+		$current = $this->requested_review_filter();
+		return array(
+			'current'  => empty( $decision ) ? '' : $current,
+			'all'      => $all,
+			'decision' => $decision,
+		);
+	}
+
+	/**
+	 * Returns the requested review decision filter.
+	 *
+	 * @return string ''|decision|ready
+	 */
+	private function requested_review_filter() {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only review queue filter.
+		$filter = isset( $_GET['ic_ai_review_filter'] ) && is_string( $_GET['ic_ai_review_filter'] ) ? sanitize_key( wp_unslash( $_GET['ic_ai_review_filter'] ) ) : '';
+		return in_array( $filter, array( 'decision', 'ready' ), true ) ? $filter : '';
+	}
+
+	/**
+	 * Returns the unskipped review queue, narrowed by the decision filter when one applies.
+	 *
+	 * @param string $post_type Post type.
+	 * @return int[]
+	 */
+	private function filtered_review_queue( $post_type ) {
+		if ( '' === $this->requested_review_filter() ) {
+			return $this->queued_review_post_ids( $post_type, $this->review_skipped_ids( $post_type ) );
+		}
+		$filter = $this->review_queue_filter( $post_type );
+		if ( 'decision' === $filter['current'] ) {
+			return $filter['decision'];
+		}
+		if ( 'ready' === $filter['current'] ) {
+			return array_values( array_diff( $filter['all'], $filter['decision'] ) );
+		}
+		return $filter['all'];
+	}
+
+	/**
+	 * Returns the review page's filter line (state H), or an empty string.
+	 *
+	 * @param IC_AI_Integration $integration Integration.
+	 * @param array             $filter      review_queue_filter() result.
+	 * @return string
+	 */
+	private function render_review_filter_line( $integration, array $filter ) {
+		if ( empty( $filter['decision'] ) ) {
+			return '';
+		}
+		$base  = $this->review_page_url( $integration );
+		$links = array(
+			''         => array( 'filter_all', count( $filter['all'] ) ),
+			'decision' => array( 'filter_decision', count( $filter['decision'] ) ),
+			'ready'    => array( 'filter_ready', count( $filter['all'] ) - count( $filter['decision'] ) ),
+		);
+		$parts = array();
+		foreach ( $links as $value => $link ) {
+			$text    = sprintf( $this->bulk_pdf_text( $link[0] ), $link[1] );
+			$parts[] = $value === $filter['current'] ? '<b>' . esc_html( $text ) . '</b>' : '<a href="' . esc_url( '' === $value ? $base : add_query_arg( 'ic_ai_review_filter', $value, $base ) ) . '">' . esc_html( $text ) . '</a>';
+		}
+		return '<p class="ic-ai-review-filter">' . implode( ' <span class="ic-ai-review-filter-sep" aria-hidden="true">|</span> ', $parts ) . '</p>';
+	}
+
+	/**
+	 * Builds the per-product items of a task that uses attached PDFs.
+	 *
+	 * @param IC_AI_Target $target  Target.
+	 * @param int[]        $ids     Scope post IDs in run order.
+	 * @param int          $user_id Task owner.
+	 * @param array        $source  {use_pdf, expected_total, from_task}.
+	 * @return array|WP_Error {ids, items, confirmed}, an empty array when no product uses a PDF,
+	 *                        or ic_ai_credit_cost_changed when the total is above the clicked one.
+	 */
+	private function bulk_pdf_task_items( $target, array $ids, $user_id, array $source ) {
+		$ids     = array_values( array_map( 'absint', $ids ) );
+		$buckets = IC_AI_Source_Document::shared_rule( $ids, IC_AI_Source_Document::bulk_buckets( $target, $ids, $user_id ) );
+		$from    = array();
+		if ( ! empty( $source['from_task'] ) ) {
+			$from_state = $this->get_task_state( sanitize_key( (string) $source['from_task'] ) );
+			if ( ! empty( $from_state ) && absint( $from_state['user_id'] ?? 0 ) === absint( $user_id ) ) {
+				$from = $this->normalize_task_state( $from_state )['items'];
+			}
+		}
+		$items     = array();
+		$leaders   = array();
+		$followers = array();
+		$confirmed = 0;
+		$with_pdf  = false;
+		foreach ( $ids as $post_id ) {
+			if ( ! isset( $buckets[ $post_id ] ) ) {
+				continue;
+			}
+			$bucket = $buckets[ $post_id ];
+			$cost   = (int) $bucket['cost'];
+			if ( isset( $from[ $post_id ] ) ) {
+				$cost = max( $cost, (int) $from[ $post_id ]['r'] );
+			}
+			$buckets[ $post_id ]['cost'] = $cost;
+			$confirmed                  += $cost;
+			$with_pdf                    = $with_pdf || in_array( $bucket['bucket'], array( 'saved', 'read' ), true );
+			$items[ $post_id ]           = $this->normalize_task_item(
+				array(
+					'b'  => $bucket['bucket'],
+					'x'  => $cost,
+					'g'  => $bucket['group'],
+					'h'  => ! empty( $bucket['holds_reading'] ),
+					'fo' => ! empty( $bucket['follower'] ),
+				)
+			);
+			if ( ! empty( $bucket['follower'] ) ) {
+				$followers[] = $post_id;
+			} else {
+				$leaders[] = $post_id;
+			}
+		}
+		if ( ! $with_pdf ) {
+			return array();
+		}
+		if ( $confirmed > absint( $source['expected_total'] ?? 0 ) ) {
+			return new WP_Error( 'ic_ai_credit_cost_changed', $this->bulk_pdf_text( 'cost_changed' ), array( 'pdf' => $this->bulk_pdf_totals( $buckets ) ) );
+		}
+		return array(
+			'ids'       => array_merge( $leaders, $followers ),
+			'items'     => $items,
+			'confirmed' => $confirmed,
+		);
+	}
+
+	/**
+	 * Returns the option holding a user's last finished PDF run for a target.
+	 *
+	 * @param string $target_key Target key.
+	 * @param int    $user_id    User ID.
+	 * @return string
+	 */
+	private function list_summary_option_name( $target_key, $user_id ) {
+		return 'ic_ai_list_summary_' . sanitize_key( str_replace( array( ':', '-' ), '_', (string) $target_key ) ) . '_' . absint( $user_id );
+	}
+
+	/**
+	 * Points the owner's list summary to a finished task that used attached PDFs or read PDFs for the check.
+	 *
+	 * @param array $state Task state (a check run gets its summary counts, once).
+	 * @return void
+	 */
+	private function maybe_write_list_summary( array &$state ) {
+		if ( 'check' === ( $state['source_mode'] ?? '' ) && null !== $this->manager->bulk_check() ) {
+			$this->manager->bulk_check()->finish( $state );
+		}
+		if ( in_array( $state['source_mode'] ?? '', array( 'attached', 'check' ), true ) && ! empty( $state['id'] ) ) {
+			update_option( $this->list_summary_option_name( $state['target_key'], absint( $state['user_id'] ?? 0 ) ), sanitize_key( $state['id'] ), false );
+		}
+	}
+
+	/**
+	 * Dismisses the current user's list run summary.
+	 *
+	 * @return void
+	 */
+	public function ajax_dismiss_list_summary() {
+		check_ajax_referer( 'ic-ai-admin', 'nonce' );
+		$target_key = isset( $_POST['target_key'] ) ? sanitize_text_field( wp_unslash( $_POST['target_key'] ) ) : '';
+		$target     = $target_key ? $this->manager->target( $target_key ) : false;
+		if ( ! $target instanceof IC_AI_Target || ! current_user_can( $target->edit_capability() ) ) {
+			wp_send_json_error( array( 'message' => __( 'You are not allowed to run AI enhance here.', 'ecommerce-product-catalog' ) ), 403 );
+		}
+		delete_option( $this->list_summary_option_name( $target->key(), get_current_user_id() ) );
+		if ( class_exists( 'IC_AI_List_Task_Cleanup', false ) ) {
+			IC_AI_List_Task_Cleanup::maybe_run();
+		}
+		wp_send_json_success( array() );
+	}
+
+	/**
+	 * Records the outcome of one product of a task that uses attached PDFs.
+	 *
+	 * @param array          $state   Task state (changed in place).
+	 * @param int            $post_id Post ID.
+	 * @param array|WP_Error $result  Request result.
+	 * @param bool           $poll    Whether this was a job poll.
+	 * @return string pending|refused|waiting|quota|failed|done
+	 */
+	private function apply_source_item_result( array &$state, $post_id, $result, $poll ) {
+		if ( ! isset( $state['items'][ $post_id ] ) ) {
+			return '';
+		}
+		$costs   = IC_AI_Source_Document::credit_costs();
+		$enhance = (int) $costs['enhance'];
+		if ( is_wp_error( $result ) && $this->is_queueable_error( $result ) ) {
+			if ( '' !== $this->queueable_job_id( $result ) ) {
+				$state['items'][ $post_id ]['s'] = 'p';
+				return 'pending';
+			}
+			return 'refused';
+		}
+		$code = is_wp_error( $result ) ? $this->source_error_code( $result ) : '';
+		if ( is_wp_error( $result ) && '' === $code ) {
+			$code = sanitize_key( (string) $result->get_error_code() );
+		}
+		if ( 'ic_ai_credit_cost_changed' === $code ) {
+			$data     = $result->get_error_data();
+			$data     = is_array( $data ) ? $data : array();
+			$required = isset( $data['required'] ) ? absint( $data['required'] ) : ( isset( $data['body']['required'] ) ? absint( $data['body']['required'] ) : 0 );
+
+			$state['items'][ $post_id ]['s'] = 'w';
+			$state['items'][ $post_id ]['r'] = $required ? $required : $enhance + (int) $costs['source_analysis'];
+			$this->release_reading( $state, $post_id );
+			return 'waiting';
+		}
+		if ( ! $poll && ( 'ic_ai_quota_insufficient' === $code || $this->is_quota_blocked_error( $result ) ) ) {
+			return 'quota';
+		}
+		if ( is_wp_error( $result ) ) {
+			$state['items'][ $post_id ]['s'] = 'f';
+			$state['items'][ $post_id ]['e'] = $code;
+			$state['items'][ $post_id ]['m'] = substr( sanitize_text_field( (string) $result->get_error_message() ), 0, 200 );
+			// The service keeps the charge of a request refused for unsafe content.
+			$state['items'][ $post_id ]['c'] = 'ic_ai_unsafe_content' === $code ? $enhance : 0;
+			$this->release_reading( $state, $post_id );
+			return 'failed';
+		}
+		$item = $state['items'][ $post_id ];
+
+		$state['items'][ $post_id ]['s'] = 'd';
+		if ( in_array( $item['b'], array( 'saved', 'read' ), true ) && is_array( $result ) && isset( $result['ic_ai_source_credits'] ) ) {
+			$credits = $result['ic_ai_source_credits'];
+
+			$state['items'][ $post_id ]['c'] = isset( $credits['charged'] ) ? absint( $credits['charged'] ) : $item['x'];
+			$state['items'][ $post_id ]['u'] = isset( $result['ic_ai_source_used'] ) && 'not_used' === $result['ic_ai_source_used'] ? 'not_used' : 'used';
+			if ( ! empty( $item['h'] ) && isset( $credits['components'] ) && is_array( $credits['components'] ) && 0 === absint( $credits['components']['source_analysis'] ?? 0 ) ) {
+				$this->release_reading( $state, $post_id );
+			}
+		} else {
+			$state['items'][ $post_id ]['c'] = $enhance;
+			$state['items'][ $post_id ]['u'] = 'unusable' === $item['b'] ? 'unusable' : '';
+		}
+		return 'done';
+	}
+
+	/**
+	 * Ends a queued or pending product of a task that uses attached PDFs as not run (state n).
+	 *
+	 * Its reading moves on to the next product with the same PDF unless a collected job
+	 * already used it (then that product reuses the facts at the Enhance cost).
+	 *
+	 * @param array               $state   Task state (changed in place).
+	 * @param int                 $post_id Post ID.
+	 * @param array|WP_Error|null $result  Collected job result, if any.
+	 * @return void
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
+	 */
+	public function skip_source_item( array &$state, $post_id, $result = null ) {
+		$post_id = absint( $post_id );
+		if ( ! isset( $state['items'][ $post_id ] ) || ! in_array( $state['items'][ $post_id ]['s'], array( 'q', 'p' ), true ) ) {
+			return;
+		}
+		$credits = is_array( $result ) && isset( $result['source']['credits'] ) && is_array( $result['source']['credits'] ) ? $result['source']['credits'] : array();
+		$charged = 0;
+		if ( isset( $credits['charged'] ) ) {
+			$charged = absint( $credits['charged'] );
+		} elseif ( is_array( $result ) ) {
+			$charged = (int) IC_AI_Source_Document::credit_costs()['enhance'];
+		} elseif ( is_wp_error( $result ) && 'ic_ai_unsafe_content' === $this->source_error_code( $result ) ) {
+			$charged = (int) IC_AI_Source_Document::credit_costs()['enhance'];
+		}
+		$state['items'][ $post_id ]['s'] = 'n';
+		$state['items'][ $post_id ]['c'] = $charged;
+		if ( empty( $credits['components'] ) || ! is_array( $credits['components'] ) || 0 === absint( $credits['components']['source_analysis'] ?? 0 ) ) {
+			$this->release_reading( $state, $post_id );
+		}
+	}
+
+	/**
+	 * Polls the pending job of a product that no longer exists, as the task owner, without saving.
+	 *
+	 * @param int          $post_id     Post ID.
+	 * @param IC_AI_Target $target      Target.
+	 * @param array        $state       Task state.
+	 * @param string       $job_id      Job ID.
+	 * @param int          $batch_total Batch total.
+	 * @return array|WP_Error|null Null without a job.
+	 */
+	private function poll_skipped_source_job( $post_id, $target, array $state, $job_id, $batch_total ) {
+		$job_id = sanitize_text_field( (string) $job_id );
+		if ( '' === $job_id ) {
+			return null;
+		}
+		$previous_user = get_current_user_id();
+		wp_set_current_user( absint( $state['user_id'] ) );
+		try {
+			return $this->manager->client()->request_enhancement( $target, array(), array(), $job_id, $batch_total, false, '', array(), false, '', array(), $post_id );
+		} finally {
+			wp_set_current_user( $previous_user );
+		}
+	}
+
+	/**
+	 * Hands an unused PDF reading on to the next queued product with the same PDF.
+	 *
+	 * The reading credit moves with it, so the sum of expected credits never grows.
+	 *
+	 * @param array $state   Task state (changed in place).
+	 * @param int   $post_id Post ID that held the reading.
+	 * @return void
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
+	 */
+	public function release_reading( array &$state, $post_id ) {
+		if ( empty( $state['items'][ $post_id ]['h'] ) ) {
+			return;
+		}
+		$reading = (int) IC_AI_Source_Document::credit_costs()['source_analysis'];
+		$group   = $state['items'][ $post_id ]['g'];
+		$moved   = min( $reading, (int) $state['items'][ $post_id ]['x'] );
+
+		$state['items'][ $post_id ]['h'] = 0;
+		$state['items'][ $post_id ]['x'] = (int) $state['items'][ $post_id ]['x'] - $moved;
+		if ( '' === $group || $moved < 1 ) {
+			return;
+		}
+		foreach ( array_map( 'absint', (array) $state['ids'] ) as $next_id ) {
+			if ( absint( $post_id ) === $next_id || ! isset( $state['items'][ $next_id ] ) ) {
+				continue;
+			}
+			$next = $state['items'][ $next_id ];
+			if ( $group === $next['g'] && 'q' === $next['s'] && empty( $next['h'] ) ) {
+				$state['items'][ $next_id ]['h']  = 1;
+				$state['items'][ $next_id ]['fo'] = 0;
+				$state['items'][ $next_id ]['b']  = 'read';
+				$state['items'][ $next_id ]['x']  = (int) $next['x'] + $moved;
+				return;
+			}
+		}
+	}
+
+	/**
+	 * Whether a follower must wait because its PDF is still being read for another product.
+	 *
+	 * @param array $state   Task state.
+	 * @param int   $post_id Post ID.
+	 * @return bool
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
+	 */
+	public function group_reading_pending( array $state, $post_id ) {
+		$item = $state['items'][ $post_id ];
+		if ( empty( $item['fo'] ) || '' === $item['g'] ) {
+			return false;
+		}
+		foreach ( $state['items'] as $other_id => $other ) {
+			if ( absint( $other_id ) !== absint( $post_id ) && $item['g'] === $other['g'] && ! empty( $other['h'] ) && in_array( $other['s'], array( 'q', 'p' ), true ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Whether the reading of a group was used by a finished product of this task.
+	 *
+	 * @param array  $state Task state.
+	 * @param string $group Reading group.
+	 * @return bool
+	 */
+	private function group_reading_consumed( array $state, $group ) {
+		foreach ( $state['items'] as $item ) {
+			if ( '' !== $group && $group === $item['g'] && ! empty( $item['h'] ) && in_array( $item['s'], array( 'd', 'n' ), true ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Sends or polls one product of a task with its attached PDF, as the task owner.
+	 *
+	 * Uses the single-product steps (prepare, consent, cost guard) through
+	 * source_enhancement(). A PDF that can't be used falls back to Enhance
+	 * without it.
+	 *
+	 * @param int          $post_id     Post ID.
+	 * @param IC_AI_Target $target      Target.
+	 * @param array        $state       Task state (changed in place).
+	 * @param string       $job_id      Job ID to poll, or empty for a fresh request.
+	 * @param int          $batch_total Batch total.
+	 * @param string       $task_id     Task ID (batch group).
+	 * @return array|WP_Error
+	 */
+	private function request_source_item( $post_id, $target, array &$state, $job_id, $batch_total, $task_id ) {
+		$previous_user = get_current_user_id();
+		wp_set_current_user( absint( $state['user_id'] ) );
+		try {
+			$integration = $target->integration();
+			$item        = $state['items'][ $post_id ];
+			$job_id      = sanitize_text_field( (string) $job_id );
+			if ( '' === $job_id ) {
+				$force  = ! empty( $item['fo'] ) && $this->group_reading_consumed( $state, $item['g'] );
+				$result = $this->source_enhancement( $target, $post_id, $this->collect_payload( $integration, $post_id, array() ), $this->collect_context_payload( $integration, $post_id, array() ), '', '', array(), false, array(), 'enhance', absint( $item['x'] ), $batch_total, true, $task_id, $force );
+			} else {
+				$result = $this->manager->client()->request_enhancement( $target, array(), array(), $job_id, $batch_total, false, '', array(), false, '', array(), $post_id );
+			}
+			if ( is_wp_error( $result ) ) {
+				$code     = $this->source_error_code( $result );
+				$unusable = array( 'ic_ai_source_file_missing', 'ic_ai_source_attachment_invalid', 'ic_ai_source_attachment_forbidden', 'ic_ai_source_not_pdf', 'ic_ai_source_type_mismatch', 'ic_ai_source_too_large', 'ic_ai_source_body_too_large' );
+				if ( ! in_array( $code, array_merge( IC_AI_Source_Document::READ_ERROR_CODES, $unusable ), true ) ) {
+					return $result;
+				}
+				// Side effects only: a read refusal is kept, a stale entry removed.
+				$this->source_request_error( $target, $post_id, $result, absint( $item['x'] ) );
+				$state['items'][ $post_id ]['b'] = 'unusable';
+				$state['items'][ $post_id ]['e'] = $code;
+				$this->release_reading( $state, $post_id );
+				return $this->request_preview_for_post( $post_id, $integration, '', $batch_total, true, $task_id );
+			}
+			$has_source = is_array( $result ) && isset( $result['source'] ) && is_array( $result['source'] );
+			$credits    = $has_source && isset( $result['source']['credits'] ) && is_array( $result['source']['credits'] ) ? $result['source']['credits'] : array();
+			$this->store_source_result( $target, $post_id, $result, array(), true );
+			unset( $result['source'] );
+			$this->save_preview_response( $post_id, $integration, $result );
+			$entry   = IC_AI_Source_Document::entry( $post_id );
+			$verdict = isset( $entry['analysis']['result']['identity']['result'] ) && is_string( $entry['analysis']['result']['identity']['result'] ) ? $entry['analysis']['result']['identity']['result'] : '';
+
+			$result['ic_ai_source_credits'] = $credits;
+			$result['ic_ai_source_used']    = in_array( $verdict, array( 'MISMATCH', 'AMBIGUOUS' ), true ) && empty( $entry['identity_override'] ) ? 'not_used' : 'used';
+			return $result;
+		} finally {
+			wp_set_current_user( $previous_user );
+		}
+	}
+
+	/**
+	 * Returns the finished-run summary of a task that used attached PDFs (states F and G).
+	 *
+	 * @param array $state Normalized task state.
+	 * @return array
+	 */
+	private function list_run_summary( array $state ) {
+		$costs   = IC_AI_Source_Document::credit_costs();
+		$enhance = (int) $costs['enhance'];
+		$reading = $enhance + (int) $costs['source_analysis'];
+		$summary = array(
+			'enhanced'          => 0,
+			'total'             => absint( $state['total'] ),
+			'withFacts'         => 0,
+			'withoutTheirPdf'   => 0,
+			'unusablePdf'       => 0,
+			'withoutPdf'        => 0,
+			'creditsUsed'       => 0,
+			'failed'            => array(),
+			'failedMore'        => 0,
+			'failedIds'         => array(),
+			'retryCredits'      => 0,
+			'waiting'           => array(
+				'ids'            => array(),
+				'names'          => array(),
+				'withCredits'    => 0,
+				'withoutCredits' => 0,
+				'extra'          => 0,
+			),
+			'reviewDecisionUrl' => '',
+			'unusableUrl'       => '',
+		);
+		foreach ( array_map( 'absint', (array) $state['ids'] ) as $post_id ) {
+			if ( ! isset( $state['items'][ $post_id ] ) ) {
+				continue;
+			}
+			$item                    = $state['items'][ $post_id ];
+			$summary['creditsUsed'] += (int) $item['c'];
+			if ( 'd' === $item['s'] ) {
+				++$summary['enhanced'];
+				if ( 'none' === $item['b'] ) {
+					++$summary['withoutPdf'];
+				} elseif ( 'unusable' === $item['b'] || 'unusable' === $item['u'] ) {
+					++$summary['unusablePdf'];
+				} elseif ( 'not_used' === $item['u'] ) {
+					++$summary['withoutTheirPdf'];
+				} else {
+					++$summary['withFacts'];
+				}
+			} elseif ( in_array( $item['s'], array( 'f', 'k' ), true ) ) {
+				$summary['failedIds'][] = $post_id;
+				if ( count( $summary['failed'] ) < 5 ) {
+					$summary['failed'][] = array(
+						'title'  => wp_strip_all_tags( get_the_title( $post_id ) ),
+						'reason' => 'k' === $item['s'] ? $this->bulk_pdf_text( 'failed_forbidden' ) : $this->bulk_pdf_text( 'failed_service' ),
+						'free'   => 'ic_ai_unsafe_content' !== $item['e'],
+					);
+				} else {
+					++$summary['failedMore'];
+				}
+			} elseif ( 'w' === $item['s'] ) {
+				$summary['waiting']['ids'][]           = $post_id;
+				$summary['waiting']['names'][]         = wp_strip_all_tags( get_the_title( $post_id ) );
+				$summary['waiting']['withCredits']    += max( (int) $item['r'], $reading );
+				$summary['waiting']['withoutCredits'] += $enhance;
+				$summary['waiting']['extra']           = max( $summary['waiting']['extra'], max( (int) $item['r'], $reading ) - $enhance );
+			}
+		}
+		$target = $this->normalize_review_target( $state['target_key'] );
+		if ( ! empty( $summary['failedIds'] ) && $target instanceof IC_AI_Target ) {
+			$buckets                 = IC_AI_Source_Document::shared_rule( $summary['failedIds'], IC_AI_Source_Document::bulk_buckets( $target, $summary['failedIds'], absint( $state['user_id'] ) ) );
+			$summary['retryCredits'] = array_sum( wp_list_pluck( $buckets, 'cost' ) );
+		}
+		if ( $target instanceof IC_AI_Target ) {
+			$summary['reviewDecisionUrl'] = add_query_arg( 'ic_ai_review_filter', 'decision', $this->review_page_url( $target->integration(), $target ) );
+			$summary['unusableUrl']       = add_query_arg(
+				array(
+					'ic_ai_pdf'      => 'unusable',
+					'ic_ai_pdf_task' => sanitize_key( (string) $state['id'] ),
+				),
+				$this->target_list_url( $target->integration(), $target )
+			);
+		}
+		return $summary;
+	}
+
+	/**
+	 * Normalizes one per-product item of a task that uses attached PDFs.
+	 *
+	 * Short keys keep the task option small:
+	 * b bucket (saved|read|none|unusable), x expected credits, g reading group,
+	 * h holds the group's reading (0|1), fo follower of the group (0|1),
+	 * s status (q queued, p pending, d done, f failed, w waiting for a decision, k no longer editable,
+	 * n not run: skipped, deleted or already enhanced; counts neither as enhanced nor as failed),
+	 * c credits charged, r credits required when waiting, u PDF verdict (used|not_used|unusable),
+	 * e error code, m error message.
+	 *
+	 * @param array $item Stored item.
+	 * @return array
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
+	 */
+	public function normalize_task_item( array $item ) {
+		$pick = static function ( $value, array $allowed, $fallback ) {
+			return is_string( $value ) && in_array( $value, $allowed, true ) ? $value : $fallback;
+		};
+		return array(
+			'b'  => $pick( $item['b'] ?? '', array( 'saved', 'read', 'none', 'unusable' ), 'none' ),
+			'x'  => absint( $item['x'] ?? 0 ),
+			'g'  => isset( $item['g'] ) && is_string( $item['g'] ) && preg_match( '/^[0-9a-f]{16}$/', $item['g'] ) ? $item['g'] : '',
+			'h'  => empty( $item['h'] ) ? 0 : 1,
+			'fo' => empty( $item['fo'] ) ? 0 : 1,
+			's'  => $pick( $item['s'] ?? '', array( 'q', 'p', 'd', 'f', 'w', 'k', 'n' ), 'q' ),
+			'c'  => absint( $item['c'] ?? 0 ),
+			'r'  => absint( $item['r'] ?? 0 ),
+			'o'  => absint( $item['o'] ?? 0 ),
+			'u'  => $pick( $item['u'] ?? '', array( 'used', 'not_used', 'unusable' ), '' ),
+			'e'  => isset( $item['e'] ) && is_string( $item['e'] ) ? sanitize_key( $item['e'] ) : '',
+			'm'  => isset( $item['m'] ) && is_scalar( $item['m'] ) ? substr( sanitize_text_field( (string) $item['m'] ), 0, 200 ) : '',
+		);
 	}
 
 	/**
@@ -8207,8 +10204,10 @@ class IC_AI_Admin {
 	 * @param WP_Error $error Error object.
 	 *
 	 * @return string
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
 	 */
-	private function queueable_job_id( $error ) {
+	public function queueable_job_id( $error ) {
 		$body = $this->queueable_error_body( $error );
 
 		return ! empty( $body['job_id'] ) ? sanitize_text_field( $body['job_id'] ) : '';
@@ -8221,8 +10220,10 @@ class IC_AI_Admin {
 	 * @param int      $fallback Fallback delay in seconds.
 	 *
 	 * @return int
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
 	 */
-	private function queueable_retry_after( $error, $fallback = 5 ) {
+	public function queueable_retry_after( $error, $fallback = 5 ) {
 		$body = $this->queueable_error_body( $error );
 
 		return ! empty( $body['retry_after'] ) ? absint( $body['retry_after'] ) : absint( $fallback );
@@ -8235,8 +10236,10 @@ class IC_AI_Admin {
 	 * @param int      $fallback Fallback delay in seconds.
 	 *
 	 * @return int
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
 	 */
-	private function queueable_poll_after( $error, $fallback = 5 ) {
+	public function queueable_poll_after( $error, $fallback = 5 ) {
 		$body = $this->queueable_error_body( $error );
 		if ( empty( $body['job_id'] ) ) {
 			return $this->queueable_retry_after( $error, $fallback );
@@ -8251,8 +10254,10 @@ class IC_AI_Admin {
 	 * @param WP_Error $error Error object.
 	 *
 	 * @return bool
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
 	 */
-	private function is_quota_blocked_error( $error ) {
+	public function is_quota_blocked_error( $error ) {
 		if ( ! is_wp_error( $error ) ) {
 			return false;
 		}
@@ -8274,6 +10279,17 @@ class IC_AI_Admin {
 		 * @param int $cap Pending-jobs cap; 0 disables the cap.
 		 */
 		return max( 0, absint( apply_filters( 'ic_ai_list_task_pending_cap', 0 ) ) );
+	}
+
+	/**
+	 * Returns a monotonic clock in seconds for the per-tick time budget.
+	 *
+	 * The wall clock can step back (for example under WSL), which would let a tick overrun its budget.
+	 *
+	 * @return float Seconds.
+	 */
+	private function task_clock() {
+		return function_exists( 'hrtime' ) ? hrtime( true ) / 1e9 : microtime( true );
 	}
 
 	/**
@@ -8388,7 +10404,7 @@ class IC_AI_Admin {
 		$result['qa_answers']     = array();
 		$normalized               = $this->normalize_preview_response( $target, $result );
 		$normalized['target_key'] = $target->key();
-		if ( false === update_term_meta( absint( $object_id ), self::SAVED_PREVIEW_META_KEY, $normalized, $current_raw ) ) {
+		if ( false === update_term_meta( absint( $object_id ), self::SAVED_PREVIEW_META_KEY, wp_slash( $normalized ), $current_raw ) ) {
 			return new WP_Error( 'ic_ai_refine_changed', __( 'The saved answers changed before the updated suggestion could be stored.', 'ecommerce-product-catalog' ) ); }
 		return $result;
 	}
@@ -8465,7 +10481,7 @@ class IC_AI_Admin {
 
 		$result['qa_answers'] = array();
 		$normalized_result    = $this->normalize_preview_response( $integration, $result );
-		if ( false === update_post_meta( $post_id, self::SAVED_PREVIEW_META_KEY, $normalized_result, $current_raw ) ) {
+		if ( false === update_post_meta( $post_id, self::SAVED_PREVIEW_META_KEY, wp_slash( $normalized_result ), $current_raw ) ) {
 			return new WP_Error( 'ic_ai_refine_changed', __( 'The saved answers changed before the updated suggestion could be stored.', 'ecommerce-product-catalog' ) );
 		}
 
@@ -9323,8 +11339,10 @@ class IC_AI_Admin {
 	 * @param int $post_id Post ID.
 	 *
 	 * @return void
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
 	 */
-	private function start_managed_write( $post_id ) {
+	public function start_managed_write( $post_id ) {
 		$this->managed_write_post_ids[ absint( $post_id ) ] = true;
 	}
 
@@ -9334,8 +11352,10 @@ class IC_AI_Admin {
 	 * @param int $post_id Post ID.
 	 *
 	 * @return void
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
 	 */
-	private function finish_managed_write( $post_id ) {
+	public function finish_managed_write( $post_id ) {
 		unset( $this->managed_write_post_ids[ absint( $post_id ) ] );
 	}
 
@@ -9345,8 +11365,10 @@ class IC_AI_Admin {
 	 * @param int $post_id Post ID.
 	 *
 	 * @return void
+	 *
+	 * @internal Also used by IC_AI_Bulk_Check.
 	 */
-	private function refresh_post_read_caches( $post_id ) {
+	public function refresh_post_read_caches( $post_id ) {
 		$post_id = absint( $post_id );
 		if ( ! $post_id ) {
 			return;
@@ -9441,7 +11463,7 @@ class IC_AI_Admin {
 	 */
 	private function save_preview_response( $post_id, $integration, $raw_response ) {
 		$normalized = $this->normalize_preview_response( $integration, $raw_response );
-		update_post_meta( $post_id, self::SAVED_PREVIEW_META_KEY, $normalized );
+		update_post_meta( $post_id, self::SAVED_PREVIEW_META_KEY, wp_slash( $normalized ) );
 
 		return $normalized;
 	}
@@ -9766,18 +11788,137 @@ class IC_AI_Admin {
 			$this->manager->client()->context_field_map( $integration ),
 			$this->manager->client()->custom_meta_field_map( $integration, 'context' )
 		);
+		$is_post   = $target instanceof IC_AI_Target && 'post' === $target->kind();
+		$labels    = null;
 		foreach ( $field_map as $field_key => $field ) {
 			$field['target']    = $target;
 			$field['field_key'] = $field_key;
 			$value              = $this->collect_field_value( $field, $post_id, $parsed );
+			if ( $is_post ) {
+				$value = $this->context_stored_meta_value( $field, $post_id, $value );
+			}
 			if ( null === $value || '' === $value || array() === $value ) {
 				continue;
+			}
+			if ( $is_post ) {
+				$value = $this->labelled_context_value( (string) $field_key, $field, $value, $target, $post_id, $labels );
+				if ( null === $value || '' === $value || array() === $value ) {
+					continue;
+				}
 			}
 
 			$context[ $field_key ] = $value;
 		}
 
 		return $context;
+	}
+
+	/**
+	 * Returns the stored meta value of a context field the form or the target lookup left empty.
+	 *
+	 * Bulk runs and the block editor post no form, and the target lookup does not
+	 * read plain meta fields (weight, SKU, MPN, price, custom context meta).
+	 *
+	 * @param array $field   Field definition.
+	 * @param int   $post_id Post ID.
+	 * @param mixed $value   Collected value.
+	 * @return mixed
+	 */
+	private function context_stored_meta_value( $field, $post_id, $value ) {
+		$type = isset( $field['type'] ) ? $field['type'] : 'meta';
+		if ( ( null !== $value && '' !== $value ) || ! in_array( $type, array( 'meta', 'custom_meta', 'post_meta' ), true ) || empty( $field['meta_key'] ) || absint( $post_id ) < 1 ) {
+			return $value;
+		}
+		$stored = get_post_meta( absint( $post_id ), (string) $field['meta_key'], true );
+		if ( ! is_scalar( $stored ) || is_bool( $stored ) || '' === trim( (string) $stored ) ) {
+			return $value;
+		}
+		return sanitize_text_field( (string) $stored );
+	}
+
+	/**
+	 * Returns a context value with its label and unit, as the AI should read it.
+	 *
+	 * A measured value gets its unit ("4.2 kg"). A fillable group without fixed
+	 * source labels (product attributes) becomes "Label: value[ unit]" strings.
+	 *
+	 * @param string       $field_key Field key.
+	 * @param array        $field     Field definition.
+	 * @param mixed        $value     Collected value.
+	 * @param IC_AI_Target $target    Target.
+	 * @param int          $post_id   Post ID.
+	 * @param array|null   $labels    Schema labels and units of the post (filled on first use).
+	 * @return mixed
+	 */
+	private function labelled_context_value( $field_key, $field, $value, $target, $post_id, &$labels ) {
+		$type = isset( $field['type'] ) ? $field['type'] : 'meta';
+		if ( 'group' !== $type ) {
+			$unit = isset( $field['source_unit'] ) && is_string( $field['source_unit'] ) ? trim( $field['source_unit'] ) : '';
+			$kind = isset( $field['source_value_kind'] ) ? $field['source_value_kind'] : '';
+			if ( '' !== $unit && in_array( $kind, array( 'measure', 'number' ), true ) && is_scalar( $value ) && ! is_bool( $value ) ) {
+				return $this->value_with_unit( (string) $value, $unit );
+			}
+			return $value;
+		}
+		if ( empty( $field['source_fillable'] ) || ! empty( $field['source_labels'] ) || ! is_array( $value ) || empty( $field['group_fields'] ) || ! is_array( $field['group_fields'] ) ) {
+			return $value;
+		}
+		if ( null === $labels ) {
+			$labels = array(
+				'labels' => array(),
+				'units'  => array(),
+			);
+			if ( class_exists( 'IC_AI_Source_Schema', false ) && IC_AI_Source_Schema::source_available() ) {
+				foreach ( IC_AI_Source_Schema::schema_for( $target, $post_id ) as $entry ) {
+					if ( isset( $entry['key'], $entry['label'] ) && is_string( $entry['label'] ) && '' !== $entry['label'] ) {
+						$labels['labels'][ $entry['key'] ] = $entry['label'];
+					}
+				}
+				$labels['units'] = IC_AI_Source_Schema::store_units( $target, $post_id );
+			}
+		}
+		$items = array();
+		foreach ( $field['group_fields'] as $sub_key => $sub_field ) {
+			if ( ! array_key_exists( $sub_key, $value ) ) {
+				continue;
+			}
+			$sub_value = $value[ $sub_key ];
+			if ( is_array( $sub_value ) ) {
+				$sub_value = implode( ', ', array_filter( array_map( 'trim', array_map( 'strval', array_filter( $sub_value, 'is_scalar' ) ) ), 'strlen' ) );
+			}
+			if ( ! is_scalar( $sub_value ) || is_bool( $sub_value ) || '' === trim( (string) $sub_value ) ) {
+				continue;
+			}
+			$sub_value = trim( (string) $sub_value );
+			$key       = $field_key . '.' . $sub_key;
+			if ( isset( $labels['labels'][ $key ] ) ) {
+				$label = $labels['labels'][ $key ];
+				if ( isset( $labels['units'][ $key ] ) && is_string( $labels['units'][ $key ] ) && '' !== trim( $labels['units'][ $key ] ) ) {
+					$sub_value = $this->value_with_unit( $sub_value, trim( $labels['units'][ $key ] ) );
+				}
+			} elseif ( is_array( $sub_field ) && isset( $sub_field['label'] ) && is_string( $sub_field['label'] ) && '' !== $sub_field['label'] ) {
+				$label = $sub_field['label'];
+			} else {
+				$label = (string) $sub_key;
+			}
+			$items[] = $label . ': ' . $sub_value;
+		}
+		return $items;
+	}
+
+	/**
+	 * Appends a unit to a plain number that doesn't carry it yet.
+	 *
+	 * @param string $value Value.
+	 * @param string $unit  Unit.
+	 * @return string
+	 */
+	private function value_with_unit( $value, $unit ) {
+		$trimmed = trim( $value );
+		if ( ! preg_match( '/^-?\d+(?:[.,]\d+)?$/', $trimmed ) ) {
+			return $value;
+		}
+		return $trimmed . ' ' . $unit;
 	}
 
 	/**
